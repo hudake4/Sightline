@@ -1,0 +1,103 @@
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { existsSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import * as db from './db'
+import type { BreakdownSpec, ChartSpec, OpenResult } from '../shared/types'
+
+const FILE_FILTERS = [
+  { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
+]
+
+async function openPaths(paths: string[]): Promise<OpenResult> {
+  const result: OpenResult = { datasets: [], errors: [] }
+  for (const p of paths) {
+    try {
+      result.datasets.push(await db.importFile(p))
+    } catch (e) {
+      result.errors.push(`${p.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return result
+}
+
+/** Data files passed on the command line (e.g. "Open with Sightline"). */
+function launchPaths(): string[] {
+  const exts = FILE_FILTERS[0].extensions.map((e) => `.${e}`)
+  return process.argv
+    .slice(app.isPackaged ? 1 : 2)
+    .filter((a) => !a.startsWith('-') && exts.some((e) => a.toLowerCase().endsWith(e)) && existsSync(a))
+}
+
+function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!win) throw new Error('No window')
+  return win
+}
+
+function registerIpc(): void {
+  ipcMain.handle('open-dialog', async (event) => {
+    const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
+    return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)
+  })
+  ipcMain.handle('launch-paths', () => launchPaths())
+  ipcMain.handle('open-paths', (_e, paths: string[]) => openPaths(paths))
+  ipcMain.handle('profile', (_e, id: string) => db.profile(id))
+  ipcMain.handle('chart', (_e, spec: ChartSpec) => db.chart(spec))
+  ipcMain.handle('distinct-values', (_e, id: string, field: string, limit: number) => db.distinctValues(id, field, limit))
+  ipcMain.handle('insights', (_e, id: string) => db.insights(id))
+  ipcMain.handle('drivers', (_e, spec: BreakdownSpec) => db.drivers(spec))
+  ipcMain.handle('preview', (_e, id: string, limit: number) => db.preview(id, limit))
+  ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
+  ipcMain.handle('export-pdf', async (event, defaultName: string) => {
+    const win = windowFor(event)
+    const res = await dialog.showSaveDialog(win, {
+      defaultPath: defaultName,
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', landscape: true })
+    await writeFile(res.filePath, pdf)
+    return res.filePath
+  })
+}
+
+function createWindow(): void {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1000,
+    minHeight: 640,
+    title: 'Sightline',
+    backgroundColor: '#0d0d0d',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) e.preventDefault()
+  })
+  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+app.whenReady().then(() => {
+  registerIpc()
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+

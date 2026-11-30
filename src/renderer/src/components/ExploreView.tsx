@@ -1,0 +1,249 @@
+import { useMemo, useRef, useState } from 'react'
+import type { Agg, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
+import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
+import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
+import { DriversPanel } from './DriversPanel'
+import { FilterBar } from './FilterBar'
+
+interface Props {
+  dataset: DatasetInfo
+  spec: ChartSpec
+  setSpec: (spec: ChartSpec) => void
+  onPin: (title: string, spec: ChartSpec) => void
+}
+
+const CHARTS: { type: ChartType; label: string }[] = [
+  { type: 'bar', label: 'Bar' },
+  { type: 'line', label: 'Line' },
+  { type: 'area', label: 'Area' },
+  { type: 'scatter', label: 'Scatter' },
+  { type: 'histogram', label: 'Histogram' },
+  { type: 'pie', label: 'Pie' },
+  { type: 'heatmap', label: 'Heatmap' }
+]
+
+const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string }> = {
+  bar: { x: 'X · category', y: 'Y · measure', color: 'Split by' },
+  line: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
+  area: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
+  scatter: { x: 'X · numeric', y: 'Y · numeric', color: 'Color by' },
+  histogram: { x: 'Field · numeric', color: 'Split by' },
+  pie: { x: 'Slices', y: 'Size · measure' },
+  heatmap: { x: 'Columns', y: 'Cell value', color: 'Rows' }
+}
+
+const BINS: TimeBin[] = ['year', 'quarter', 'month', 'week', 'day']
+
+/** Hide fields the chosen chart type cannot use, so switching types never shows an error. */
+function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
+  const kind = (n?: string): string | undefined => ds.columns.find((c) => c.name === n)?.kind
+  const next = { ...spec }
+  if (next.chart === 'scatter') {
+    if (kind(next.x) !== 'numeric') next.x = undefined
+    if (kind(next.y) !== 'numeric') next.y = undefined
+  }
+  if (next.chart === 'histogram') {
+    if (kind(next.x) !== 'numeric') next.x = undefined
+    next.y = undefined
+  }
+  if (next.chart === 'pie') next.color = undefined
+  if (kind(next.y) !== 'numeric' && next.agg !== 'count' && next.agg !== 'countd') next.y = undefined
+  return next
+}
+
+export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin }: Props): React.JSX.Element {
+  // The stored spec keeps every field the user picked; the effective spec hides the ones this chart type can't use.
+  const spec = useMemo(() => fit(rawSpec, dataset), [rawSpec, dataset])
+  const [view, setView] = useState<'chart' | 'table'>('chart')
+  const [result, setResult] = useState<ChartResult | null>(null)
+  const [drivers, setDrivers] = useState(true)
+  const handle = useRef<ChartHandle | null>(null)
+
+  const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
+  const xCol = dataset.columns.find((c) => c.name === spec.x)
+  const numericAgg = spec.y ? spec.agg : 'count'
+  const showAgg = !['scatter', 'histogram'].includes(spec.chart)
+  const showBin = xCol?.kind === 'temporal' && showAgg
+  const labels = SHELF_LABELS[spec.chart]
+
+  const addFilter = (f: Filter): void => update({ filters: [...spec.filters.filter((x) => !(x.field === f.field && x.op === f.op)), f] })
+
+  const onPick = (p: ChartPick): void => {
+    if (spec.chart === 'scatter' || p.x === undefined) return
+    const fresh: Filter[] = []
+    if (spec.chart === 'histogram' && typeof p.x === 'number' && spec.x) {
+      fresh.push({ field: spec.x, op: 'range', min: p.x, max: p.x2 })
+    } else if (spec.x && xCol) {
+      const bin = xCol.kind === 'temporal' ? (spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
+      fresh.push({ field: spec.x, op: 'in', values: [String(p.x)], bin })
+    }
+    if (spec.color && p.series && p.series !== 'Other') fresh.push({ field: spec.color, op: 'in', values: [p.series] })
+    update({ filters: [...spec.filters.filter((f) => !fresh.some((n) => n.field === f.field && n.op === f.op)), ...fresh] })
+  }
+
+  const savePng = (): void => {
+    const url = handle.current?.png()
+    if (!url) return
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${chartTitle(spec).replace(/[^\w\- ]+/g, '')}.png`
+    a.click()
+  }
+
+  const dims = useMemo(() => dataset.columns.filter((c) => c.kind !== 'numeric'), [dataset])
+  const measures = useMemo(() => dataset.columns.filter((c) => c.kind === 'numeric'), [dataset])
+
+  const xAllowed = (c: ColumnInfo): boolean => (spec.chart === 'scatter' || spec.chart === 'histogram' ? c.kind === 'numeric' : true)
+  const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
+  const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric'
+
+  return (
+    <div className={`explore ${drivers ? 'with-drivers' : ''}`}>
+      <aside className="fields" aria-label="Fields">
+        <FieldGroup title="Dimensions" columns={dims} />
+        <FieldGroup title="Measures" columns={measures} />
+        <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
+      </aside>
+
+      <section className="canvas">
+        <div className="chart-types" role="tablist" aria-label="Chart type">
+          {CHARTS.map((c) => (
+            <button key={c.type} role="tab" aria-selected={spec.chart === c.type} className={spec.chart === c.type ? 'active' : ''} onClick={() => update({ chart: c.type })}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="shelves">
+          <Shelf label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />
+          {labels.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' ? 'None' : 'Count of records'} onChange={(y) => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })} />}
+          {labels.color && <Shelf label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
+          {showAgg && (
+            <label className="field-label compact">
+              Aggregate
+              <select value={numericAgg} disabled={!spec.y} onChange={(e) => update({ agg: e.target.value as Agg })}>
+                {(spec.y ? (['sum', 'avg', 'median', 'min', 'max', 'count', 'countd'] as Agg[]) : (['count'] as Agg[])).map((a) => (
+                  <option key={a} value={a}>
+                    {AGG_LABEL[a]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {showBin && (
+            <label className="field-label compact">
+              Group dates by
+              <select value={spec.timeBin === 'none' ? 'month' : spec.timeBin} onChange={(e) => update({ timeBin: e.target.value as TimeBin })}>
+                {BINS.map((b) => (
+                  <option key={b} value={b}>
+                    {b[0].toUpperCase() + b.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <FilterBar dataset={dataset} filters={spec.filters} onChange={(filters) => update({ filters })} />
+
+        <div className="chart-card">
+          <header>
+            <h2>{chartTitle(spec)}</h2>
+            <div className="spacer" />
+            {result && (
+              <span className="muted small-text" aria-live="polite">
+                {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
+                {result.truncated && (spec.chart === 'scatter' ? ' · sampled 5,000 points' : ` · top ${spec.limit} shown`)}
+              </span>
+            )}
+            <div className="segmented" role="group" aria-label="View">
+              <button className={view === 'chart' ? 'active' : ''} onClick={() => setView('chart')}>
+                Chart
+              </button>
+              <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>
+                Table
+              </button>
+            </div>
+            <button className="btn small" onClick={savePng} disabled={view !== 'chart'}>
+              Save PNG
+            </button>
+            <button className="btn small" onClick={() => setDrivers((d) => !d)} aria-pressed={drivers}>
+              {drivers ? 'Hide' : 'Show'} drivers
+            </button>
+            <button className="btn small primary" onClick={() => onPin(chartTitle(spec), spec)}>
+              Pin to dashboard
+            </button>
+          </header>
+          <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+          {spec.chart !== 'scatter' && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
+        </div>
+      </section>
+
+      {drivers && (
+        <DriversPanel
+          dataset={dataset}
+          spec={spec}
+          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' ? { chart: 'bar' as const } : {}) })}
+          onDrill={(field, value) => addFilter({ field, op: 'in', values: [value] })}
+        />
+      )}
+    </div>
+  )
+}
+
+function FieldGroup({ title, columns }: { title: string; columns: ColumnInfo[] }): React.JSX.Element {
+  return (
+    <div className="field-group">
+      <h3>{title}</h3>
+      {columns.length === 0 && <div className="muted small-text">None</div>}
+      {columns.map((c) => (
+        <div
+          key={c.name}
+          className={`field-item ${c.kind}`}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData('text/plain', c.name)
+            e.dataTransfer.effectAllowed = 'copy'
+          }}
+          title={`${c.name} · ${c.type}`}
+        >
+          <span className="glyph" aria-hidden>
+            {kindGlyph(c.kind)}
+          </span>
+          <span className="name">{c.name}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Shelf({ label, value, columns, emptyLabel = 'None', onChange }: { label: string; value?: string; columns: ColumnInfo[]; emptyLabel?: string; onChange: (v?: string) => void }): React.JSX.Element {
+  const [over, setOver] = useState(false)
+  return (
+    <label
+      className={`shelf ${over ? 'over' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        const name = e.dataTransfer.getData('text/plain')
+        if (columns.some((c) => c.name === name)) onChange(name)
+      }}
+    >
+      <span className="shelf-label">{label}</span>
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
+        <option value="">{emptyLabel}</option>
+        {columns.map((c) => (
+          <option key={c.name} value={c.name}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+

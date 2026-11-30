@@ -1,0 +1,53 @@
+import type { Agg, ChartSpec, ColumnKind } from '../../../shared/types'
+
+const compactFmt = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+const fullFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+
+export const compact = (n: number): string => compactFmt.format(n)
+export const full = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : fullFmt.format(n))
+export const percent = (n: number, digits = 0): string => `${(n * 100).toFixed(digits)}%`
+
+export const AGG_LABEL: Record<Agg, string> = {
+  sum: 'Sum',
+  avg: 'Average',
+  median: 'Median',
+  min: 'Min',
+  max: 'Max',
+  count: 'Count',
+  countd: 'Distinct count'
+}
+
+export const NUMERIC_AGGS: Agg[] = ['sum', 'avg', 'median', 'min', 'max', 'count', 'countd']
+export const GENERIC_AGGS: Agg[] = ['count', 'countd']
+
+export function measureLabel(spec: Pick<ChartSpec, 'y' | 'agg'>): string {
+  if (!spec.y || spec.agg === 'count') return 'Count of records'
+  return `${AGG_LABEL[spec.agg]} of ${spec.y}`
+}
+
+export function kindGlyph(kind: ColumnKind): string {
+  switch (kind) {
+    case 'numeric':
+      return '#'
+    case 'temporal':
+      return '◷'
+    case 'boolean':
+      return '◐'
+    default:
+      return 'Aa'
+  }
+}
+
+export function chartTitle(spec: ChartSpec): string {
+  const by = spec.color ? ` by ${spec.color}` : ''
+  switch (spec.chart) {
+    case 'histogram':
+      return `Distribution of ${spec.x ?? '…'}${by}`
+    case 'scatter':
+      return `${spec.y ?? '…'} vs ${spec.x ?? '…'}${by}`
+    case 'heatmap':
+      return `${measureLabel(spec)}: ${spec.x ?? '…'} × ${spec.color ?? '…'}`
+    default:
+      return `${measureLabel(spec)}${spec.x ? ` by ${spec.x}` : ''}${by}`
+  }
+}

@@ -1,0 +1,188 @@
+import * as echarts from 'echarts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
+import { buildOption } from '../lib/chartOption'
+import { full, measureLabel } from '../lib/format'
+import { useDark } from '../lib/theme'
+
+export interface ChartPick {
+  /** The clicked x value (category, bin start or date). */
+  x?: string | number
+  x2?: number
+  /** The clicked series name when the chart is split by color. */
+  series?: string
+}
+
+export interface ChartHandle {
+  png(): string | null
+}
+
+interface Props {
+  spec: ChartSpec
+  dataset: DatasetInfo
+  view?: 'chart' | 'table'
+  onPick?: (pick: ChartPick) => void
+  onResult?: (result: ChartResult | null) => void
+  handle?: React.MutableRefObject<ChartHandle | null>
+}
+
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle }: Props): React.JSX.Element {
+  const dark = useDark()
+  const host = useRef<HTMLDivElement>(null)
+  const chart = useRef<echarts.ECharts | null>(null)
+  const pick = useRef(onPick)
+  pick.current = onPick
+  const [result, setResult] = useState<ChartResult | null>(null)
+  const resultRef = useRef<ChartResult | null>(null)
+  resultRef.current = result
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const key = JSON.stringify(spec)
+  const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
+  const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
+
+  useEffect(() => {
+    if (!ready) {
+      setResult(null)
+      setError(null)
+      onResult?.(null)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    window.sightline
+      .chart(spec)
+      .then((r) => {
+        if (cancelled) return
+        setResult(r)
+        setError(null)
+        onResult?.(r)
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return
+        setResult(null)
+        setError(cleanError(e))
+        onResult?.(null)
+      })
+      .finally(() => !cancelled && setLoading(false))
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, ready])
+
+  useEffect(() => {
+    if (view !== 'chart' || !host.current) return
+    const inst = echarts.init(host.current, undefined, { renderer: 'canvas' })
+    chart.current = inst
+    inst.on('click', (p) => {
+      const d = p as unknown as { name?: string; value?: unknown; seriesName?: string; dataIndex: number; componentType: string; seriesType?: string }
+      if (d.componentType !== 'series' || d.seriesType === 'scatter') return
+      const series = spec.color ? d.seriesName : undefined
+      if (spec.chart === 'histogram') {
+        const edges = [...new Map((resultRef.current?.rows ?? []).map((r) => [r.x as number, r.x2 as number])).entries()].sort((a, b) => a[0] - b[0])
+        const edge = edges[d.dataIndex]
+        if (edge) pick.current?.({ x: edge[0], x2: edge[1], series })
+        return
+      }
+      if (spec.chart === 'heatmap') {
+        const v = d.value as [number, number, number]
+        const o = inst.getOption() as { xAxis: { data: string[] }[]; yAxis: { data: string[] }[] }
+        pick.current?.({ x: o.xAxis[0].data[v[0]], series: o.yAxis[0].data[v[1]] })
+        return
+      }
+      if (d.name !== undefined) pick.current?.({ x: d.name, series })
+    })
+    const ro = new ResizeObserver(() => inst.resize())
+    ro.observe(host.current)
+    if (handle) handle.current = { png: () => inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: dark ? '#1a1a19' : '#fcfcfb' }) }
+    return () => {
+      ro.disconnect()
+      inst.dispose()
+      chart.current = null
+      if (handle) handle.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, spec.chart, spec.color, dark])
+
+  useEffect(() => {
+    if (view !== 'chart' || !chart.current || !result) return
+    chart.current.setOption(buildOption(spec, result, { dark, xKind }), true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, dark, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
+
+  const empty = ready && !loading && !error && result !== null && result.rows.length === 0
+
+  return (
+    <div className="chart-wrap">
+      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={result} />}
+      {!ready && <div className="chart-msg">{prompt(spec)}</div>}
+      {error && <div className="chart-msg error">{error}</div>}
+      {empty && <div className="chart-msg">No rows match the current filters.</div>}
+      {loading && <div className="chart-loading" aria-label="Loading" />}
+    </div>
+  )
+}
+
+function ResultTable({ spec, result }: { spec: ChartSpec; result: ChartResult | null }): React.JSX.Element {
+  if (!result) return <div className="chart-canvas" />
+  const hasColor = result.rows.some((r) => r.c !== undefined)
+  const hist = spec.chart === 'histogram'
+  return (
+    <div className="chart-table">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>{hist ? `${spec.x} (from)` : (spec.x ?? 'All')}</th>
+            {hist && <th>{spec.x} (to)</th>}
+            {hasColor && <th>{spec.color}</th>}
+            <th className="num">{hist ? 'Rows' : spec.chart === 'scatter' ? spec.y : measureLabel(spec)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.slice(0, 500).map((r, i) => (
+            <tr key={i}>
+              <td>{typeof r.x === 'number' ? full(r.x) : (r.x ?? '(null)')}</td>
+              {hist && <td>{full(r.x2)}</td>}
+              {hasColor && <td>{r.c}</td>}
+              <td className="num">{full(r.y)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
+  const has = (n?: string): boolean => !!n && ds.columns.some((c) => c.name === n)
+  switch (spec.chart) {
+    case 'histogram':
+      return has(spec.x)
+    case 'scatter':
+      return has(spec.x) && has(spec.y)
+    case 'heatmap':
+      return has(spec.x) && has(spec.color)
+    default:
+      return true
+  }
+}
+
+function prompt(spec: ChartSpec): string {
+  switch (spec.chart) {
+    case 'histogram':
+      return 'Choose a numeric field for X to see its distribution.'
+    case 'scatter':
+      return 'Choose numeric fields for X and Y.'
+    case 'heatmap':
+      return 'Choose a field for X and a field for Rows.'
+    default:
+      return ''
+  }
+}
+
+function cleanError(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e)
+  return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}
