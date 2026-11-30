@@ -7,7 +7,22 @@ export interface Pin {
   title: string
   /** Pins follow the file, not the in-memory dataset id, so they survive restarts. */
   path: string
+  /** Excel worksheet the chart was built on. Pins saved before sheets existed have none and mean the first sheet. */
+  sheet?: string
   spec: Omit<ChartSpec, 'datasetId'>
+}
+
+/** Whether a pin belongs to a dataset: same file, and the same sheet for Excel (old pins match the first sheet). */
+export function pinMatches(pin: Pick<Pin, 'path' | 'sheet'>, ds: Pick<DatasetInfo, 'path' | 'sheet' | 'sheetIndex'>): boolean {
+  if (pin.path !== ds.path) return false
+  if (pin.sheet === undefined) return ds.sheet === undefined || ds.sheetIndex === 0
+  return pin.sheet === ds.sheet
+}
+
+/** Human label for what a pin needs opened, e.g. `book.xlsx / Q1`. */
+export function pinSource(pin: Pick<Pin, 'path' | 'sheet'>): string {
+  const file = pin.path.split(/[\\/]/).pop() ?? pin.path
+  return pin.sheet === undefined ? file : `${file} / ${pin.sheet}`
 }
 
 export function defaultSpec(ds: DatasetInfo): ChartSpec {

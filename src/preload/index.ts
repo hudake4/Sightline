@@ -5,6 +5,7 @@ const api: SightlineApi = {
   openDialog: () => ipcRenderer.invoke('open-dialog'),
   launchPaths: () => ipcRenderer.invoke('launch-paths'),
   openPaths: (paths) => ipcRenderer.invoke('open-paths', paths),
+  openSheets: (path, choices) => ipcRenderer.invoke('open-sheets', path, choices),
   pathForFile: (file) => webUtils.getPathForFile(file),
   profile: (id) => ipcRenderer.invoke('profile', id),
   chart: (spec) => ipcRenderer.invoke('chart', spec),
