@@ -1,0 +1,7 @@
+﻿.tools/
+node_modules/
+dist/
+release/
+
+out/
+*.log
