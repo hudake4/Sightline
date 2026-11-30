@@ -10,6 +10,8 @@ export interface Pin {
   /** Excel worksheet the chart was built on. Pins saved before sheets existed have none and mean the first sheet. */
   sheet?: string
   spec: Omit<ChartSpec, 'datasetId'>
+  /** Apply the dashboard's shared filters to this chart; absent means yes, so older pins still inherit. */
+  inheritFilters?: boolean
 }
 
 /** Whether a pin belongs to a dataset: same file, and the same sheet for Excel (old pins match the first sheet). */
