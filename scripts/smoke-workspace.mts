@@ -19,6 +19,8 @@ const sample = fileURLToPath(new URL('../sample-data/retail-orders.csv', import.
 const ws = await import('../src/shared/workspace.ts')
 const files = await import('../src/main/workspaceFile.ts')
 const db = await import('../src/main/db.ts')
+const joins = await import('../src/main/join.ts')
+const jk = await import('../src/shared/join.ts')
 const calc = await import('../src/main/calcFields.ts')
 const st = await import('../src/renderer/src/lib/workspaceState.ts')
 const { defaultSpec } = await import('../src/renderer/src/lib/state.ts')
@@ -108,7 +110,7 @@ const future = {
   activeTab: 'dashboard',
   datasets: [
     { id: 'd1', source: { kind: 'file', path: 'a.csv', sheet: 'Q2', encoding: 'utf16' }, spec: { ...spec, calc: [{ name: 'margin', expr: 'profit/sales' }] }, label: 'Orders' },
-    { id: 'd2', source: { kind: 'join', left: 'd1', right: 'd3', on: [['id', 'id']], how: 'left' }, derived: true },
+    { id: 'd2', source: { kind: 'pivot', from: 'd1', rows: ['id'], values: ['sales'] }, derived: true },
     { id: 'd3', source: { kind: 'file', path: 'b.csv' } }
   ],
   pins: [{ id: 'p1', title: 'Sales', dataset: 'd1', spec, layout: { col: 2, row: 1, w: 6, h: 4 }, note: 'keep me' }]
@@ -304,7 +306,7 @@ await ok('a missing file is skipped: the rest opens, nothing is lost, and locati
   for (const d of [...state.datasets, located]) await db.closeDataset(d.id)
 })
 
-await ok('an unknown dataset kind (e.g. a later "join") is kept, not loaded, and written back as it was', async () => {
+await ok('an unknown dataset kind (e.g. a later "pivot") is kept, not loaded, and written back as it was', async () => {
   const a = await db.importFile(csv)
   const future2 = { ...JSON.parse(JSON.stringify(future)), datasets: [{ id: 'd1', source: { kind: 'file', path: csv, futureOption: 'Q2' }, spec, label: 'Orders' }, future.datasets[1]], pins: [{ ...future.pins[0], dataset: 'd2' }] }
   const file = join(wsDir, 'future.sightline')
@@ -515,6 +517,100 @@ await ok('a located file gets its calculated fields back before its chart is che
   const after = st.toWorkspace({ ...state, datasets: [info2], specs: { [info2.id]: adopted.spec }, calcs: { [info2.id]: fields }, unresolved: adopted.unresolved, pins: adopted.pins, base: adopted.base } as never)
   assert.deepEqual(after.datasets.find((d) => d.id === 'd1')?.calculatedFields, fields, 'and the definitions are saved again under the same entry')
   await db.closeDataset(info2.id)
+})
+
+// ---- joined datasets: stored as a definition, never as a file path ----
+const labelCsv = join(dataDir, 'labels.csv')
+writeFileSync(labelCsv, 'category,label\nFurniture,F\nTechnology,T\nOffice Supplies,O\n')
+const joinSpec = { chart: 'bar', x: 'label', y: 'sales', timeBin: 'month', agg: 'sum', filters: [], limit: 30 }
+const labelSpec = { chart: 'bar', x: 'label', timeBin: 'month', agg: 'count', filters: [], limit: 30 }
+
+await ok('a joined dataset is saved as its definition, rebuilt after its files on open, and its pins keep working', async () => {
+  const a = await db.importFile(csv)
+  const b = await db.importFile(labelCsv)
+  const def = { type: 'left' as const, left: jk.sourceKey(a), right: jk.sourceKey(b), keys: [{ left: 'category', right: 'category' }] }
+  const j = await joins.createJoin(def)
+  const expected = JSON.stringify((await db.chart({ ...joinSpec, datasetId: j.id } as never)).rows)
+  const state = {
+    datasets: [a, b, j],
+    specs: { [a.id]: { ...spec, datasetId: a.id }, [b.id]: { ...labelSpec, datasetId: b.id }, [j.id]: { ...joinSpec, datasetId: j.id } } as never,
+    calcs: {},
+    pins: [{ id: 'pj', title: 'Sales by label', path: j.path, spec: joinSpec as never }],
+    unresolved: [],
+    tab: 'dashboard' as const,
+    activeId: j.id,
+    base: null
+  }
+  const out = st.toWorkspace(state as never)
+  assert.deepEqual(out.datasets.map((d) => d.source['kind']), ['file', 'file', 'join'], 'the join is not written as a file path')
+  assert.deepEqual(ws.joinDefOf(out.datasets[2].source), def)
+  assert.equal((out.pins[0] as { dataset: string }).dataset, out.datasets[2].id)
+  const file = join(wsDir, 'joined.sightline')
+  await files.saveWorkspaceFile(out, file)
+  assert.ok(!readFileSync(file, 'utf8').includes('"path": "join:'), 'no synthetic path leaks into the file')
+
+  for (const d of [j, b, a]) await db.closeDataset(d.id) // a new session
+  const opened = await open(file)
+  assert.deepEqual(opened.entries.map((e) => e.status), ['loaded', 'loaded', 'loaded'])
+  const back = st.fromOpened(opened as never, defaultSpec)
+  assert.equal(back.notes.length, 0, back.notes.join('\n'))
+  assert.equal(back.state.datasets.length, 3)
+  const rebuilt = back.state.datasets[2]
+  assert.deepEqual(rebuilt.join, def, 'the join is rebuilt from its definition')
+  assert.equal(rebuilt.path, jk.joinKey(def), 'with the same key, so pins find it')
+  assert.equal((back.state.pins[0] as { path: string }).path, rebuilt.path)
+  assert.equal(JSON.stringify((await db.chart({ ...back.state.specs[rebuilt.id], datasetId: rebuilt.id } as never)).rows), expected, 'it returns the same rows')
+  assert.equal(st.snapshot(st.toWorkspace(back.state)), st.snapshot(out), 'no phantom unsaved change')
+  for (const d of back.state.datasets) await db.closeDataset(d.id)
+})
+
+await ok('a join whose files are missing stays in the workspace untouched, and re-creating it reconnects its chart and pins', async () => {
+  const gone = join(dataDir, 'labels-gone.csv')
+  copyFileSync(labelCsv, gone)
+  const a = await db.importFile(csv)
+  const b = await db.importFile(gone)
+  const def = { type: 'inner' as const, left: jk.sourceKey(a), right: jk.sourceKey(b), keys: [{ left: 'category', right: 'category' }] }
+  const j = await joins.createJoin(def)
+  const state0 = {
+    datasets: [a, b, j],
+    specs: { [a.id]: { ...spec, datasetId: a.id }, [b.id]: { ...labelSpec, datasetId: b.id }, [j.id]: { ...joinSpec, datasetId: j.id } } as never,
+    calcs: {},
+    pins: [{ id: 'pj', title: 'Sales by label', path: j.path, spec: joinSpec as never }],
+    unresolved: [],
+    tab: 'dashboard' as const,
+    activeId: j.id,
+    base: null
+  }
+  const file = join(wsDir, 'joined-missing.sightline')
+  await files.saveWorkspaceFile(st.toWorkspace(state0 as never), file)
+  for (const d of [j, b, a]) await db.closeDataset(d.id)
+  rmSync(gone) // one of the joined files is gone
+
+  const { state } = st.fromOpened((await open(file)) as never, defaultSpec)
+  assert.deepEqual(state.datasets.map((d) => d.name), ['retail-orders.csv'], 'only the file that still exists loads')
+  assert.equal(state.unresolved.length, 2)
+  const joinEntry = state.unresolved.find((u) => u.entry.source['kind'] === 'join')!
+  assert.match(joinEntry.message ?? '', /is not loaded/, 'the user is told what is missing')
+  assert.equal((state.pins[0] as { path: string }).path, jk.joinKey(def), 'the pin keeps the join key, so the dashboard can offer Re-create join')
+  const kept = st.toWorkspace(state)
+  assert.deepEqual(kept.datasets.find((d) => d.id === joinEntry.entry.id)?.source, joinEntry.entry.source, 'the join definition is written back untouched')
+  assert.equal((kept.pins[0] as { dataset: string }).dataset, joinEntry.entry.id)
+
+  // The file comes back, and the join is created again (what Re-create join does).
+  copyFileSync(labelCsv, gone)
+  const located = await db.importFile(gone)
+  const first = st.adopt(located, state.unresolved, state.pins, state.base, defaultSpec, state.unresolved.find((u) => u.entry.source['kind'] === 'file'))
+  const again = await joins.createJoin(def)
+  assert.equal(st.findWaiting(again, first.unresolved)?.entry.id, joinEntry.entry.id, 'the re-created join finds its waiting entry')
+  const second = st.adopt(again, first.unresolved, first.pins, first.base, defaultSpec)
+  assert.equal(second.unresolved.length, 0)
+  assert.equal(second.spec.x, 'label', 'its saved chart is back')
+  assert.equal((second.pins[0] as { path: string }).path, again.path)
+  const after = st.toWorkspace({ ...state, datasets: [...state.datasets, located, again], specs: { ...state.specs, [again.id]: second.spec }, unresolved: second.unresolved, pins: second.pins, base: second.base } as never)
+  const joinAfter = after.datasets.find((d) => d.id === joinEntry.entry.id)!
+  assert.equal(joinAfter.source['kind'], 'join', 'still a join, not turned into a file')
+  assert.deepEqual(ws.joinDefOf(joinAfter.source), def)
+  for (const d of [again, located, ...state.datasets]) await db.closeDataset(d.id)
 })
 
 await ok('columns that vanished from the file are dropped from the restored chart with a note', async () => {

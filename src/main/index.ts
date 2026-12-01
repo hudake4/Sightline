@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import * as db from './db'
 import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
+import * as joins from './join'
 import { registerWorkspaceIpc } from './workspaceIpc'
-import type { BreakdownSpec, CalcField, ChartSpec, OpenResult, SheetChoice } from '../shared/types'
+import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
 
 const FILE_FILTERS = [
   { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
@@ -80,6 +81,8 @@ function registerIpc(): void {
   ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
   ipcMain.handle('check-calc', (_e, id: string, field: CalcField, editing?: string) => checkCalculatedField(id, field, editing))
   ipcMain.handle('set-calcs', (_e, id: string, fields: CalcField[]) => setCalculatedFields(id, fields))
+  ipcMain.handle('join-preview', (_e, def: JoinDef) => joins.joinPreview(def))
+  ipcMain.handle('create-join', (_e, def: JoinDef) => joins.createJoin(def))
   ipcMain.handle('export-pdf', async (event, defaultName: string) => {
     const win = windowFor(event)
     const res = await dialog.showSaveDialog(win, {

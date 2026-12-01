@@ -22,6 +22,38 @@ export interface DatasetInfo {
   sheetIndex?: number
   /** Layout problems found on import (merged cells, multi-row headers, skipped title rows...). */
   warnings?: string[]
+  /** Set on joined datasets: how to rebuild them. Their `path` is derived from it (see shared/join.ts). */
+  join?: JoinDef
+}
+
+export type JoinType = 'inner' | 'left' | 'right' | 'full'
+
+/** A join between two loaded datasets, referenced by their source key (`path`), so it can be re-created on restart. */
+export interface JoinDef {
+  left: string
+  right: string
+  /** Column pairs that must be equal: `left` names a column of the left dataset, `right` one of the right. */
+  keys: { left: string; right: string }[]
+  type: JoinType
+}
+
+export interface JoinPreview {
+  columns: ColumnInfo[]
+  rows: PreviewRow[]
+  leftRows: number
+  rightRows: number
+  /** Rows where both sides matched; a key that repeats on either side counts every combination. */
+  matched: number
+  leftOnly: number
+  rightOnly: number
+  /** Row count of the result for the chosen join type. */
+  resultRows: number
+  /** Extra copies of left rows caused by duplicate keys on the right (fan-out), and vice versa. */
+  leftRepeated: number
+  rightRepeated: number
+  /** Columns renamed because both datasets have a column of that name. */
+  renamed: { side: 'left' | 'right'; from: string; to: string }[]
+  warnings: string[]
 }
 
 export interface OpenResult {
@@ -215,5 +247,7 @@ export interface SightlineApi {
   checkCalculatedField(datasetId: string, field: CalcField, editing?: string): Promise<CalcCheck>
   /** Replaces the dataset's calculated fields; all are validated before any change is applied. */
   setCalculatedFields(datasetId: string, fields: CalcField[]): Promise<CalcResult>
+  joinPreview(def: JoinDef): Promise<JoinPreview>
+  createJoin(def: JoinDef): Promise<DatasetInfo>
 }
 

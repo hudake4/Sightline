@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
+import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
+import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
@@ -47,6 +48,7 @@ export function App(): React.JSX.Element {
   const [saved, setSaved] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
+  const [joining, setJoining] = useState(false)
 
   const active = datasets.find((d) => d.id === activeId) ?? null
 
@@ -281,6 +283,23 @@ export function App(): React.JSX.Element {
     return null
   }
 
+  // Creating a join that is already loaded returns the same dataset.
+  const addJoined = async (ds: DatasetInfo): Promise<void> => {
+    setJoining(false)
+    if (datasets.some((d) => d.id === ds.id)) {
+      setActiveId(ds.id)
+      setTab('profile')
+    } else await receive({ datasets: [ds], errors: [] })
+  }
+
+  const recreateJoin = async (def: JoinDef): Promise<void> => {
+    try {
+      await addJoined(await window.sightline.createJoin(def))
+    } catch (e) {
+      setErrors([(e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')])
+    }
+  }
+
   const pin = (title: string, full: ChartSpec): void => {
     if (!active) return
     const { datasetId: _ignored, ...spec } = full
@@ -329,7 +348,7 @@ export function App(): React.JSX.Element {
         <ul className="dataset-list">
           {datasets.map((d) => (
             <li key={d.id} className={d.id === activeId ? 'active' : ''}>
-              <button className="ds-main" onClick={() => setActiveId(d.id)} title={d.path}>
+              <button className="ds-main" onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
                 <span className="ds-name">{d.name}</span>
                 <span className="muted small-text">
                   {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
@@ -342,6 +361,9 @@ export function App(): React.JSX.Element {
           ))}
           {datasets.length === 0 && <li className="muted small-text pad">No data loaded</li>}
         </ul>
+        <button className="btn block" onClick={() => setJoining(true)} disabled={datasets.length < 2}>
+          Join datasets…
+        </button>
         <MissingFiles
           items={unresolved}
           busy={busy}
@@ -393,6 +415,7 @@ export function App(): React.JSX.Element {
               sharedFilters={sharedFilters}
               onSharedFilters={setSharedFilters}
               onOpenFiles={() => void openDialog()}
+              onRecreateJoin={(def) => void recreateJoin(def)}
             />
           ) : !active ? (
             <Welcome onOpen={() => void openDialog()} />
@@ -433,6 +456,8 @@ export function App(): React.JSX.Element {
           onCancel={() => setWorkbooks((w) => w.slice(1))}
         />
       )}
+
+      {joining && <JoinDialog datasets={datasets} leftId={activeId} onCancel={() => setJoining(false)} onCreated={addJoined} />}
 
       {dragging && (
         <div className="drop-overlay">

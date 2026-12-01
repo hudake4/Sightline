@@ -6,7 +6,8 @@
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
 // - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
 //   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
-import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, TimeBin } from './types'
+import { JOIN_TYPES } from './join'
+import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, TimeBin } from './types'
 
 export const WORKSPACE_FORMAT = 'sightline-workspace'
 export const WORKSPACE_VERSION = 1
@@ -114,6 +115,27 @@ const isString = (v: unknown): v is string => typeof v === 'string' && v.length 
 
 export function isFileSource(source: DatasetSource): source is FileSource {
   return source.kind === 'file' && isString(source.path)
+}
+
+/**
+ * The join a dataset source describes, or null when it is not a well-formed join. A joined dataset is stored as its
+ * definition (`{ kind: 'join', type, left, right, keys }`), never as rows; `left` and `right` are source keys
+ * (see shared/join.ts) and the join is rebuilt after the files it reads are loaded.
+ */
+export function joinDefOf(source: DatasetSource): JoinDef | null {
+  if (source.kind !== 'join') return null
+  const { type, left, right, keys } = source
+  if (!JOIN_TYPES.includes(type as JoinType) || !isString(left) || !isString(right) || !Array.isArray(keys) || keys.length === 0) return null
+  const pairs: JoinDef['keys'] = []
+  for (const k of keys) {
+    if (!isObject(k) || !isString(k.left) || !isString(k.right)) return null
+    pairs.push({ left: k.left, right: k.right })
+  }
+  return { type: type as JoinType, left, right, keys: pairs }
+}
+
+export function joinSourceOf(def: JoinDef): DatasetSource {
+  return { kind: 'join', type: def.type, left: def.left, right: def.right, keys: def.keys.map((k) => ({ left: k.left, right: k.right })) }
 }
 
 export function emptyWorkspace(): Workspace {
