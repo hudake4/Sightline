@@ -2,8 +2,10 @@ import type { Agg, ChartSpec, ColumnKind } from '../../../shared/types'
 
 const compactFmt = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const fullFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+// Ratios such as margins live below 1, where one decimal would collapse axis ticks into duplicates.
+const smallFmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 
-export const compact = (n: number): string => compactFmt.format(n)
+export const compact = (n: number): string => (Math.abs(n) < 1 ? smallFmt.format(n) : compactFmt.format(n))
 export const full = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : fullFmt.format(n))
 export const percent = (n: number, digits = 0): string => `${(n * 100).toFixed(digits)}%`
 

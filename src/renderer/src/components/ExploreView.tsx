@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
-import type { Agg, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
+import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
+import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
 import { FilterBar } from './FilterBar'
@@ -10,6 +11,9 @@ interface Props {
   spec: ChartSpec
   setSpec: (spec: ChartSpec) => void
   onPin: (title: string, spec: ChartSpec) => void
+  calcs: CalcField[]
+  /** Replaces the dataset's calculated fields; resolves to the failure, or null on success. */
+  onCalcs: (fields: CalcField[], rename?: [string, string]) => Promise<Extract<CalcResult, { ok: false }> | null>
 }
 
 const CHARTS: { type: ChartType; label: string }[] = [
@@ -51,12 +55,13 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   return next
 }
 
-export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin }: Props): React.JSX.Element {
+export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onCalcs }: Props): React.JSX.Element {
   // The stored spec keeps every field the user picked; the effective spec hides the ones this chart type can't use.
   const spec = useMemo(() => fit(rawSpec, dataset), [rawSpec, dataset])
   const [view, setView] = useState<'chart' | 'table'>('chart')
   const [result, setResult] = useState<ChartResult | null>(null)
   const [drivers, setDrivers] = useState(true)
+  const [calcEditor, setCalcEditor] = useState<{ field?: CalcField } | null>(null)
   const handle = useRef<ChartHandle | null>(null)
 
   const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
@@ -97,13 +102,47 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin }: Props): 
   const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
   const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric'
 
+  const editCalc = (name: string): void => setCalcEditor({ field: calcs.find((c) => c.name === name) })
+  const saveCalc = async (field: CalcField): Promise<string | null> => {
+    const old = calcEditor?.field
+    const next = old ? calcs.map((c) => (c.name === old.name ? field : c)) : [...calcs, field]
+    const fail = await onCalcs(next, old && old.name !== field.name ? [old.name, field.name] : undefined)
+    if (!fail) return null
+    return fail.field && fail.field !== field.name ? `"${fail.field}" uses this field and would break: ${fail.error}` : fail.error
+  }
+  const deleteCalc = async (): Promise<string | null> => {
+    const old = calcEditor?.field
+    const fail = await onCalcs(calcs.filter((c) => c.name !== old?.name))
+    if (!fail) return null
+    return fail.field ? `"${fail.field}" uses this field, so it can't be deleted. Change or delete "${fail.field}" first.` : fail.error
+  }
+  // A calculated field can use imported columns and the calculated fields defined before it.
+  const calcAvailable = useMemo(() => {
+    const at = calcEditor?.field ? calcs.findIndex((c) => c.name === calcEditor.field?.name) : -1
+    const later = new Set(at >= 0 ? calcs.slice(at).map((c) => c.name) : [])
+    return dataset.columns.map((c) => c.name).filter((n) => !later.has(n))
+  }, [calcEditor, calcs, dataset])
+
   return (
     <div className={`explore ${drivers ? 'with-drivers' : ''}`}>
       <aside className="fields" aria-label="Fields">
-        <FieldGroup title="Dimensions" columns={dims} />
-        <FieldGroup title="Measures" columns={measures} />
+        <button className="btn small new-calc" onClick={() => setCalcEditor({})}>
+          + New calculated field
+        </button>
+        <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} />
+        <FieldGroup title="Measures" columns={measures} onEdit={editCalc} />
         <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
       </aside>
+      {calcEditor && (
+        <CalcFieldDialog
+          dataset={dataset}
+          field={calcEditor.field}
+          available={calcAvailable}
+          onSave={saveCalc}
+          onDelete={calcEditor.field ? deleteCalc : undefined}
+          onClose={() => setCalcEditor(null)}
+        />
+      )}
 
       <section className="canvas">
         <div className="chart-types" role="tablist" aria-label="Chart type">
@@ -191,7 +230,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin }: Props): 
   )
 }
 
-function FieldGroup({ title, columns }: { title: string; columns: ColumnInfo[] }): React.JSX.Element {
+function FieldGroup({ title, columns, onEdit }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void }): React.JSX.Element {
   return (
     <div className="field-group">
       <h3>{title}</h3>
@@ -205,12 +244,17 @@ function FieldGroup({ title, columns }: { title: string; columns: ColumnInfo[] }
             e.dataTransfer.setData('text/plain', c.name)
             e.dataTransfer.effectAllowed = 'copy'
           }}
-          title={`${c.name} · ${c.type}`}
+          title={`${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
         >
           <span className="glyph" aria-hidden>
             {kindGlyph(c.kind)}
           </span>
           <span className="name">{c.name}</span>
+          {c.calculated && (
+            <button className="calc-edit" aria-label={`Edit calculated field ${c.name}`} title="Edit calculated field" onClick={() => onEdit(c.name)}>
+              ƒx
+            </button>
+          )}
         </div>
       ))}
     </div>

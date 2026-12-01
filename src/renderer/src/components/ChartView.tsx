@@ -71,8 +71,9 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     return () => {
       cancelled = true
     }
+    // dataset.columns changes when calculated fields are edited, which can change results for the same spec.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, ready])
+  }, [key, ready, dataset.columns])
 
   useEffect(() => {
     if (view !== 'chart' || !host.current) return

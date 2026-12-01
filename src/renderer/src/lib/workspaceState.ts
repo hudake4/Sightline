@@ -1,6 +1,6 @@
 // Maps the app's in-memory state to and from the workspace file format. Pure functions (plus the legacy
 // localStorage helpers at the bottom) so the round trip can be checked without a UI.
-import type { ChartSpec, DatasetInfo } from '../../../shared/types'
+import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
 import {
   isFileSource,
   isTextItem,
@@ -34,6 +34,8 @@ export interface Unresolved {
 export interface SessionState {
   datasets: DatasetInfo[]
   specs: Record<string, ChartSpec>
+  /** Calculated field definitions per dataset id, in dependency order. */
+  calcs: Record<string, CalcField[]>
   /** The dashboard in order: pinned charts and text blocks. */
   pins: DashItem[]
   unresolved: Unresolved[]
@@ -90,7 +92,11 @@ export function toWorkspace(s: SessionState): Workspace {
     const spec = s.specs[ds.id]
     const { sheet: _sheet, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
     const source = { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}) }
-    entries.push({ ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) })
+    const entry: WorkspaceDataset = { ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) }
+    const fields = s.calcs[ds.id]
+    if (fields?.length) entry.calculatedFields = fields
+    else delete entry.calculatedFields
+    entries.push(entry)
   }
   for (const u of s.unresolved) {
     const id = claim(u.entry.id)
@@ -139,6 +145,7 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
   const notes = [...opened.warnings]
   const datasets: DatasetInfo[] = []
   const specs: Record<string, ChartSpec> = {}
+  const calcs: Record<string, CalcField[]> = {}
   const unresolved: Unresolved[] = []
   const refById = new Map<string, string>()
   const runtimeById = new Map<string, string>()
@@ -151,6 +158,8 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
       datasets.push(info)
       runtimeById.set(entry.id, info.id)
       refById.set(entry.id, info.path)
+      if (result.calculatedFields?.length) calcs[info.id] = result.calculatedFields
+      if (result.message) notes.push(`${info.name}: ${result.message}`)
       const fitted = fitSpec(entry.spec, info, defaultSpec, notes)
       specs[info.id] = fitted
     } else {
@@ -171,7 +180,7 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
   const activeId = runtimeById.get(ws.activeDataset ?? '') ?? datasets[datasets.length - 1]?.id ?? null
   const wanted = TAB_IDS.find((t) => t === ws.activeTab)
   const tab: Tab = wanted && (activeId || wanted === 'dashboard') ? wanted : activeId ? 'explore' : 'dashboard'
-  return { state: { datasets, specs, pins, unresolved, tab, activeId, base: ws }, notes }
+  return { state: { datasets, specs, calcs, pins, unresolved, tab, activeId, base: ws }, notes }
 }
 
 function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: DefaultSpec, notes: string[]): ChartSpec {
@@ -179,6 +188,11 @@ function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: D
   const { spec, dropped } = reconcileSpec(start, info.columns)
   if (dropped.length) notes.push(`${info.name}: the saved chart used ${dropped.map((d) => `"${d}"`).join(', ')}, which is no longer in the file, so it was left out.`)
   return { ...spec, datasetId: info.id }
+}
+
+/** The workspace entry a freshly loaded file belongs to: the one chosen via "Locate", else one with the same path and sheet. */
+export function findWaiting(info: DatasetInfo, unresolved: Unresolved[], target?: Unresolved): Unresolved | undefined {
+  return target ?? unresolved.find((u) => isFileSource(u.entry.source) && sourceMatches(u.entry.source, info))
 }
 
 /**
@@ -193,7 +207,7 @@ export function adopt(
   defaultSpec: DefaultSpec,
   target?: Unresolved
 ): { spec: ChartSpec; unresolved: Unresolved[]; pins: DashItem[]; base: Workspace | null; notes: string[] } {
-  const waiting = target ?? unresolved.find((u) => isFileSource(u.entry.source) && sourceMatches(u.entry.source, info))
+  const waiting = findWaiting(info, unresolved, target)
   const notes: string[] = []
   if (!waiting) return { spec: defaultSpec(info), unresolved, pins, base, notes }
   const oldRef = refOf(waiting.entry)
