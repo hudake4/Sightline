@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/hudake4/Sightline/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* isolate capture scripts from the real profile ([591ab1b](https://github.com/hudake4/Sightline/commit/591ab1b6a996507ee7bff538640ed581164d18b1)), closes [#20](https://github.com/hudake4/Sightline/issues/20)
+
 ## [0.2.0](https://github.com/hudake4/Sightline/compare/v0.1.0...v0.2.0) (2026-12-01)
 
 
