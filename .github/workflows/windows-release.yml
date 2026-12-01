@@ -74,12 +74,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build the NSIS installer without publishing
+      - name: Build the NSIS installer and portable exe without publishing
         run: npm run dist
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-      - name: Upload installer to release
+      - name: Upload installer and portable exe to release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-please.outputs.tag_name }}
@@ -87,10 +87,12 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:RELEASE_VERSION -replace '^v', ''
-          $installer = "release/Sightline Setup $version.exe"
-          if (-not (Test-Path -LiteralPath $installer)) {
-            throw "Expected NSIS installer was not created: $installer"
+          $artifacts = @("release/Sightline-Setup-$version.exe", "release/Sightline-Portable-$version.exe")
+          foreach ($artifact in $artifacts) {
+            if (-not (Test-Path -LiteralPath $artifact)) {
+              throw "Expected artifact was not created: $artifact"
+            }
           }
 
-          gh release upload $env:RELEASE_TAG $installer --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $env:RELEASE_TAG @artifacts --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

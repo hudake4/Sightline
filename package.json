@@ -3,6 +3,7 @@
   "productName": "Sightline",
   "version": "0.1.0",
   "description": "Data exploration and reporting for analysts",
+  "author": "Ethan Hudak",
   "main": "./out/main/index.js",
   "private": true,
   "scripts": {
@@ -10,29 +11,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist": "electron-vite build && electron-builder --win nsis --publish never"
-  },
-  "build": {
-    "appId": "com.hudake4.sightline",
-    "productName": "Sightline",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "out/**/*",
-      "package.json"
-    ],
-    "asarUnpack": [
-      "**/*.node",
-      "**/node_modules/@duckdb/**"
-    ],
-    "win": {
-      "target": "nsis"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+    "dist": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
@@ -51,5 +30,57 @@
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
+  },
+  "build": {
+    "appId": "com.hudake4.sightline",
+    "productName": "Sightline",
+    "copyright": "Copyright (c) Ethan Hudak",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/node_modules/@duckdb/**"
+    ],
+    "fileAssociations": [
+      { "ext": "csv", "name": "Sightline.csv", "description": "CSV data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "tsv", "name": "Sightline.tsv", "description": "TSV data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "parquet", "name": "Sightline.parquet", "description": "PARQUET data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "jsonl", "name": "Sightline.jsonl", "description": "JSONL data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "ndjson", "name": "Sightline.ndjson", "description": "NDJSON data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "xlsx", "name": "Sightline.xlsx", "description": "XLSX data file", "icon": "icon.ico", "role": "Editor" },
+      { "ext": "xlsm", "name": "Sightline.xlsm", "description": "XLSM data file", "icon": "icon.ico", "role": "Editor" }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Sightline-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Sightline-Portable-${version}.${ext}"
+    }
   }
 }
