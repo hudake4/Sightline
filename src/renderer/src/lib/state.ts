@@ -1,4 +1,5 @@
 import type { ChartSpec, DatasetInfo } from '../../../shared/types'
+import { sanitizeItems, type CardLayout, type TextBlock } from './dashLayout.ts'
 
 export type Tab = 'data' | 'profile' | 'explore' | 'insights' | 'dashboard'
 
@@ -12,6 +13,8 @@ export interface Pin {
   spec: Omit<ChartSpec, 'datasetId'>
   /** Apply the dashboard's shared filters to this chart; absent means yes, so older pins still inherit. */
   inheritFilters?: boolean
+  /** Size preset on the dashboard grid; missing means half width, normal height. */
+  layout?: CardLayout
 }
 
 /** Whether a pin belongs to a dataset: same file, and the same sheet for Excel (old pins match the first sheet). */
@@ -27,6 +30,9 @@ export function pinSource(pin: Pick<Pin, 'path' | 'sheet'>): string {
   return pin.sheet === undefined ? file : `${file} / ${pin.sheet}`
 }
 
+/** One entry in the dashboard's ordered list: a pinned chart or a text block. */
+export type DashItem = Pin | TextBlock
+
 export function defaultSpec(ds: DatasetInfo): ChartSpec {
   const time = ds.columns.find((c) => c.kind === 'temporal')
   const numeric = ds.columns.filter((c) => c.kind === 'numeric' && !/(^|_|\s)id$/i.test(c.name))
@@ -39,16 +45,16 @@ export function defaultSpec(ds: DatasetInfo): ChartSpec {
   return { ...base, x: dim?.name, agg: 'count' }
 }
 
-export function loadPins(): Pin[] {
+export function loadPins(): DashItem[] {
   try {
     const raw = localStorage.getItem('sightline.pins')
-    return raw ? (JSON.parse(raw) as Pin[]) : []
+    return raw ? sanitizeItems<DashItem>(JSON.parse(raw)) : []
   } catch {
     return []
   }
 }
 
-export function savePins(pins: Pin[]): void {
+export function savePins(pins: DashItem[]): void {
   try {
     localStorage.setItem('sightline.pins', JSON.stringify(pins))
   } catch {
