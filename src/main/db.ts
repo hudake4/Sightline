@@ -26,8 +26,10 @@ import { extractSheet, type ExtractedSheet } from './excel.ts'
 const MAX_COLOR_SERIES = 7
 const MAX_PROFILE_TOP = 8
 
-interface Dataset extends DatasetInfo {
+export interface Dataset extends DatasetInfo {
   table: string
+  /** Underlying table when calculated fields put a view (`table`) in front of it. */
+  base?: string
   profile?: DatasetProfile
 }
 
@@ -45,7 +47,7 @@ async function conn(): Promise<DuckDBConnection> {
 
 type Row = Record<string, unknown>
 
-async function run(sql: string): Promise<Row[]> {
+export async function run(sql: string): Promise<Row[]> {
   const c = await conn()
   const reader = await c.runAndReadAll(sql)
   return reader.getRowObjectsJson() as Row[]
@@ -57,10 +59,10 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
-const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`
+export const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`
 const lit = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
-function kindOf(type: string): ColumnKind {
+export function kindOf(type: string): ColumnKind {
   const t = type.toUpperCase()
   if (t === 'BOOLEAN') return 'boolean'
   if (t === 'DATE' || t.startsWith('TIMESTAMP')) return 'temporal'
@@ -138,11 +140,12 @@ export async function importFile(path: string, sheet?: SheetChoice): Promise<Dat
 export async function closeDataset(id: string): Promise<void> {
   const ds = datasets.get(id)
   if (!ds) return
-  await run(`DROP TABLE IF EXISTS ${ds.table}`)
+  if (ds.base) await run(`DROP VIEW IF EXISTS ${ds.table}`)
+  await run(`DROP TABLE IF EXISTS ${ds.base ?? ds.table}`)
   datasets.delete(id)
 }
 
-function get(id: string): Dataset {
+export function get(id: string): Dataset {
   const ds = datasets.get(id)
   if (!ds) throw new Error('Dataset is no longer loaded')
   return ds

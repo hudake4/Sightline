@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as db from './db'
+import { setCalculatedFields } from './calcFields'
 import { isFileSource, parseWorkspace, serializeWorkspace, type OpenedEntry, type Workspace } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
@@ -70,7 +71,16 @@ export async function loadEntries(ws: Workspace, found: Record<string, boolean>)
       try {
         // An Excel source names its worksheet; other files have none.
         const sheet = typeof d.source.sheet === 'string' && d.source.sheet ? { name: d.source.sheet } : undefined
-        entries.push({ id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) })
+        const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) }
+        // Calculated fields come back before the saved chart is checked against the columns, so charts that use them survive.
+        if (d.calculatedFields?.length) {
+          const res = await setCalculatedFields(entry.dataset!.id, d.calculatedFields)
+          if (res.ok) {
+            entry.dataset = res.dataset
+            entry.calculatedFields = d.calculatedFields
+          } else entry.message = `Calculated field "${res.field}" could not be restored: ${res.error}`
+        }
+        entries.push(entry)
       } catch (e) {
         entries.push({ id: d.id, status: 'error', message: e instanceof Error ? e.message : String(e) })
       }

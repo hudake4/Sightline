@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChartSpec, DatasetInfo, Insight, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
+import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
@@ -8,10 +8,11 @@ import { InsightsView } from './components/InsightsView'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
+import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 import { defaultSpec, type DashItem, type Tab } from './lib/state'
-import { adopt, clearLegacyPins, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
+import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -31,6 +32,8 @@ export function App(): React.JSX.Element {
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
   const [pins, setPins] = useState<DashItem[]>([])
   const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
+  /** Calculated field definitions per dataset id, in dependency order. */
+  const [calcs, setCalcs] = useState<Record<string, CalcField[]>>({})
   const [errors, setErrors] = useState<string[]>([])
   const [notes, setNotes] = useState<string[]>([])
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
@@ -49,13 +52,13 @@ export function App(): React.JSX.Element {
 
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
-  const workspace = useMemo(() => toWorkspace({ datasets, specs, pins, unresolved, tab, activeId, base }), [datasets, specs, pins, unresolved, tab, activeId, base])
+  const workspace = useMemo(() => toWorkspace({ datasets, specs, calcs, pins, unresolved, tab, activeId, base }), [datasets, specs, calcs, pins, unresolved, tab, activeId, base])
   const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
   // Handlers that run after an await read the latest values from here instead of a stale closure.
   const live = useRef({ unresolved, pins, base, workspace, wsFile })
   live.current = { unresolved, pins, base, workspace, wsFile }
 
-  const receive = useCallback((res: OpenResult, target?: Unresolved) => {
+  const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
     const warnings = res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`))
     setNotes(warnings)
@@ -65,27 +68,41 @@ export function App(): React.JSX.Element {
     let { unresolved: waiting, pins: pinned, base: baseDoc } = live.current
     const before = waiting
     const fresh: Record<string, ChartSpec> = {}
+    const restored: Record<string, CalcField[]> = {}
+    const loaded: DatasetInfo[] = []
     const adoptNotes: string[] = []
-    res.datasets.forEach((d, i) => {
+    for (let i = 0; i < res.datasets.length; i++) {
+      let d = res.datasets[i]
+      // The saved calculated fields come back first, so a chart that uses one is not cut down to the file's own columns.
+      const fields = findWaiting(d, waiting, i === 0 ? target : undefined)?.entry.calculatedFields
+      if (fields?.length) {
+        const r = await window.sightline.setCalculatedFields(d.id, fields)
+        if (r.ok) {
+          d = r.dataset
+          restored[d.id] = fields
+        } else adoptNotes.push(`${d.name}: calculated field "${r.field}" could not be restored: ${r.error}`)
+      }
       const a = adopt(d, waiting, pinned, baseDoc, defaultSpec, i === 0 ? target : undefined)
       fresh[d.id] = a.spec
       adoptNotes.push(...a.notes)
       ;({ unresolved: waiting, pins: pinned, base: baseDoc } = a)
-    })
+      loaded.push(d)
+    }
     setUnresolved(waiting)
     setPins(pinned)
     setBase(baseDoc)
     setNotes([...warnings, ...adoptNotes])
-    setDatasets((prev) => [...prev, ...res.datasets])
+    setDatasets((prev) => [...prev, ...loaded])
+    setCalcs((prev) => ({ ...prev, ...restored }))
     setSpecs((prev) => ({ ...prev, ...fresh }))
-    setActiveId(res.datasets[res.datasets.length - 1].id)
+    setActiveId(loaded[loaded.length - 1].id)
     if (waiting === before) setTab('profile')
   }, [])
 
   const openDialog = useCallback(async () => {
     setBusy(true)
     try {
-      receive(await window.sightline.openDialog())
+      await receive(await window.sightline.openDialog())
     } finally {
       setBusy(false)
     }
@@ -96,7 +113,7 @@ export function App(): React.JSX.Element {
       if (paths.length === 0) return
       setBusy(true)
       try {
-        receive(await window.sightline.openPaths(paths))
+        await receive(await window.sightline.openPaths(paths))
       } finally {
         setBusy(false)
       }
@@ -108,7 +125,7 @@ export function App(): React.JSX.Element {
     setWorkbooks((w) => w.slice(1))
     setBusy(true)
     try {
-      receive(await window.sightline.openSheets(book.path, choices))
+      await receive(await window.sightline.openSheets(book.path, choices))
     } finally {
       setBusy(false)
     }
@@ -121,6 +138,7 @@ export function App(): React.JSX.Element {
     live.current = { ...live.current, unresolved: state.unresolved, pins: state.pins, base: state.base } // for a file opened right after
     setDatasets(state.datasets)
     setSpecs(state.specs)
+    setCalcs(state.calcs)
     setPins(state.pins)
     setUnresolved(state.unresolved)
     setBase(state.base)
@@ -164,7 +182,7 @@ export function App(): React.JSX.Element {
     if (!path) return
     setBusy(true)
     try {
-      receive(await window.sightline.openPaths([path]), u)
+      await receive(await window.sightline.openPaths([path]), u)
     } finally {
       setBusy(false)
     }
@@ -248,10 +266,20 @@ export function App(): React.JSX.Element {
     await window.sightline.closeDataset(id)
     const rest = datasets.filter((d) => d.id !== id)
     setDatasets(rest)
+    setCalcs(({ [id]: _closed, ...others }) => others)
     if (activeId === id) setActiveId(rest[rest.length - 1]?.id ?? null)
   }
 
   const setSpec = (spec: ChartSpec): void => setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+
+  const saveCalcs = async (id: string, fields: CalcField[], rename?: [string, string]): Promise<Extract<CalcResult, { ok: false }> | null> => {
+    const res = await window.sightline.setCalculatedFields(id, fields)
+    if (!res.ok) return res
+    setDatasets((prev) => prev.map((d) => (d.id === id ? res.dataset : d)))
+    setCalcs((prev) => ({ ...prev, [id]: fields }))
+    setSpecs((prev) => (prev[id] ? { ...prev, [id]: pruneSpec(prev[id], res.dataset, rename) } : prev))
+    return null
+  }
 
   const pin = (title: string, full: ChartSpec): void => {
     if (!active) return
@@ -383,7 +411,14 @@ export function App(): React.JSX.Element {
               }}
             />
           ) : tab === 'explore' && specs[active.id] ? (
-            <ExploreView dataset={active} spec={specs[active.id]} setSpec={setSpec} onPin={pin} />
+            <ExploreView
+              dataset={active}
+              spec={specs[active.id]}
+              setSpec={setSpec}
+              onPin={pin}
+              calcs={calcs[active.id] ?? []}
+              onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
+            />
           ) : (
             <InsightsView dataset={active} onOpen={openInsight} />
           )}

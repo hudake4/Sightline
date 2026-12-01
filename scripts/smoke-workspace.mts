@@ -19,6 +19,7 @@ const sample = fileURLToPath(new URL('../sample-data/retail-orders.csv', import.
 const ws = await import('../src/shared/workspace.ts')
 const files = await import('../src/main/workspaceFile.ts')
 const db = await import('../src/main/db.ts')
+const calc = await import('../src/main/calcFields.ts')
 const st = await import('../src/renderer/src/lib/workspaceState.ts')
 const { defaultSpec } = await import('../src/renderer/src/lib/state.ts')
 
@@ -193,6 +194,7 @@ const pinSpec2 = { chart: 'histogram', x: 'sales', timeBin: 'month', agg: 'sum',
 const state0 = {
   datasets: [info],
   specs: { [info.id]: chartSpec },
+  calcs: {},
   pins: [
     { id: 'p1', title: 'Profit by quarter', path: info.path, spec: pinSpec, layout: { w: 2 } },
     { id: 'p2', title: 'Sales spread', path: info.path, spec: pinSpec2 }
@@ -342,6 +344,7 @@ await ok('two worksheets of one workbook round trip, each with its own pins; a s
   const state = {
     datasets: [sales, costs],
     specs: { [sales.id]: { ...salesSpec, datasetId: sales.id }, [costs.id]: { ...costsSpec, datasetId: costs.id } } as never,
+    calcs: {},
     pins: [pin('ps', 'Sales pin', 'Sales', salesSpec), pin('pc', 'Costs pin', 'Costs', costsSpec), pin('pold', 'Saved before sheets existed', undefined, salesSpec)],
     unresolved: [],
     tab: 'dashboard' as const,
@@ -407,7 +410,7 @@ await ok('dashboard text blocks and layout round trip in order, alongside charts
   const a = await db.importFile(csv)
   const textBlock = { id: 't1', kind: 'text', style: 'heading', text: 'Regional overview', layout: { w: 'full' } }
   const chart = { id: 'c1', title: 'Sales', path: csv, spec: spec as never, layout: { w: 'full', h: 'tall' }, inheritFilters: false }
-  const state = { datasets: [a], specs: { [a.id]: { ...spec, datasetId: a.id } } as never, pins: [textBlock, chart, { id: 't2', kind: 'text', style: 'text', text: 'Note' }], unresolved: [], tab: 'dashboard' as const, activeId: a.id, base: null }
+  const state = { datasets: [a], specs: { [a.id]: { ...spec, datasetId: a.id } } as never, calcs: {}, pins: [textBlock, chart, { id: 't2', kind: 'text', style: 'text', text: 'Note' }], unresolved: [], tab: 'dashboard' as const, activeId: a.id, base: null }
   const out = st.toWorkspace(state as never)
   assert.deepEqual(out.pins.map((p) => p.id), ['t1', 'c1', 't2'], 'order is kept')
   assert.deepEqual(out.pins[0], textBlock, 'a text block is stored as it is')
@@ -428,6 +431,90 @@ await ok('dashboard text blocks and layout round trip in order, alongside charts
   // A text block has no file, so it never creates a dataset entry.
   assert.equal(out.datasets.length, 1)
   for (const d of [a, ...back.state.datasets]) await db.closeDataset(d.id)
+})
+
+// ---- calculated fields: charts that use one must survive a save / reopen ----
+await ok('a chart on a calculated field survives save and reopen; the field is re-applied before the chart is checked', async () => {
+  const a = await db.importFile(csv)
+  const fields = [{ name: 'margin', expression: 'profit / sales' }, { name: 'high margin', expression: '[margin] >= 0.2' }]
+  const applied = await calc.setCalculatedFields(a.id, fields)
+  assert.ok(applied.ok, JSON.stringify(applied))
+  const info2 = (applied as { dataset: typeof a }).dataset
+  const onCalc = { chart: 'bar', x: 'category', y: 'margin', timeBin: 'month', agg: 'avg', filters: [{ field: 'high margin', op: 'in', values: ['true'] }], limit: 30 }
+  const expected = JSON.stringify((await db.chart({ ...onCalc, datasetId: info2.id } as never)).rows)
+  const pin = { id: 'pm', title: 'Average margin', path: csv, spec: onCalc as never }
+  const state = { datasets: [info2], specs: { [info2.id]: { ...onCalc, datasetId: info2.id } } as never, calcs: { [info2.id]: fields }, pins: [pin], unresolved: [], tab: 'explore' as const, activeId: info2.id, base: null }
+  const out = st.toWorkspace(state as never)
+  assert.deepEqual(out.datasets[0].calculatedFields, fields, 'the definitions are written with the dataset')
+  const file = join(wsDir, 'calc.sightline')
+  await files.saveWorkspaceFile(out, file)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).datasets[0].calculatedFields, fields)
+
+  await db.closeDataset(info2.id) // a new session: the imported file has no calculated fields until they are re-applied
+  const opened = await open(file)
+  assert.equal(opened.entries[0].status, 'loaded')
+  assert.deepEqual((opened.entries[0] as { calculatedFields?: unknown }).calculatedFields, fields)
+  assert.ok(opened.entries[0].dataset!.columns.some((c) => c.name === 'margin' && c.calculated), 'the column exists on the loaded dataset')
+  const back = st.fromOpened(opened as never, defaultSpec)
+  assert.equal(back.notes.length, 0, back.notes.join('\n'))
+  const restored = back.state.specs[back.state.datasets[0].id]
+  assert.equal(restored.y, 'margin', 'the chart still plots the calculated field')
+  assert.deepEqual(restored.filters, onCalc.filters, 'and still filters on one')
+  assert.deepEqual(back.state.calcs[back.state.datasets[0].id], fields)
+  assert.equal(JSON.stringify((await db.chart({ ...restored, datasetId: back.state.datasets[0].id } as never)).rows), expected, 'the chart returns the same rows')
+  assert.equal(st.snapshot(st.toWorkspace(back.state)), st.snapshot(out), 'no phantom unsaved change')
+  for (const d of back.state.datasets) await db.closeDataset(d.id)
+})
+
+await ok('definitions that no longer compile are reported, the file still opens, and nothing else is lost', async () => {
+  const w = ws.emptyWorkspace()
+  w.datasets = [{ id: 'd1', source: { kind: 'file', path: csv }, spec: spec as never, calculatedFields: [{ name: 'broken', expression: 'no_such_column * 2' }] }]
+  const f = join(wsDir, 'calc-broken.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const opened = await open(f)
+  assert.equal(opened.entries[0].status, 'loaded', 'the dataset itself loads')
+  assert.match(opened.entries[0].message ?? '', /"broken" could not be restored/)
+  const back = st.fromOpened(opened as never, defaultSpec)
+  assert.ok(back.notes.some((n) => /could not be restored/.test(n)), 'the user is told')
+  assert.deepEqual(back.state.calcs, {})
+  for (const d of back.state.datasets) await db.closeDataset(d.id)
+})
+
+await ok('malformed calculated fields in a file are dropped with a warning, valid ones kept', () => {
+  const r = ws.validateWorkspace({
+    ...good,
+    datasets: [{ id: 'd1', source: { kind: 'file', path: 'a.csv' }, calculatedFields: [{ name: 'ok', expression: '1 + 1' }, { name: 'no expression' }, 'nope', { name: '', expression: 'x' }] }]
+  })
+  assert.deepEqual(r.workspace.datasets[0].calculatedFields, [{ name: 'ok', expression: '1 + 1' }])
+  assert.ok(r.warnings.some((x) => /calculated fields/.test(x)))
+  const none = ws.validateWorkspace({ ...good, datasets: [{ id: 'd1', source: { kind: 'file', path: 'a.csv' }, calculatedFields: 'junk' }] })
+  assert.equal(none.workspace.datasets[0].calculatedFields, undefined)
+})
+
+await ok('a located file gets its calculated fields back before its chart is checked (the renderer applies them, then adopts)', async () => {
+  const fields = [{ name: 'margin', expression: 'profit / sales' }]
+  const onCalc = { chart: 'bar', x: 'category', y: 'margin', timeBin: 'month', agg: 'avg', filters: [], limit: 30 }
+  const w = ws.emptyWorkspace()
+  const gone = join(dataDir, 'gone.csv')
+  w.datasets = [{ id: 'd1', source: { kind: 'file', path: gone }, spec: onCalc as never, calculatedFields: fields }]
+  const f = join(wsDir, 'calc-missing.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const { state } = st.fromOpened((await open(f)) as never, defaultSpec)
+  assert.equal(state.unresolved.length, 1)
+  assert.deepEqual(state.unresolved[0].entry.calculatedFields, fields, 'the definitions wait with the entry')
+  const located = await db.importFile(csv)
+  const waiting = st.findWaiting(located, state.unresolved, state.unresolved[0])
+  assert.deepEqual(waiting?.entry.calculatedFields, fields)
+  // What App.receive does: apply the definitions, then adopt with the updated columns.
+  const applied = await calc.setCalculatedFields(located.id, waiting!.entry.calculatedFields!)
+  assert.ok(applied.ok)
+  const info2 = (applied as { dataset: typeof located }).dataset
+  const adopted = st.adopt(info2, state.unresolved, state.pins, state.base, defaultSpec, state.unresolved[0])
+  assert.equal(adopted.spec.y, 'margin', 'the chart keeps the calculated field')
+  assert.equal(adopted.notes.length, 0)
+  const after = st.toWorkspace({ ...state, datasets: [info2], specs: { [info2.id]: adopted.spec }, calcs: { [info2.id]: fields }, unresolved: adopted.unresolved, pins: adopted.pins, base: adopted.base } as never)
+  assert.deepEqual(after.datasets.find((d) => d.id === 'd1')?.calculatedFields, fields, 'and the definitions are saved again under the same entry')
+  await db.closeDataset(info2.id)
 })
 
 await ok('columns that vanished from the file are dropped from the restored chart with a note', async () => {

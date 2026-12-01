@@ -26,6 +26,11 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
   useEffect(() => {
     if (DRIVER_AGGS.includes(spec.agg)) setAgg(spec.agg)
   }, [spec.agg])
+  // A deleted or retyped calculated field can no longer be the measure.
+  useEffect(() => {
+    if (measure && !numeric.some((c) => c.name === measure)) setMeasure(numeric[0]?.name ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataset.columns])
 
   const filterKey = JSON.stringify(spec.filters)
   useEffect(() => {
@@ -41,7 +46,7 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataset.id, measure, agg, filterKey])
+  }, [dataset.id, dataset.columns, measure, agg, filterKey])
 
   if (numeric.length === 0) {
     return (

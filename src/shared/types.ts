@@ -6,6 +6,8 @@ export interface ColumnInfo {
   name: string
   type: string
   kind: ColumnKind
+  /** True for calculated fields. */
+  calculated?: boolean
 }
 
 export interface DatasetInfo {
@@ -163,6 +165,28 @@ export interface BreakdownSpec {
 
 export type PreviewRow = Record<string, string | number | boolean | null>
 
+/** A calculated field definition; plain data so it can be saved with a workspace. */
+export interface CalcField {
+  name: string
+  expression: string
+}
+
+/** Live check of one calculated field: its result type and the first rows, or why it is invalid. */
+export type CalcCheck =
+  | {
+      ok: true
+      type: string
+      kind: ColumnKind
+      /** Fields the expression reads followed by the field itself; `rows` follow this order. */
+      columns: string[]
+      rows: (string | number | boolean | null)[][]
+      nonNull: number
+      total: number
+    }
+  | { ok: false; error: string; target: 'name' | 'expression'; at?: number }
+
+export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error: string; field: string }
+
 export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
@@ -187,5 +211,9 @@ export interface SightlineApi {
   sessionSave(workspace: Workspace, file: string | null): Promise<void>
   /** File picker for a missing source; returns the chosen path. */
   locateFile(name: string): Promise<string | null>
+  /** `editing` names the existing field being changed, so it may keep its name and only sees fields defined before it. */
+  checkCalculatedField(datasetId: string, field: CalcField, editing?: string): Promise<CalcCheck>
+  /** Replaces the dataset's calculated fields; all are validated before any change is applied. */
+  setCalculatedFields(datasetId: string, fields: CalcField[]): Promise<CalcResult>
 }
 

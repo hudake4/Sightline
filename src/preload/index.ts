@@ -19,7 +19,9 @@ const api: SightlineApi = {
   workspaceStartup: () => ipcRenderer.invoke('workspace-startup'),
   workspaceSave: (ws, file, saveAs) => ipcRenderer.invoke('workspace-save', ws, file, saveAs),
   sessionSave: (ws, file) => ipcRenderer.invoke('session-save', ws, file),
-  locateFile: (name) => ipcRenderer.invoke('locate-file', name)
+  locateFile: (name) => ipcRenderer.invoke('locate-file', name),
+  checkCalculatedField: (id, field, editing) => ipcRenderer.invoke('check-calc', id, field, editing),
+  setCalculatedFields: (id, fields) => ipcRenderer.invoke('set-calcs', id, fields)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

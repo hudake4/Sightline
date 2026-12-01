@@ -6,7 +6,7 @@
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
 // - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
 //   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
-import type { Agg, ChartSpec, ChartType, DatasetInfo, Filter, TimeBin } from './types'
+import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, TimeBin } from './types'
 
 export const WORKSPACE_FORMAT = 'sightline-workspace'
 export const WORKSPACE_VERSION = 1
@@ -26,6 +26,8 @@ export interface WorkspaceDataset extends Extra {
   source: DatasetSource
   /** Last Explore state for this dataset. */
   spec?: SavedSpec
+  /** Calculated fields defined on this dataset, in dependency order; re-applied when the dataset is loaded. */
+  calculatedFields?: CalcField[]
 }
 
 export interface WorkspacePin extends Extra {
@@ -75,7 +77,10 @@ export interface OpenedEntry {
   id: string
   status: EntryStatus
   dataset?: DatasetInfo
+  /** Why the dataset is not loaded, or (when loaded) what could not be restored on it. */
   message?: string
+  /** The calculated fields that were applied to `dataset`, so the app can keep editing them. */
+  calculatedFields?: CalcField[]
 }
 
 export interface OpenedWorkspace {
@@ -128,6 +133,12 @@ function sanitizeFilter(raw: unknown): Filter | null {
   }
   if (raw.bin !== undefined && !BINS.includes(raw.bin as TimeBin)) delete out.bin
   return out as unknown as Filter
+}
+
+/** Keeps well-formed calculated field definitions (a name and an expression, both text); the rest are dropped. */
+export function sanitizeCalcFields(raw: unknown): CalcField[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((f) => (isObject(f) && isString(f.name) && isString(f.expression) ? [{ name: f.name, expression: f.expression }] : []))
 }
 
 /** Checks a chart spec from a file; fills in the cosmetic fields it can and returns null if the chart is unusable. */
@@ -201,6 +212,13 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
         delete entry.spec
         warnings.push(`Reset the chart for "${d.id}": its saved chart was not valid.`)
       }
+    }
+    if (d.calculatedFields !== undefined) {
+      const fields = sanitizeCalcFields(d.calculatedFields)
+      if (fields.length > 0) entry.calculatedFields = fields
+      else delete entry.calculatedFields
+      const wanted = Array.isArray(d.calculatedFields) ? d.calculatedFields.length : 0
+      if (fields.length < wanted || !Array.isArray(d.calculatedFields)) warnings.push(`Dropped calculated fields for "${d.id}" that were not valid.`)
     }
     datasets.push(entry)
   }
