@@ -14,7 +14,12 @@ const api: SightlineApi = {
   drivers: (spec) => ipcRenderer.invoke('drivers', spec),
   preview: (id, limit) => ipcRenderer.invoke('preview', id, limit),
   exportPdf: (name) => ipcRenderer.invoke('export-pdf', name),
-  closeDataset: (id) => ipcRenderer.invoke('close-dataset', id)
+  closeDataset: (id) => ipcRenderer.invoke('close-dataset', id),
+  workspaceOpen: (file) => ipcRenderer.invoke('workspace-open', file),
+  workspaceStartup: () => ipcRenderer.invoke('workspace-startup'),
+  workspaceSave: (ws, file, saveAs) => ipcRenderer.invoke('workspace-save', ws, file, saveAs),
+  sessionSave: (ws, file) => ipcRenderer.invoke('session-save', ws, file),
+  locateFile: (name) => ipcRenderer.invoke('locate-file', name)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

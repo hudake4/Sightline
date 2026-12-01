@@ -1,3 +1,5 @@
+import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
+
 export type ColumnKind = 'numeric' | 'temporal' | 'boolean' | 'text'
 
 export interface ColumnInfo {
@@ -176,5 +178,14 @@ export interface SightlineApi {
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
   exportPdf(defaultName: string): Promise<string | null>
   closeDataset(datasetId: string): Promise<void>
+  /** Opens a workspace file, or asks for one when `file` is omitted. Loads its datasets. */
+  workspaceOpen(file?: string): Promise<WorkspaceOpenResult>
+  /** The workspace passed on the command line, else the autosaved last session, else nothing. */
+  workspaceStartup(): Promise<WorkspaceOpenResult>
+  /** Saves to `file`; asks where when `file` is null or `saveAs` is set. */
+  workspaceSave(workspace: Workspace, file: string | null, saveAs: boolean): Promise<WorkspaceSaveResult>
+  sessionSave(workspace: Workspace, file: string | null): Promise<void>
+  /** File picker for a missing source; returns the chosen path. */
+  locateFile(name: string): Promise<string | null>
 }
 

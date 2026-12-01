@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as db from './db'
 import * as excel from './excel'
+import { registerWorkspaceIpc } from './workspaceIpc'
 import type { BreakdownSpec, ChartSpec, OpenResult, SheetChoice } from '../shared/types'
 
 const FILE_FILTERS = [
@@ -61,6 +62,7 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 }
 
 function registerIpc(): void {
+  registerWorkspaceIpc()
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
     return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)

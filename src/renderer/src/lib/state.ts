@@ -1,12 +1,12 @@
 import type { ChartSpec, DatasetInfo } from '../../../shared/types'
-import { sanitizeItems, type CardLayout, type TextBlock } from './dashLayout.ts'
+import type { CardLayout, TextBlock } from './dashLayout.ts'
 
 export type Tab = 'data' | 'profile' | 'explore' | 'insights' | 'dashboard'
 
 export interface Pin {
   id: string
   title: string
-  /** Pins follow the file, not the in-memory dataset id, so they survive restarts. */
+  /** Pins follow the file, not the in-memory dataset id, so they survive restarts. Saved in the workspace as a dataset reference. */
   path: string
   /** Excel worksheet the chart was built on. Pins saved before sheets existed have none and mean the first sheet. */
   sheet?: string
@@ -43,21 +43,4 @@ export function defaultSpec(ds: DatasetInfo): ChartSpec {
   if (dim && measure) return { ...base, x: dim.name, y: measure.name }
   if (measure) return { ...base, chart: 'histogram', x: measure.name }
   return { ...base, x: dim?.name, agg: 'count' }
-}
-
-export function loadPins(): DashItem[] {
-  try {
-    const raw = localStorage.getItem('sightline.pins')
-    return raw ? sanitizeItems<DashItem>(JSON.parse(raw)) : []
-  } catch {
-    return []
-  }
-}
-
-export function savePins(pins: DashItem[]): void {
-  try {
-    localStorage.setItem('sightline.pins', JSON.stringify(pins))
-  } catch {
-    /* storage unavailable: pins last for this session only */
-  }
 }
