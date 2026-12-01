@@ -1,0 +1,258 @@
+// Workspace file format (`.sightline`): a versioned JSON document that captures what is open and how it looks.
+// Pure functions only (no fs/path/electron) so main, renderer and scripts can share them.
+//
+// Compatibility rules:
+// - `version` only changes for breaking changes. New features add optional fields instead; every object keeps the
+//   fields this code does not know about, so a newer file round-trips through an older build untouched.
+// - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
+//   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
+import type { Agg, ChartSpec, ChartType, DatasetInfo, Filter, TimeBin } from './types'
+
+export const WORKSPACE_FORMAT = 'sightline-workspace'
+export const WORKSPACE_VERSION = 1
+export const WORKSPACE_EXT = 'sightline'
+
+type Extra = { [key: string]: unknown }
+
+export type DatasetSource = { kind: string } & Extra
+/** A data file. `path` is relative to the workspace file when saved on disk; absolute while the app holds it. */
+export type FileSource = { kind: 'file'; path: string; absolutePath?: string; sheet?: string } & Extra
+
+export type SavedSpec = Omit<ChartSpec, 'datasetId'>
+
+export interface WorkspaceDataset extends Extra {
+  /** Workspace-local key that pins refer to; unrelated to the in-memory dataset id. */
+  id: string
+  source: DatasetSource
+  /** Last Explore state for this dataset. */
+  spec?: SavedSpec
+}
+
+export interface WorkspacePin extends Extra {
+  id: string
+  title: string
+  /** `id` of an entry in `datasets`. */
+  dataset: string
+  spec: SavedSpec
+}
+
+/** A heading or text block on the dashboard. It lives in the same ordered list as the pinned charts. */
+export interface WorkspaceTextBlock extends Extra {
+  id: string
+  kind: 'text'
+  style: string
+  text: string
+}
+
+export type WorkspaceItem = WorkspacePin | WorkspaceTextBlock
+
+export const isTextItem = (item: WorkspaceItem): item is WorkspaceTextBlock => (item as Extra).kind === 'text'
+
+export interface Workspace extends Extra {
+  format: typeof WORKSPACE_FORMAT
+  version: number
+  activeTab?: string
+  /** `id` of the dataset that was selected. */
+  activeDataset?: string
+  datasets: WorkspaceDataset[]
+  /** The dashboard, in order: pinned charts and text blocks. */
+  pins: WorkspaceItem[]
+}
+
+export interface ParsedWorkspace {
+  workspace: Workspace
+  /** Things that were dropped or repaired; the rest of the workspace is still usable. */
+  warnings: string[]
+}
+
+export class WorkspaceError extends Error {}
+
+// What the main process hands the renderer when a workspace is opened or restored.
+export type EntryStatus = 'loaded' | 'missing' | 'unsupported' | 'error'
+
+export interface OpenedEntry {
+  /** `id` of the workspace dataset this describes. */
+  id: string
+  status: EntryStatus
+  dataset?: DatasetInfo
+  message?: string
+}
+
+export interface OpenedWorkspace {
+  /** Workspace file the state belongs to (null for an autosaved session that was never saved to a file). */
+  file: string | null
+  /** True when this came from the autosaved last session rather than a file the user chose. */
+  restored: boolean
+  /** File sources hold absolute paths (the best guess when the file is missing). */
+  workspace: Workspace
+  entries: OpenedEntry[]
+  warnings: string[]
+}
+
+export interface WorkspaceOpenResult {
+  opened: OpenedWorkspace | null
+  error?: string
+}
+
+export interface WorkspaceSaveResult {
+  /** Where it was written; null when the user cancelled or saving failed. */
+  file: string | null
+  error?: string
+}
+
+const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'histogram', 'pie', 'heatmap']
+const AGGS: Agg[] = ['sum', 'avg', 'min', 'max', 'median', 'count', 'countd']
+const BINS: TimeBin[] = ['none', 'year', 'quarter', 'month', 'week', 'day']
+
+const isObject = (v: unknown): v is Extra => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+export function isFileSource(source: DatasetSource): source is FileSource {
+  return source.kind === 'file' && isString(source.path)
+}
+
+export function emptyWorkspace(): Workspace {
+  return { format: WORKSPACE_FORMAT, version: WORKSPACE_VERSION, datasets: [], pins: [] }
+}
+
+function sanitizeFilter(raw: unknown): Filter | null {
+  if (!isObject(raw) || !isString(raw.field) || (raw.op !== 'in' && raw.op !== 'range')) return null
+  const out: Extra = { ...raw }
+  if (raw.op === 'in') {
+    if (!Array.isArray(raw.values)) return null
+    out.values = raw.values.map(String)
+  } else {
+    for (const k of ['min', 'max']) {
+      if (typeof raw[k] !== 'number' && typeof raw[k] !== 'string') delete out[k]
+    }
+  }
+  if (raw.bin !== undefined && !BINS.includes(raw.bin as TimeBin)) delete out.bin
+  return out as unknown as Filter
+}
+
+/** Checks a chart spec from a file; fills in the cosmetic fields it can and returns null if the chart is unusable. */
+export function sanitizeSpec(raw: unknown): SavedSpec | null {
+  if (!isObject(raw) || !CHARTS.includes(raw.chart as ChartType)) return null
+  const out: Extra = { ...raw }
+  delete out.datasetId
+  if (!AGGS.includes(raw.agg as Agg)) out.agg = 'sum'
+  if (!BINS.includes(raw.timeBin as TimeBin)) out.timeBin = 'month'
+  if (typeof raw.limit !== 'number' || !Number.isFinite(raw.limit) || raw.limit < 1) out.limit = 30
+  for (const k of ['x', 'y', 'color']) {
+    if (raw[k] !== undefined && typeof raw[k] !== 'string') delete out[k]
+  }
+  out.filters = (Array.isArray(raw.filters) ? raw.filters : []).map(sanitizeFilter).filter((f): f is Filter => f !== null)
+  return out as unknown as SavedSpec
+}
+
+/** Drops fields and filters that name columns the dataset no longer has (the file may have changed since saving). */
+export function reconcileSpec<T extends SavedSpec | ChartSpec>(spec: T, columns: { name: string }[]): { spec: T; dropped: string[] } {
+  const known = new Set(columns.map((c) => c.name))
+  const dropped: string[] = []
+  const next = { ...spec } as T & Extra
+  for (const k of ['x', 'y', 'color'] as const) {
+    const v = next[k]
+    if (typeof v === 'string' && !known.has(v)) {
+      dropped.push(v)
+      next[k] = undefined
+    }
+  }
+  next.filters = spec.filters.filter((f) => {
+    if (known.has(f.field)) return true
+    dropped.push(f.field)
+    return false
+  })
+  return { spec: next, dropped: [...new Set(dropped)] }
+}
+
+/** Validates an already-parsed value. Throws WorkspaceError when the file is not a usable workspace at all. */
+export function validateWorkspace(raw: unknown): ParsedWorkspace {
+  if (!isObject(raw) || raw.format !== WORKSPACE_FORMAT) throw new WorkspaceError('This is not a Sightline workspace file.')
+  if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) {
+    throw new WorkspaceError('The workspace file has no valid version.')
+  }
+  if (raw.version > WORKSPACE_VERSION) {
+    throw new WorkspaceError(`This workspace was saved by a newer version of Sightline (format ${raw.version}; this one reads up to ${WORKSPACE_VERSION}).`)
+  }
+  const warnings: string[] = []
+  const rawDatasets = raw.datasets === undefined ? [] : raw.datasets
+  const rawPins = raw.pins === undefined ? [] : raw.pins
+  if (!Array.isArray(rawDatasets) || !Array.isArray(rawPins)) throw new WorkspaceError('The workspace file is damaged (datasets and pins must be lists).')
+
+  const datasets: WorkspaceDataset[] = []
+  for (const d of rawDatasets) {
+    if (!isObject(d) || !isString(d.id) || !isObject(d.source) || !isString(d.source.kind)) {
+      warnings.push('Skipped a dataset entry that is missing its id or source.')
+      continue
+    }
+    if (datasets.some((x) => x.id === d.id)) {
+      warnings.push(`Skipped a duplicate dataset entry "${d.id}".`)
+      continue
+    }
+    if (d.source.kind === 'file' && !isString(d.source.path)) {
+      warnings.push(`Skipped dataset "${d.id}": its file path is missing.`)
+      continue
+    }
+    const entry = { ...d } as WorkspaceDataset
+    if (d.spec !== undefined) {
+      const spec = sanitizeSpec(d.spec)
+      if (spec) entry.spec = spec
+      else {
+        delete entry.spec
+        warnings.push(`Reset the chart for "${d.id}": its saved chart was not valid.`)
+      }
+    }
+    datasets.push(entry)
+  }
+
+  const pins: WorkspaceItem[] = []
+  for (const p of rawPins) {
+    if (!isObject(p) || !isString(p.id)) {
+      warnings.push('Skipped a pinned chart without an id.')
+      continue
+    }
+    if (p.kind === 'text') {
+      if (pins.some((x) => x.id === p.id)) {
+        warnings.push('Skipped a duplicate text block.')
+        continue
+      }
+      pins.push({ ...p, id: p.id, kind: 'text', style: p.style === 'heading' ? 'heading' : 'text', text: typeof p.text === 'string' ? p.text : '' })
+      continue
+    }
+    const title = typeof p.title === 'string' ? p.title : 'Chart'
+    if (!datasets.some((d) => d.id === p.dataset)) {
+      warnings.push(`Skipped pinned chart "${title}": its dataset is not in the workspace.`)
+      continue
+    }
+    const spec = sanitizeSpec(p.spec)
+    if (!spec) {
+      warnings.push(`Skipped pinned chart "${title}": its saved chart was not valid.`)
+      continue
+    }
+    if (pins.some((x) => x.id === p.id)) {
+      warnings.push(`Skipped a duplicate pinned chart "${title}".`)
+      continue
+    }
+    pins.push({ ...p, id: p.id, title, dataset: p.dataset as string, spec })
+  }
+
+  const workspace: Workspace = { ...raw, format: WORKSPACE_FORMAT, version: raw.version, datasets, pins }
+  if (typeof raw.activeTab !== 'string') delete workspace.activeTab
+  if (!datasets.some((d) => d.id === raw.activeDataset)) delete workspace.activeDataset
+  return { workspace, warnings }
+}
+
+export function parseWorkspace(text: string): ParsedWorkspace {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.replace(/^﻿/, ''))
+  } catch {
+    throw new WorkspaceError('The file is not valid JSON, so it cannot be a Sightline workspace.')
+  }
+  return validateWorkspace(raw)
+}
+
+export function serializeWorkspace(ws: Workspace): string {
+  const { format: _f, version: _v, ...rest } = ws
+  return JSON.stringify({ format: WORKSPACE_FORMAT, version: WORKSPACE_VERSION, ...rest }, null, 2) + '\n'
+}

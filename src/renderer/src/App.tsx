@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartSpec, DatasetInfo, Insight, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
+import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
+import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
-import { defaultSpec, loadPins, savePins, type DashItem, type Tab } from './lib/state'
+import { defaultSpec, type DashItem, type Tab } from './lib/state'
+import { adopt, clearLegacyPins, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -26,7 +29,7 @@ export function App(): React.JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('explore')
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
-  const [pins, setPins] = useState<DashItem[]>(loadPins)
+  const [pins, setPins] = useState<DashItem[]>([])
   const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
   const [errors, setErrors] = useState<string[]>([])
   const [notes, setNotes] = useState<string[]>([])
@@ -34,21 +37,49 @@ export function App(): React.JSX.Element {
   const [workbooks, setWorkbooks] = useState<WorkbookInfo[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
+  // Workspace: what the file on disk would contain, plus where it came from.
+  const [unresolved, setUnresolved] = useState<Unresolved[]>([])
+  const [base, setBase] = useState<Workspace | null>(null)
+  const [wsFile, setWsFile] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const legacyIds = useRef<string[]>([])
 
   const active = datasets.find((d) => d.id === activeId) ?? null
 
-  useEffect(() => savePins(pins), [pins])
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
-  const receive = useCallback((res: OpenResult) => {
+  const workspace = useMemo(() => toWorkspace({ datasets, specs, pins, unresolved, tab, activeId, base }), [datasets, specs, pins, unresolved, tab, activeId, base])
+  const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
+  // Handlers that run after an await read the latest values from here instead of a stale closure.
+  const live = useRef({ unresolved, pins, base, workspace, wsFile })
+  live.current = { unresolved, pins, base, workspace, wsFile }
+
+  const receive = useCallback((res: OpenResult, target?: Unresolved) => {
     setErrors(res.errors)
-    setNotes(res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`)))
+    const warnings = res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`))
+    setNotes(warnings)
     if (res.workbooks?.length) setWorkbooks((prev) => [...prev, ...res.workbooks!])
     if (res.datasets.length === 0) return
+    // A file the workspace was waiting for takes over its saved chart and pins; anything else starts fresh.
+    let { unresolved: waiting, pins: pinned, base: baseDoc } = live.current
+    const before = waiting
+    const fresh: Record<string, ChartSpec> = {}
+    const adoptNotes: string[] = []
+    res.datasets.forEach((d, i) => {
+      const a = adopt(d, waiting, pinned, baseDoc, defaultSpec, i === 0 ? target : undefined)
+      fresh[d.id] = a.spec
+      adoptNotes.push(...a.notes)
+      ;({ unresolved: waiting, pins: pinned, base: baseDoc } = a)
+    })
+    setUnresolved(waiting)
+    setPins(pinned)
+    setBase(baseDoc)
+    setNotes([...warnings, ...adoptNotes])
     setDatasets((prev) => [...prev, ...res.datasets])
-    setSpecs((prev) => ({ ...prev, ...Object.fromEntries(res.datasets.map((d) => [d.id, defaultSpec(d)])) }))
+    setSpecs((prev) => ({ ...prev, ...fresh }))
     setActiveId(res.datasets[res.datasets.length - 1].id)
-    setTab('profile')
+    if (waiting === before) setTab('profile')
   }, [])
 
   const openDialog = useCallback(async () => {
@@ -83,11 +114,135 @@ export function App(): React.JSX.Element {
     }
   }
 
+  /** Replaces the whole session with an opened workspace (the main process already loaded its datasets). */
+  const applyOpened = useCallback((opened: OpenedWorkspace) => {
+    const { state, notes: opening } = fromOpened(opened, defaultSpec)
+    const pending = state.unresolved.length
+    live.current = { ...live.current, unresolved: state.unresolved, pins: state.pins, base: state.base } // for a file opened right after
+    setDatasets(state.datasets)
+    setSpecs(state.specs)
+    setPins(state.pins)
+    setUnresolved(state.unresolved)
+    setBase(state.base)
+    setActiveId(state.activeId)
+    setTab(state.tab)
+    setWsFile(opened.file)
+    // A restored session was never saved to a file on purpose, so it counts as unsaved until the user saves it.
+    setSaved(opened.restored ? null : snapshot(toWorkspace(state)))
+    setErrors([])
+    setNotes(pending > 0 ? [`${pending} file${pending === 1 ? '' : 's'} could not be loaded. Locate ${pending === 1 ? 'it' : 'them'} in the sidebar; the rest of the workspace is ready.`, ...opening] : opening)
+  }, [])
+
+  const openWorkspace = async (file?: string): Promise<void> => {
+    if (dirty && !window.confirm('Opening a workspace replaces what is open now. Unsaved changes will be lost.\n\nContinue?')) return
+    setBusy(true)
+    try {
+      const res = await window.sightline.workspaceOpen(file)
+      if (res.error) setErrors([res.error])
+      if (!res.opened) return
+      const old = datasets
+      applyOpened(res.opened)
+      for (const d of old) await window.sightline.closeDataset(d.id)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveWorkspace = async (saveAs: boolean): Promise<void> => {
+    const ws = live.current.workspace
+    const res = await window.sightline.workspaceSave(ws, live.current.wsFile, saveAs)
+    if (res.error) setErrors([res.error])
+    if (!res.file) return
+    setWsFile(res.file)
+    setSaved(snapshot(ws))
+    setErrors([])
+  }
+
+  /** Load a file that a missing dataset in the workspace should be reconnected to. */
+  const reconnect = async (u: Unresolved): Promise<void> => {
+    const path = await window.sightline.locateFile(refOf(u.entry))
+    if (!path) return
+    setBusy(true)
+    try {
+      receive(await window.sightline.openPaths([path]), u)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const actions = useRef({ save: saveWorkspace, open: openWorkspace })
+  actions.current = { save: saveWorkspace, open: openWorkspace }
+
   useEffect(() => {
     if (launched) return
     launched = true
-    void window.sightline.launchPaths().then(openPaths)
-  }, [openPaths])
+    void (async () => {
+      setBusy(true)
+      try {
+        // The last session (or a workspace passed on the command line) comes back first; data files passed on the
+        // command line are then added on top, unless that session already has them.
+        const paths = await window.sightline.launchPaths()
+        const res = await window.sightline.workspaceStartup()
+        if (res.error) setErrors([res.error])
+        if (res.opened) applyOpened(res.opened)
+        const have = res.opened?.entries.flatMap((e) => (e.dataset ? [e.dataset.path] : [])) ?? []
+        await openPaths(paths.filter((p) => !have.some((h) => samePath(h, p))))
+        // Pins used to live in localStorage; fold them into the workspace once (cleared after the first autosave).
+        const legacy = loadLegacyPins()
+        legacyIds.current = legacy.map((p) => p.id)
+        if (legacy.length > 0) setPins((p) => mergeLegacyPins(p, legacy))
+      } finally {
+        setBusy(false)
+        setReady(true)
+      }
+    })()
+  }, [openPaths, applyOpened])
+
+  // Autosave the session so closing the app never loses work.
+  useEffect(() => {
+    if (!ready) return
+    const timer = setTimeout(() => {
+      window.sightline
+        .sessionSave(workspace, wsFile)
+        .then(() => {
+          const ids = legacyIds.current
+          if (ids.length > 0 && ids.every((id) => workspace.pins.some((p) => p.id === id))) {
+            clearLegacyPins()
+            legacyIds.current = []
+          }
+        })
+        .catch(() => undefined)
+    }, 700)
+    return () => clearTimeout(timer)
+  }, [ready, workspace, wsFile])
+
+  useEffect(() => {
+    const flush = (): void => {
+      if (ready) void window.sightline.sessionSave(live.current.workspace, live.current.wsFile).catch(() => undefined)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const key = e.key.toLowerCase()
+      if (key === 's') {
+        e.preventDefault()
+        void actions.current.save(e.shiftKey)
+      } else if (key === 'o' && e.shiftKey) {
+        e.preventDefault()
+        void actions.current.open()
+      }
+    }
+    window.addEventListener('beforeunload', flush)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ready])
+
+  const wsName = wsFile ? (wsFile.split(/[\\/]/).pop() ?? wsFile) : null
+  useEffect(() => {
+    document.title = `${dirty ? '• ' : ''}${wsName ?? 'Untitled workspace'} – Sightline`
+  }, [dirty, wsName])
 
   const close = async (id: string): Promise<void> => {
     await window.sightline.closeDataset(id)
@@ -141,6 +296,7 @@ export function App(): React.JSX.Element {
         <button className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
           {busy ? 'Loading…' : 'Open data…'}
         </button>
+        <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
         <ul className="dataset-list">
           {datasets.map((d) => (
@@ -158,6 +314,12 @@ export function App(): React.JSX.Element {
           ))}
           {datasets.length === 0 && <li className="muted small-text pad">No data loaded</li>}
         </ul>
+        <MissingFiles
+          items={unresolved}
+          busy={busy}
+          onLocate={(u) => void reconnect(u)}
+          onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
+        />
         <div className="side-foot muted small-text">CSV, TSV, Excel, Parquet, JSON</div>
       </aside>
 

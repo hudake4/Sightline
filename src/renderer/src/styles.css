@@ -255,6 +255,15 @@ textarea.text-input { field-sizing: content; min-height: 3em; line-height: 1.5; 
 .dashboard.paper .title-input { border: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
+.ws-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.ws-name { display: flex; align-items: center; gap: 6px; font-weight: 550; font-size: 13px; min-width: 0; }
+.ws-name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-dirty { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.ws-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.missing-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 30%; overflow: auto; }
+.missing-list li { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px dashed var(--bad); border-radius: 8px; }
+.notice.info { background: var(--accent-soft); color: var(--ink); border: 1px solid var(--accent); }
+
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
   .no-print { display: none !important; }

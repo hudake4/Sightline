@@ -292,7 +292,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     return (
       <div className="empty-state inline">
         <h2>Your dashboard is empty</h2>
-        <p>Build a chart in Explore and choose “Pin to dashboard” to collect it here. Pinned charts are remembered between sessions.</p>
+        <p>Build a chart in Explore and choose “Pin to dashboard” to collect it here. Pinned charts are saved with your workspace.</p>
       </div>
     )
   }
