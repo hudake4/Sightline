@@ -1,7 +1,7 @@
 {
   "name": "sightline",
   "productName": "Sightline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Data exploration and reporting for analysts",
   "author": "Ethan Hudak",
   "main": "./out/main/index.js",
@@ -48,13 +48,55 @@
       "**/node_modules/@duckdb/**"
     ],
     "fileAssociations": [
-      { "ext": "csv", "name": "Sightline.csv", "description": "CSV data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "tsv", "name": "Sightline.tsv", "description": "TSV data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "parquet", "name": "Sightline.parquet", "description": "PARQUET data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "jsonl", "name": "Sightline.jsonl", "description": "JSONL data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "ndjson", "name": "Sightline.ndjson", "description": "NDJSON data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "xlsx", "name": "Sightline.xlsx", "description": "XLSX data file", "icon": "icon.ico", "role": "Editor" },
-      { "ext": "xlsm", "name": "Sightline.xlsm", "description": "XLSM data file", "icon": "icon.ico", "role": "Editor" }
+      {
+        "ext": "csv",
+        "name": "Sightline.csv",
+        "description": "CSV data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "tsv",
+        "name": "Sightline.tsv",
+        "description": "TSV data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "parquet",
+        "name": "Sightline.parquet",
+        "description": "PARQUET data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "jsonl",
+        "name": "Sightline.jsonl",
+        "description": "JSONL data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "ndjson",
+        "name": "Sightline.ndjson",
+        "description": "NDJSON data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "xlsx",
+        "name": "Sightline.xlsx",
+        "description": "XLSX data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      },
+      {
+        "ext": "xlsm",
+        "name": "Sightline.xlsm",
+        "description": "XLSM data file",
+        "icon": "icon.ico",
+        "role": "Editor"
+      }
     ],
     "win": {
       "icon": "build/icon.ico",
