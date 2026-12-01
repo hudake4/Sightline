@@ -228,3 +228,14 @@ table.grid th.num, table.grid td.num { text-align: right; }
   .chart-card { break-inside: avoid; }
   .title-input { border: 0; }
 }
+
+/* Shared dashboard filters */
+.shared-filters { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.shared-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.shared-row { display: flex; align-items: center; gap: 10px; }
+.shared-file { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.marker { display: inline-block; background: var(--accent-soft); color: var(--ink-2); border-radius: 10px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+}

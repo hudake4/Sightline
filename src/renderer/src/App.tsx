@@ -7,6 +7,7 @@ import { InsightsView } from './components/InsightsView'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
 import { defaultSpec, loadPins, savePins, type Pin, type Tab } from './lib/state'
+import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -25,6 +26,7 @@ export function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('explore')
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
   const [pins, setPins] = useState<Pin[]>(loadPins)
+  const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
   const [errors, setErrors] = useState<string[]>([])
   const [notes, setNotes] = useState<string[]>([])
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
@@ -35,6 +37,7 @@ export function App(): React.JSX.Element {
   const active = datasets.find((d) => d.id === activeId) ?? null
 
   useEffect(() => savePins(pins), [pins])
+  useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
   const receive = useCallback((res: OpenResult) => {
     setErrors(res.errors)
@@ -197,6 +200,9 @@ export function App(): React.JSX.Element {
               datasets={datasets}
               onRename={(id, title) => setPins((p) => p.map((x) => (x.id === id ? { ...x, title } : x)))}
               onRemove={(id) => setPins((p) => p.filter((x) => x.id !== id))}
+              onPatch={(id, patch) => setPins((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
+              sharedFilters={sharedFilters}
+              onSharedFilters={setSharedFilters}
               onOpenFiles={() => void openDialog()}
             />
           ) : !active ? (
