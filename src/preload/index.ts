@@ -21,7 +21,9 @@ const api: SightlineApi = {
   sessionSave: (ws, file) => ipcRenderer.invoke('session-save', ws, file),
   locateFile: (name) => ipcRenderer.invoke('locate-file', name),
   checkCalculatedField: (id, field, editing) => ipcRenderer.invoke('check-calc', id, field, editing),
-  setCalculatedFields: (id, fields) => ipcRenderer.invoke('set-calcs', id, fields)
+  setCalculatedFields: (id, fields) => ipcRenderer.invoke('set-calcs', id, fields),
+  joinPreview: (def) => ipcRenderer.invoke('join-preview', def),
+  createJoin: (def) => ipcRenderer.invoke('create-join', def)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

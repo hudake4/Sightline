@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DatasetInfo } from '../../../shared/types'
+import type { DatasetInfo, JoinDef } from '../../../shared/types'
+import { parseJoinKey, sourceLabel } from '../../../shared/join'
 import {
   HEIGHTS,
   WIDTHS,
@@ -32,6 +33,7 @@ interface Props {
   sharedFilters: SharedFilters
   onSharedFilters: (filters: SharedFilters) => void
   onOpenFiles: () => void
+  onRecreateJoin: (def: JoinDef) => void
 }
 
 type Drop = { id: string; place: 'before' | 'after' } | null
@@ -40,7 +42,7 @@ const WIDTH_LABEL: Record<CardWidth, string> = { half: 'Half', full: 'Full' }
 const HEIGHT_LABEL: Record<CardHeight, string> = { normal: 'Normal', tall: 'Tall' }
 const DRAG_TYPE = 'application/x-sightline-card'
 
-export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles }: Props): React.JSX.Element {
+export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles, onRecreateJoin }: Props): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [cross, setCross] = useState(false)
   const [announce, setAnnounce] = useState('')
@@ -224,6 +226,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
 
   const chartCard = (pin: Pin): React.JSX.Element => {
     const ds = datasets.find((d) => pinMatches(pin, d))
+    // Pins on a joined dataset are keyed by its definition, so the join can be rebuilt from the pin.
+    const join = ds ? null : parseJoinKey(pin.path)
     const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
     const inherit = pin.inheritFilters !== false
     const merged = ds ? mergeFilters(shared, pin.spec.filters, ds.columns.map((c) => c.name), inherit) : null
@@ -271,6 +275,19 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
                 : undefined
             }
           />
+        ) : join ? (
+          <div className="chart-wrap">
+            <div className="chart-msg">
+              <span>
+                This chart uses the join <b>{sourceLabel(pin.path)}</b>.
+                <br />
+                Open {sourceLabel(join.left)} and {sourceLabel(join.right)}, then{' '}
+                <button className="btn small" onClick={() => onRecreateJoin(join)}>
+                  Re-create join
+                </button>
+              </span>
+            </div>
+          </div>
         ) : (
           <div className="chart-wrap">
             <div className="chart-msg">

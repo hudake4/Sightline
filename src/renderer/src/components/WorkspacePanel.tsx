@@ -1,3 +1,5 @@
+import { sourceLabel } from '../../../shared/join'
+import { isFileSource } from '../../../shared/workspace'
 import { refOf, type Unresolved } from '../lib/workspaceState'
 
 interface BarProps {
@@ -49,8 +51,9 @@ export function MissingFiles({ items, busy, onLocate, onDismiss }: MissingProps)
       <ul className="missing-list">
         {shown.map((u) => {
           const ref = refOf(u.entry)
-          const label = ref.split(/[\\/]/).pop() || ref
-          const canLocate = u.status !== 'unsupported'
+          const label = sourceLabel(ref) || ref
+          // A join is rebuilt from the files it reads (open them, then use Re-create join); there is nothing to browse for.
+          const canLocate = u.status !== 'unsupported' && isFileSource(u.entry.source)
           return (
             <li key={u.entry.id}>
               <div className="ds-name" title={ref}>

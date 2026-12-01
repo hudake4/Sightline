@@ -17,6 +17,7 @@ import type {
   Filter,
   Histogram,
   Insight,
+  JoinDef,
   PreviewRow,
   SheetChoice,
   TimeBin
@@ -155,6 +156,27 @@ function column(ds: Dataset, name: string | undefined, label: string): ColumnInf
   const col = ds.columns.find((c) => c.name === name)
   if (!col) throw new Error(`Unknown ${label} field "${name}"`)
   return col
+}
+
+// Joins (join.ts) read the loaded tables and materialise their result as a new dataset.
+export function loadedDatasets(): Dataset[] {
+  return [...datasets.values()]
+}
+
+export async function materialize(select: string, name: string, path: string, join?: JoinDef): Promise<DatasetInfo> {
+  const id = `ds${++counter}`
+  const table = `t_${counter}`
+  await run(`CREATE TABLE ${table} AS ${select}`)
+  const columns: ColumnInfo[] = (await run(`DESCRIBE ${table}`)).map((r) => ({
+    name: String(r.column_name),
+    type: String(r.column_type),
+    kind: kindOf(String(r.column_type))
+  }))
+  const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
+  const ds: Dataset = { id, table, name, path, rowCount: Number(n), columns, ...(join ? { join } : {}) }
+  datasets.set(id, ds)
+  const { table: _t, profile: _p, ...info } = ds
+  return info
 }
 
 // ---------------------------------------------------------------------------

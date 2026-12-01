@@ -1,9 +1,12 @@
 // Maps the app's in-memory state to and from the workspace file format. Pure functions (plus the legacy
 // localStorage helpers at the bottom) so the round trip can be checked without a UI.
 import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
+import { joinKey } from '../../../shared/join'
 import {
   isFileSource,
   isTextItem,
+  joinDefOf,
+  joinSourceOf,
   reconcileSpec,
   sanitizeSpec,
   WORKSPACE_FORMAT,
@@ -49,7 +52,10 @@ type DefaultSpec = (ds: DatasetInfo) => ChartSpec
 
 /** Pins and sidebar entries refer to a dataset by this: the file path, or the entry id for non-file sources. */
 export function refOf(entry: WorkspaceDataset): string {
-  return isFileSource(entry.source) ? entry.source.path : entry.id
+  if (isFileSource(entry.source)) return entry.source.path
+  // A joined dataset is known by its definition's key, which is also the `path` of the dataset and of its pins.
+  const join = joinDefOf(entry.source)
+  return join ? joinKey(join) : entry.id
 }
 
 export function samePath(a: string, b: string): boolean {
@@ -86,12 +92,13 @@ export function toWorkspace(s: SessionState): Workspace {
   }
 
   for (const ds of s.datasets) {
-    const old = base?.datasets.find((d) => isFileSource(d.source) && sourceMatches(d.source, ds))
+    const old = base?.datasets.find((d) => (ds.join ? d.source.kind === 'join' && refOf(d) === ds.path : isFileSource(d.source) && sourceMatches(d.source, ds)))
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
     const spec = s.specs[ds.id]
     const { sheet: _sheet, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
-    const source = { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}) }
+    // A joined dataset is stored as its definition, never as a file path (its `path` is only a key).
+    const source = ds.join ? { ...oldSource, ...joinSourceOf(ds.join) } : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}) }
     const entry: WorkspaceDataset = { ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) }
     const fields = s.calcs[ds.id]
     if (fields?.length) entry.calculatedFields = fields
@@ -190,9 +197,12 @@ function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: D
   return { ...spec, datasetId: info.id }
 }
 
-/** The workspace entry a freshly loaded file belongs to: the one chosen via "Locate", else one with the same path and sheet. */
+/**
+ * The workspace entry a freshly loaded dataset belongs to: the one chosen via "Locate"; else a file with the same path
+ * and sheet; else (for a re-created join) the entry holding the same join definition.
+ */
 export function findWaiting(info: DatasetInfo, unresolved: Unresolved[], target?: Unresolved): Unresolved | undefined {
-  return target ?? unresolved.find((u) => isFileSource(u.entry.source) && sourceMatches(u.entry.source, info))
+  return target ?? unresolved.find((u) => (isFileSource(u.entry.source) ? sourceMatches(u.entry.source, info) : info.join !== undefined && refOf(u.entry) === info.path))
 }
 
 /**
@@ -218,7 +228,8 @@ export function adopt(
     // Only the pins of this file and worksheet follow it to its new location (a pin without a sheet follows any).
     pins: pins.map((p) => (!isTextBlock(p) && samePath(p.path, oldRef) && (p.sheet === undefined || p.sheet === oldSheet) ? { ...p, path: info.path } : p)),
     // Keep the entry's own extra fields attached to the file at its new location.
-    base: base && { ...base, datasets: base.datasets.map((d) => (d.id === waiting.entry.id ? { ...d, source: { ...d.source, kind: 'file', path: info.path } } : d)) },
+    // (Only a file moves; a re-created join keeps its definition.)
+    base: base && { ...base, datasets: base.datasets.map((d) => (d.id === waiting.entry.id && isFileSource(d.source) ? { ...d, source: { ...d.source, kind: 'file', path: info.path } } : d)) },
     notes
   }
 }

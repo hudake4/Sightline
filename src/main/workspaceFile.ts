@@ -6,7 +6,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as db from './db'
 import { setCalculatedFields } from './calcFields'
-import { isFileSource, parseWorkspace, serializeWorkspace, type OpenedEntry, type Workspace } from '../shared/workspace'
+import { createJoin } from './join'
+import { isFileSource, joinDefOf, parseWorkspace, serializeWorkspace, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
   workspace: Workspace
@@ -59,34 +60,59 @@ export async function loadWorkspaceFile(file: string, exists?: (p: string) => bo
   return { workspace: abs.workspace, warnings, found: abs.found }
 }
 
-/** Loads every dataset the workspace names. A file that is missing or fails to import never stops the others. */
-export async function loadEntries(ws: Workspace, found: Record<string, boolean>): Promise<OpenedEntry[]> {
-  const entries: OpenedEntry[] = []
-  for (const d of ws.datasets) {
-    if (!isFileSource(d.source)) {
-      entries.push({ id: d.id, status: 'unsupported', message: `Needs a newer version of Sightline (dataset source "${d.source.kind}").` })
-    } else if (!found[d.id]) {
-      entries.push({ id: d.id, status: 'missing', message: 'File not found' })
-    } else {
-      try {
-        // An Excel source names its worksheet; other files have none.
-        const sheet = typeof d.source.sheet === 'string' && d.source.sheet ? { name: d.source.sheet } : undefined
-        const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) }
-        // Calculated fields come back before the saved chart is checked against the columns, so charts that use them survive.
-        if (d.calculatedFields?.length) {
-          const res = await setCalculatedFields(entry.dataset!.id, d.calculatedFields)
-          if (res.ok) {
-            entry.dataset = res.dataset
-            entry.calculatedFields = d.calculatedFields
-          } else entry.message = `Calculated field "${res.field}" could not be restored: ${res.error}`
-        }
-        entries.push(entry)
-      } catch (e) {
-        entries.push({ id: d.id, status: 'error', message: e instanceof Error ? e.message : String(e) })
-      }
+/** Re-applies a dataset's saved calculated fields before its chart is checked against the columns, so charts that use them survive. */
+async function restoreCalculatedFields(d: WorkspaceDataset, entry: OpenedEntry): Promise<void> {
+  if (!d.calculatedFields?.length || !entry.dataset) return
+  const res = await setCalculatedFields(entry.dataset.id, d.calculatedFields)
+  if (res.ok) {
+    entry.dataset = res.dataset
+    entry.calculatedFields = d.calculatedFields
+  } else entry.message = `Calculated field "${res.field}" could not be restored: ${res.error}`
+}
+
+const failure = (id: string, status: 'missing' | 'unsupported' | 'error', e: unknown): OpenedEntry => ({
+  id,
+  status,
+  message: (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+})
+
+/** Loads one workspace dataset: a file is imported, a join is rebuilt from the datasets that are already loaded. */
+async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): Promise<OpenedEntry> {
+  if (d.source.kind === 'join') {
+    const def = joinDefOf(d.source)
+    if (!def) return failure(d.id, 'error', 'The saved join is not valid.')
+    try {
+      const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await createJoin(def) }
+      await restoreCalculatedFields(d, entry)
+      return entry
+    } catch (e) {
+      // Typically one of the files it joins is not open; the entry stays so the join can be re-created.
+      return failure(d.id, 'error', e)
     }
   }
-  return entries
+  if (!isFileSource(d.source)) return failure(d.id, 'unsupported', `Needs a newer version of Sightline (dataset source "${d.source.kind}").`)
+  if (!found[d.id]) return failure(d.id, 'missing', 'File not found')
+  try {
+    // An Excel source names its worksheet; other files have none.
+    const sheet = typeof d.source.sheet === 'string' && d.source.sheet ? { name: d.source.sheet } : undefined
+    const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) }
+    await restoreCalculatedFields(d, entry)
+    return entry
+  } catch (e) {
+    return failure(d.id, 'error', e)
+  }
+}
+
+/**
+ * Loads every dataset the workspace names. A file that is missing or fails to import never stops the others.
+ * Files load first, then joins, since a join reads the datasets its files produced.
+ */
+export async function loadEntries(ws: Workspace, found: Record<string, boolean>): Promise<OpenedEntry[]> {
+  const byId = new Map<string, OpenedEntry>()
+  for (const joins of [false, true]) {
+    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found))
+  }
+  return ws.datasets.map((d) => byId.get(d.id)!)
 }
 
 /** Writes `ws` (absolute paths in memory) to `file`; replaces the old file only once the new one is complete. */
