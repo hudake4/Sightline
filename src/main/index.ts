@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as db from './db'
-import type { BreakdownSpec, ChartSpec, OpenResult } from '../shared/types'
+import * as excel from './excel'
+import type { BreakdownSpec, ChartSpec, OpenResult, SheetChoice } from '../shared/types'
 
 const FILE_FILTERS = [
   { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
@@ -13,11 +14,35 @@ async function openPaths(paths: string[]): Promise<OpenResult> {
   const result: OpenResult = { datasets: [], errors: [] }
   for (const p of paths) {
     try {
+      if (/\.xls[xm]$/i.test(p)) {
+        // Workbooks with several sheets of data are handed to the renderer to choose from; the rest import as before.
+        const book = await excel.listSheets(p)
+        if (excel.needsSheetChoice(book)) {
+          ;(result.workbooks ??= []).push(book)
+          continue
+        }
+        result.datasets.push(await db.importFile(p))
+        excel.releaseWorkbook()
+        continue
+      }
       result.datasets.push(await db.importFile(p))
     } catch (e) {
       result.errors.push(`${p.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  return result
+}
+
+async function openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult> {
+  const result: OpenResult = { datasets: [], errors: [] }
+  for (const choice of choices) {
+    try {
+      result.datasets.push(await db.importFile(path, choice))
+    } catch (e) {
+      result.errors.push(`${path.split(/[\\/]/).pop()} / ${choice.name}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  excel.releaseWorkbook()
   return result
 }
 
@@ -42,6 +67,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('launch-paths', () => launchPaths())
   ipcMain.handle('open-paths', (_e, paths: string[]) => openPaths(paths))
+  ipcMain.handle('open-sheets', (_e, path: string, choices: SheetChoice[]) => openSheets(path, choices))
   ipcMain.handle('profile', (_e, id: string) => db.profile(id))
   ipcMain.handle('chart', (_e, spec: ChartSpec) => db.chart(spec))
   ipcMain.handle('distinct-values', (_e, id: string, field: string, limit: number) => db.distinctValues(id, field, limit))

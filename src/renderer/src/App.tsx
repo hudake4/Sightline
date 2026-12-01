@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ChartSpec, DatasetInfo, Insight, OpenResult } from '../../shared/types'
+import type { ChartSpec, DatasetInfo, Insight, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
 import { ProfileView } from './components/ProfileView'
+import { SheetPicker } from './components/SheetPicker'
 import { defaultSpec, loadPins, savePins, type Pin, type Tab } from './lib/state'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -25,6 +26,9 @@ export function App(): React.JSX.Element {
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
   const [pins, setPins] = useState<Pin[]>(loadPins)
   const [errors, setErrors] = useState<string[]>([])
+  const [notes, setNotes] = useState<string[]>([])
+  /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
+  const [workbooks, setWorkbooks] = useState<WorkbookInfo[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
 
@@ -34,6 +38,8 @@ export function App(): React.JSX.Element {
 
   const receive = useCallback((res: OpenResult) => {
     setErrors(res.errors)
+    setNotes(res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`)))
+    if (res.workbooks?.length) setWorkbooks((prev) => [...prev, ...res.workbooks!])
     if (res.datasets.length === 0) return
     setDatasets((prev) => [...prev, ...res.datasets])
     setSpecs((prev) => ({ ...prev, ...Object.fromEntries(res.datasets.map((d) => [d.id, defaultSpec(d)])) }))
@@ -63,6 +69,16 @@ export function App(): React.JSX.Element {
     [receive]
   )
 
+  const importSheets = async (book: WorkbookInfo, choices: SheetChoice[]): Promise<void> => {
+    setWorkbooks((w) => w.slice(1))
+    setBusy(true)
+    try {
+      receive(await window.sightline.openSheets(book.path, choices))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   useEffect(() => {
     if (launched) return
     launched = true
@@ -81,7 +97,7 @@ export function App(): React.JSX.Element {
   const pin = (title: string, full: ChartSpec): void => {
     if (!active) return
     const { datasetId: _ignored, ...spec } = full
-    setPins((p) => [...p, { id: crypto.randomUUID(), title, path: active.path, spec }])
+    setPins((p) => [...p, { id: crypto.randomUUID(), title, path: active.path, sheet: active.sheet, spec }])
     setTab('dashboard')
   }
 
@@ -163,6 +179,17 @@ export function App(): React.JSX.Element {
           </div>
         )}
 
+        {notes.length > 0 && (
+          <div className="notice warn" role="status">
+            {notes.map((n) => (
+              <div key={n}>{n}</div>
+            ))}
+            <button className="link" onClick={() => setNotes([])}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="content">
           {tab === 'dashboard' ? (
             <DashboardView
@@ -195,6 +222,15 @@ export function App(): React.JSX.Element {
           )}
         </div>
       </main>
+
+      {workbooks.length > 0 && (
+        <SheetPicker
+          key={workbooks[0].path}
+          workbook={workbooks[0]}
+          onImport={(choices) => void importSheets(workbooks[0], choices)}
+          onCancel={() => setWorkbooks((w) => w.slice(1))}
+        />
+      )}
 
       {dragging && (
         <div className="drop-overlay">

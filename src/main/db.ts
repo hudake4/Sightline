@@ -18,8 +18,10 @@ import type {
   Histogram,
   Insight,
   PreviewRow,
+  SheetChoice,
   TimeBin
 } from '../shared/types'
+import { extractSheet, type ExtractedSheet } from './excel.ts'
 
 const MAX_COLOR_SERIES = 7
 const MAX_PROFILE_TOP = 8
@@ -70,52 +72,13 @@ function kindOf(type: string): ColumnKind {
 // Import
 // ---------------------------------------------------------------------------
 
-function csvCell(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  let s: string
-  if (value instanceof Date) {
-    // ExcelJS dates are UTC wall-clock values; drop the zone so DuckDB infers DATE/TIMESTAMP, not TIMESTAMPTZ.
-    const iso = value.toISOString()
-    s = iso.slice(0, 19).replace('T', ' ')
-  } else if (typeof value === 'object') {
-    const v = value as Record<string, unknown>
-    if ('result' in v) return csvCell(v.result)
-    if ('richText' in v && Array.isArray(v.richText)) s = v.richText.map((r: { text: string }) => r.text).join('')
-    else if ('text' in v) s = String(v.text)
-    else if ('error' in v) s = ''
-    else s = String(value)
-  } else s = String(value)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
-async function excelToCsv(path: string, dir: string): Promise<string> {
-  const { default: ExcelJS } = await import('exceljs')
-  const workbook = new ExcelJS.Workbook()
-  await workbook.xlsx.readFile(path)
-  const sheet = workbook.worksheets[0]
-  if (!sheet) throw new Error('The workbook has no sheets')
-  const width = sheet.actualColumnCount
-  const lines: string[] = []
-  sheet.eachRow({ includeEmpty: false }, (row, index) => {
-    const cells: string[] = []
-    for (let i = 1; i <= width; i++) {
-      let cell = csvCell(row.getCell(i).value)
-      if (index === 1 && cell === '') cell = `column_${i}`
-      cells.push(cell)
-    }
-    lines.push(cells.join(','))
-  })
-  if (lines.length === 0) throw new Error('The first sheet is empty')
-  const out = join(dir, 'sheet.csv')
-  await writeFile(out, lines.join('\n'), 'utf8')
-  return out
-}
-
-export async function importFile(path: string): Promise<DatasetInfo> {
+/** `sheet` picks the worksheet (and header row) of an Excel workbook; without it the first sheet with data is read. */
+export async function importFile(path: string, sheet?: SheetChoice): Promise<DatasetInfo> {
   const ext = extname(path).toLowerCase()
   const id = `ds${++counter}`
   const table = `t_${counter}`
   let tempDir: string | null = null
+  let excel: ExtractedSheet | null = null
   try {
     let source: string
     switch (ext) {
@@ -135,8 +98,8 @@ export async function importFile(path: string): Promise<DatasetInfo> {
       case '.xlsx':
       case '.xlsm': {
         tempDir = await mkdtemp(join(tmpdir(), 'sightline-'))
-        const csv = await excelToCsv(path, tempDir)
-        source = `read_csv(${lit(csv)}, sample_size=-1)`
+        excel = await extractSheet(path, sheet, tempDir)
+        source = `read_csv(${lit(excel.csv)}, header=true, sample_size=-1)`
         break
       }
       default:
@@ -161,6 +124,12 @@ export async function importFile(path: string): Promise<DatasetInfo> {
   }))
   const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
   const ds: Dataset = { id, table, name: basename(path), path, rowCount: Number(n), columns }
+  if (excel) {
+    ds.sheet = excel.sheet
+    ds.sheetIndex = excel.sheetIndex
+    if (excel.warnings.length > 0) ds.warnings = excel.warnings
+    if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
+  }
   datasets.set(id, ds)
   const { table: _t, profile: _p, ...info } = ds
   return info

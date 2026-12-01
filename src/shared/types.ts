@@ -12,11 +12,50 @@ export interface DatasetInfo {
   path: string
   rowCount: number
   columns: ColumnInfo[]
+  /** Excel worksheet this dataset was read from; together with `path` it identifies the source. */
+  sheet?: string
+  /** Position of `sheet` in the workbook (0 = first). Pins saved before sheets existed meant the first sheet. */
+  sheetIndex?: number
+  /** Layout problems found on import (merged cells, multi-row headers, skipped title rows...). */
+  warnings?: string[]
 }
 
 export interface OpenResult {
   datasets: DatasetInfo[]
   errors: string[]
+  /** Workbooks with several sheets that still need the user to choose; nothing is imported for them yet. */
+  workbooks?: WorkbookInfo[]
+}
+
+export interface SheetPreviewRow {
+  /** 1-based row number in the sheet. */
+  row: number
+  cells: string[]
+}
+
+export interface SheetInfo {
+  name: string
+  index: number
+  hidden: boolean
+  /** Non-empty rows below the suggested header row. */
+  rowCount: number
+  columnCount: number
+  /** Suggested 1-based header row (first row about as wide as the table; skips titles). */
+  headerRow: number
+  preview: SheetPreviewRow[]
+  warnings: string[]
+}
+
+export interface WorkbookInfo {
+  path: string
+  name: string
+  sheets: SheetInfo[]
+}
+
+export interface SheetChoice {
+  name: string
+  /** 1-based header row; omit to use the suggested one. */
+  headerRow?: number
 }
 
 export interface Histogram {
@@ -126,6 +165,8 @@ export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
   openPaths(paths: string[]): Promise<OpenResult>
+  /** Import the chosen sheets of a workbook returned in `OpenResult.workbooks`, one dataset per sheet. */
+  openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string
   profile(datasetId: string): Promise<DatasetProfile>
   chart(spec: ChartSpec): Promise<ChartResult>

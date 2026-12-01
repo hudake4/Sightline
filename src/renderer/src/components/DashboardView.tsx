@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { DatasetInfo } from '../../../shared/types'
-import type { Pin } from '../lib/state'
+import { pinMatches, pinSource, type Pin } from '../lib/state'
 import { describeFilter } from './FilterBar'
 import { ChartView } from './ChartView'
 
@@ -45,7 +45,7 @@ export function DashboardView({ pins, datasets, onRename, onRemove, onOpenFiles 
       </div>
       <div className="dash-grid">
         {pins.map((pin) => {
-          const ds = datasets.find((d) => d.path === pin.path)
+          const ds = datasets.find((d) => pinMatches(pin, d))
           return (
             <section className="chart-card dash-card" key={pin.id}>
               <header>
@@ -61,7 +61,7 @@ export function DashboardView({ pins, datasets, onRename, onRemove, onOpenFiles 
                 <div className="chart-wrap">
                   <div className="chart-msg">
                     <span>
-                      Open <b>{pin.path.split(/[\\/]/).pop()}</b> to show this chart.
+                      Open <b>{pinSource(pin)}</b> to show this chart.
                       <br />
                       <button className="btn small" onClick={onOpenFiles}>
                         Open files…
