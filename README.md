@@ -1,20 +1,30 @@
 ﻿# Sightline
 
-Desktop app for exploring data: import a file, profile it, build charts by dragging fields, and let the app point out outliers, relationships, trends and what drives your numbers. Built with Electron, React, TypeScript and DuckDB.
+Desktop app for exploring data: import a file, profile it, build charts by dragging fields, and let the app point out outliers, relationships, trends and what drives your numbers. Combine files with joins, add your own calculated fields, lay out a dashboard, and save the whole session as a workspace. Built with Electron, React, TypeScript and DuckDB.
 
-## Run it
+## Install (Windows)
+
+Windows x64 builds are attached to each [GitHub release](../../releases):
+
+- `Sightline-Setup-<version>.exe`: per-user installer. It registers "Open with Sightline" for `.csv`, `.tsv`, `.parquet`, `.jsonl`, `.ndjson`, `.xlsx` and `.xlsm`.
+- `Sightline-Portable-<version>.exe`: runs without installing. It does not register file associations.
+
+Neither is code-signed yet, so Windows SmartScreen will warn on first run.
+
+## Run it from source
 
 Sightline uses its own portable Node 22 in `.tools/` so it does not depend on the Node installed on your machine.
 
 ```powershell
-. .\env.ps1        # puts the portable Node on PATH for this shell
+. .\env.ps1        # puts the portable Node, Git and GitHub CLI on PATH for this shell
 npm run dev        # start the app with hot reload
 npm run build      # production build into out/
 npm run start      # run the production build
 npm run typecheck
+npm run dist       # build the Windows installer and portable exe into release/
 ```
 
-Open a file from the app, drop one onto the window, or pass it on the command line (`npm run dev -- path\to\data.csv`). Try `sample-data/retail-orders.csv` (regenerate with `node scripts/make-sample-data.mjs`).
+Open a file from the app, drop one onto the window, or pass it on the command line (`npm run dev -- path\to\data.csv`). Try `sample-data/retail-orders.csv` (regenerate with `node scripts/make-sample-data.mjs`) and `sample-data/products.csv` (regenerate with `node scripts/make-join-sample.mjs`), which joins to it on `product`.
 
 If the app exits immediately with `Cannot read properties of undefined (reading 'whenReady')`, your shell has `ELECTRON_RUN_AS_NODE` set; clear it with `Remove-Item Env:ELECTRON_RUN_AS_NODE`.
 
@@ -22,24 +32,96 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 
 | Tab | Purpose |
 | --- | --- |
-| Data | First 200 rows of the file |
+| Data | First 200 rows of the dataset |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
-| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export |
+| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
 | Insights | Automatic findings: missing data, duplicates, outliers, skew, correlations, trends over time |
-| Dashboard | Pin charts, rename them, export to PDF. Pins are remembered per file |
+| Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
 The "What drives it?" panel in Explore ranks each category field by the share of variance in the chosen measure that it explains (eta squared), within the current filters.
 
-Formats: CSV, TSV, TXT, Excel (.xlsx, first sheet), Parquet, JSON / JSONL.
+Formats: CSV, TSV, TXT, Excel (`.xlsx`, `.xlsm`), Parquet, JSON / JSONL.
+
+### Workspaces
+
+The sidebar's **Open**, **Save** and **Save as…** (Ctrl+Shift+O, Ctrl+S, Ctrl+Shift+S) store the session in a `.sightline` file: the open datasets, each one's chart and filters, calculated fields, joins, the dashboard (charts, text blocks and their layout) and the active tab. A `.sightline` file passed on the command line opens directly (the installer does not register the `.sightline` extension).
+
+- **Paths.** Data files are stored relative to the workspace file, with the absolute path as a fallback, so you can move a project folder or only the workspace file.
+- **Missing files.** A file that cannot be found is listed under **Not loaded** with **Locate…** and **Skip**. The rest of the workspace opens normally, its dashboard charts say which file they need, and nothing is lost on the next save.
+- **Autosave.** The session is autosaved to `last-session.sightline` in the app's user data folder and restored on launch, so closing the app never loses work. A restored session counts as unsaved until you save it. A data file passed on the command line is added on top of it.
+- **Format.** Versioned JSON. Fields this version does not know about survive a save, and a file saved by a newer format version is refused with a clear message. Dashboards stored by earlier versions in the browser's local storage are migrated once.
+
+### Excel workbooks
+
+A workbook with more than one sheet of data opens a **sheet picker**: each sheet's name, row and column counts and a preview, a header-row number you can change (click a preview row to set it), and a checkbox per sheet. Each chosen sheet becomes its own dataset named `file.xlsx / Sheet`. A workbook with a single data sheet opens straight away.
+
+Title rows above the header are skipped. Merged cells, a header that spans several rows, a header that looks like data, and blank or duplicate column names are reported as warnings instead of being imported silently. Sheets are matched by name wherever Sightline refers to a dataset: pins, joins, shared filters and workspaces.
+
+### Calculated fields
+
+In Explore, **+ New calculated field** defines a field from a name and an expression, for example `profit / sales` or `CASE WHEN [Order Date] >= DATE('2024-01-01') THEN 'Recent' ELSE 'Older' END`. A live preview shows the result type (Measure or Dimension), how many rows have a value, and the first rows; errors point at the offending character. Calculated fields work wherever a column does: shelves, filters, Profile, Insights and drivers, and they can use the calculated fields defined before them.
+
+- **Language.** Arithmetic, `||`, comparisons, `AND` / `OR` / `NOT`, `IS [NOT] NULL`, `[NOT] IN (...)`, `CASE WHEN` and `IF`, plus a fixed set of numeric, null-handling, text, date and conversion functions (`ROUND`, `COALESCE`, `UPPER`, `SUBSTR`, `YEAR`, `DATETRUNC`, `NUMBER`, `TEXT`, `DATE`, ...). Names with spaces go in `[brackets]`, text in `'single quotes'`. Division by zero gives an empty value.
+- **Safety.** An expression is tokenized and parsed in `src/main/calc.ts`, and SQL is generated only from the parse tree: your text is never pasted into SQL. Semicolons, comments, subqueries, SQL keywords, unknown functions and casts are rejected. Limits: 4000 characters per expression, 100 fields per dataset.
+- **Scope.** Calculated fields are row-level: there is no `SUM()` or `AVG()` inside an expression, and no level-of-detail calculations. They are saved in the workspace and re-applied when it is opened.
+
+### Joining files
+
+With two datasets loaded, **Join datasets…** in the sidebar combines them on one or more key columns (inner, left, right or full). The dialog previews the result and shows how many rows matched and how many exist on only one side. It warns when duplicate keys would inflate the row count and when columns are renamed (a column on both sides gets the dataset name as a suffix), and it refuses key columns of different types or a join with no matching rows instead of casting silently. The result is a new dataset that works in every tab.
+
+A joined dataset is a snapshot taken when it was created, and an existing join cannot be edited (create a new one). It is saved in a workspace as its definition, never as rows, and rebuilt from the files when the workspace opens; if a file it reads is not open, the join stays in the workspace under **Not loaded** and the dashboard offers **Re-create join**. A join is capped at 50 million rows.
+
+### Dashboard
+
+- **Layout.** Each card can be Half or Full width and Normal or Tall. Drag a card by its handle to reorder it, or focus the handle and use the arrow keys (the ← → buttons work too). **Add heading** and **Add text** insert notes between charts.
+- **Dashboard filters.** A filter bar above the grid applies to every chart from the same file (or worksheet). A chart's own filter on the same field overrides the shared one, and a chart can opt out. Optionally, clicking a mark on one chart sets a dashboard filter that the others follow.
+- **PDF.** Export follows the on-screen layout in a light theme, does not split a card across pages, and prints the dashboard filters.
 
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds all DuckDB work (import, profiling, chart queries, insights, drivers). Column names are checked against the dataset and values are escaped before they reach SQL.
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, insights, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
-- `src/shared/types.ts`: types shared by both sides.
-- `src/renderer`: the React UI; `lib/chartOption.ts` turns query results into ECharts options.
-- `scripts/`: sample data generator, a data-layer smoke test (`node --experimental-strip-types scripts/smoke-db.mts`) and `capture.cjs`, which drives the built app and saves screenshots.
+- `src/shared`: code used by both sides: `types.ts`, `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
+- `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions.
+- `scripts/`: sample data generators, the tests below, and the driver scripts.
+- `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
-## Not built yet
+## Tests and scripts
 
-Joins across files, calculated fields, saved workspaces, dashboard layout editing and filters shared across charts, other Excel sheets, packaging into an installer.
+The tests run on Node directly and need no Electron:
+
+```powershell
+node --experimental-strip-types scripts/smoke-db.mts           # data layer: import, profile, charts, insights, drivers
+node --experimental-strip-types scripts/smoke-excel.mts        # sheets, header detection, layout warnings
+node --experimental-strip-types scripts/smoke-calc.mts         # calculated fields
+node --experimental-strip-types scripts/hostile-calc.mts       # injection and oversized-input attempts on expressions
+node --experimental-strip-types scripts/smoke-join.mts         # joins, key checks, collisions, hostile names
+node --experimental-strip-types scripts/smoke-workspace.mts    # workspace format and the save / open round trip
+node --experimental-strip-types scripts/test-dash-layout.mts   # dashboard ordering and layout
+node --experimental-strip-types scripts/test-shared-filters.mts
+```
+
+Scripts that drive the built app (`npm run build` first) and save screenshots:
+
+| Script | What it does |
+| --- | --- |
+| `capture.cjs`, `capture-calc.cjs` | Screenshots of the tabs, and of the calculated-field flow. They use your **real** user data folder, so with autosave they restore your last session and then overwrite it. |
+| `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
+| `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
+| `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
+
+`SIGHTLINE_SESSION_DIR` redirects the autosaved session, for tests.
+
+## Packaging and releases
+
+`npm run dist` writes `Sightline-Setup-<version>.exe` and `Sightline-Portable-<version>.exe` to `release/`. The native DuckDB binaries are unpacked from the asar. To sign the installers, set `CSC_LINK` (a path to, or base64 of, the `.pfx`) and `CSC_KEY_PASSWORD`; without them signing is skipped.
+
+Releases are automated with release-please. Commits to `main` use conventional commit messages (`feat:`, `fix:`, ...). A push to `main` runs the checks, then opens or updates a **Release PR**; merging it tags the release, builds both Windows exes and uploads them to the GitHub release. The repository setting *Allow GitHub Actions to create and approve pull requests* must be on for that Release PR to be created.
+
+## Known limitations
+
+- Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
+- A worksheet's chosen header row is not remembered; a reopened workspace uses the suggested header row.
+- Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
+- The Windows builds are unsigned, and the portable exe registers no file associations. Each "Open with" starts a new window.
+- Packaging and the release workflow target Windows x64 only.
