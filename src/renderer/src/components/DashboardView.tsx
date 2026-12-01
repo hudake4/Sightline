@@ -1,24 +1,75 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DatasetInfo } from '../../../shared/types'
-import { pinMatches, pinSource, type Pin } from '../lib/state'
+import {
+  HEIGHTS,
+  WIDTHS,
+  indexOfItem,
+  insertAfter,
+  isTextBlock,
+  layoutClass,
+  moveBy,
+  moveNextTo,
+  newTextBlock,
+  removeItem,
+  resolveLayout,
+  setLayout,
+  setTextStyle,
+  updateText,
+  type CardHeight,
+  type CardWidth,
+  type TextBlock,
+  type TextStyle
+} from '../lib/dashLayout'
 import { addFilters, mergeFilters, pickFilters, sharedKey, withFilters, type SharedFilters } from '../lib/sharedFilters'
+import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 
 interface Props {
-  pins: Pin[]
+  pins: DashItem[]
   datasets: DatasetInfo[]
-  onRename: (id: string, title: string) => void
-  onRemove: (id: string) => void
-  onPatch: (id: string, patch: Partial<Pin>) => void
+  onChange: (update: (items: DashItem[]) => DashItem[]) => void
   sharedFilters: SharedFilters
   onSharedFilters: (filters: SharedFilters) => void
   onOpenFiles: () => void
 }
 
-export function DashboardView({ pins, datasets, onRename, onRemove, onPatch, sharedFilters, onSharedFilters, onOpenFiles }: Props): React.JSX.Element {
+type Drop = { id: string; place: 'before' | 'after' } | null
+
+const WIDTH_LABEL: Record<CardWidth, string> = { half: 'Half', full: 'Full' }
+const HEIGHT_LABEL: Record<CardHeight, string> = { normal: 'Normal', tall: 'Tall' }
+const DRAG_TYPE = 'application/x-sightline-card'
+
+export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles }: Props): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [cross, setCross] = useState(false)
+  const [announce, setAnnounce] = useState('')
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [drop, setDrop] = useState<Drop>(null)
+  // After a keyboard move React re-inserts the card's DOM node, which drops focus; put it back.
+  const refocus = useRef<{ id: string; control: string } | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  // Paper mode: the PDF export lays the dashboard out at the printed page width in the light theme, so the
+  // capture is the on-screen layout rather than a re-flow done at print time (see the export-pdf handler).
+  const [paper, setPaper] = useState(false)
+
+  useEffect(() => {
+    const host = window as unknown as { __sightlinePrepare?: (on: boolean) => Promise<void> }
+    host.__sightlinePrepare = async (on) => {
+      setPaper(on)
+      await new Promise((r) => setTimeout(r, on ? 1200 : 0))
+    }
+    return () => {
+      delete host.__sightlinePrepare
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const want = refocus.current
+    if (!want) return
+    refocus.current = null
+    root.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(want.id)}"] [data-control="${want.control}"]`)?.focus()
+  }, [pins])
 
   const exportPdf = async (): Promise<void> => {
     try {
@@ -29,29 +80,250 @@ export function DashboardView({ pins, datasets, onRename, onRemove, onPatch, sha
     }
   }
 
-  if (pins.length === 0) {
+  const titleOf = (item: DashItem): string => (isTextBlock(item) ? (item.style === 'heading' ? 'heading' : 'text block') : item.title)
+
+  const move = (id: string, delta: number, control: string): void => {
+    const from = indexOfItem(pins, id)
+    const to = Math.max(0, Math.min(pins.length - 1, from + delta))
+    if (from < 0 || to === from) return
+    refocus.current = { id, control }
+    onChange((items) => moveBy(items, id, delta))
+    setAnnounce(`${titleOf(pins[from])} moved to position ${to + 1} of ${pins.length}`)
+  }
+
+  const addText = (style: TextStyle): void => {
+    const id = crypto.randomUUID()
+    refocus.current = { id, control: 'text' }
+    onChange((items) => insertAfter(items, newTextBlock(id, style)))
+  }
+
+  const dragProps = (item: DashItem) => ({
+    onDragOver: (e: React.DragEvent<HTMLElement>) => {
+      if (!dragId || dragId === item.id) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      const r = e.currentTarget.getBoundingClientRect()
+      const side = resolveLayout(item).w === 'half' ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height
+      const place = side < 0.5 ? 'before' : 'after'
+      setDrop((d) => (d && d.id === item.id && d.place === place ? d : { id: item.id, place }))
+    },
+    onDrop: (e: React.DragEvent<HTMLElement>) => {
+      if (!dragId) return
+      e.preventDefault()
+      if (drop && drop.id === item.id) {
+        const from = dragId
+        const target = drop
+        onChange((items) => moveNextTo(items, from, target.id, target.place))
+        setAnnounce(`${titleOf(pins[indexOfItem(pins, from)])} moved next to ${titleOf(item)}`)
+      }
+      setDragId(null)
+      setDrop(null)
+    }
+  })
+
+  const controls = (item: DashItem): React.JSX.Element => {
+    const l = resolveLayout(item)
+    const i = indexOfItem(pins, item.id)
+    const name = titleOf(item)
+    const sizeSet = (patch: { w?: CardWidth; h?: CardHeight }): void => onChange((items) => setLayout(items, item.id, patch))
     return (
-      <div className="empty-state inline">
-        <h2>Your dashboard is empty</h2>
-        <p>Build a chart in Explore and choose â€œPin to dashboardâ€ to collect it here. Pinned charts are remembered between sessions.</p>
+      <div className="card-tools no-print">
+        <button
+          className="btn small ghost drag-handle"
+          data-control="handle"
+          draggable
+          title="Drag to reorder, or use the arrow keys"
+          aria-label={`Reorder ${name}. Drag, or use the arrow keys to move it`}
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData(DRAG_TYPE, item.id)
+            const card = e.currentTarget.closest('.dash-item')
+            if (card) e.dataTransfer.setDragImage(card, 24, 16)
+            setDragId(item.id)
+          }}
+          onDragEnd={() => {
+            setDragId(null)
+            setDrop(null)
+          }}
+          onKeyDown={(e) => {
+            const delta = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0
+            if (!delta) return
+            e.preventDefault()
+            move(item.id, delta, 'handle')
+          }}
+        >
+          ⠿
+        </button>
+        <button className="btn small ghost" data-control="earlier" disabled={i <= 0} aria-label={`Move ${name} earlier`} title="Move earlier" onClick={() => move(item.id, -1, 'earlier')}>
+          ←
+        </button>
+        <button className="btn small ghost" data-control="later" disabled={i >= pins.length - 1} aria-label={`Move ${name} later`} title="Move later" onClick={() => move(item.id, 1, 'later')}>
+          →
+        </button>
+        <div className="segmented" role="group" aria-label={`Width of ${name}`}>
+          {WIDTHS.map((w) => (
+            <button key={w} className={l.w === w ? 'active' : ''} aria-pressed={l.w === w} onClick={() => sizeSet({ w })}>
+              {WIDTH_LABEL[w]}
+            </button>
+          ))}
+        </div>
+        {isTextBlock(item) ? (
+          <div className="segmented" role="group" aria-label="Text style">
+            {(['heading', 'text'] as TextStyle[]).map((s) => (
+              <button key={s} className={item.style === s ? 'active' : ''} aria-pressed={item.style === s} onClick={() => onChange((items) => setTextStyle(items, item.id, s))}>
+                {s === 'heading' ? 'Heading' : 'Text'}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="segmented" role="group" aria-label={`Height of ${name}`}>
+            {HEIGHTS.map((h) => (
+              <button key={h} className={l.h === h ? 'active' : ''} aria-pressed={l.h === h} onClick={() => sizeSet({ h })}>
+                {HEIGHT_LABEL[h]}
+              </button>
+            ))}
+          </div>
+        )}
+        <button className="btn small ghost" onClick={() => onChange((items) => removeItem(items, item.id))} aria-label={`Remove ${name}`}>
+          Remove
+        </button>
       </div>
     )
   }
 
-  // One shared filter bar per open file (or worksheet) that has pins; filters follow the source, like pins do.
-  const files = datasets.filter((d, i) => pins.some((p) => pinMatches(p, d)) && datasets.findIndex((x) => sharedKey(x) === sharedKey(d)) === i)
+  const itemClass = (item: DashItem): string => {
+    const mark = drop && drop.id === item.id ? ` drop-${drop.place}` : ''
+    return `dash-item ${layoutClass(item)}${dragId === item.id ? ' dragging' : ''}${mark}`
+  }
+
+  const textCard = (block: TextBlock): React.JSX.Element => (
+    <section className={`${itemClass(block)} text-card ${block.style}${block.text.trim() ? '' : ' blank'}`} key={block.id} data-item={block.id} {...dragProps(block)}>
+      {controls(block)}
+      {block.style === 'heading' ? (
+        <input
+          className="text-input"
+          data-control="text"
+          value={block.text}
+          placeholder="Heading"
+          aria-label="Heading text"
+          onChange={(e) => onChange((items) => updateText(items, block.id, e.target.value))}
+        />
+      ) : (
+        <textarea
+          className="text-input"
+          data-control="text"
+          value={block.text}
+          placeholder="Write a note…"
+          aria-label="Text block"
+          rows={Math.max(2, block.text.split('\n').length)}
+          onChange={(e) => onChange((items) => updateText(items, block.id, e.target.value))}
+        />
+      )}
+    </section>
+  )
+
+  const chartCard = (pin: Pin): React.JSX.Element => {
+    const ds = datasets.find((d) => pinMatches(pin, d))
+    const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
+    const inherit = pin.inheritFilters !== false
+    const merged = ds ? mergeFilters(shared, pin.spec.filters, ds.columns.map((c) => c.name), inherit) : null
+    const patch = (fields: Partial<Pin>): void => onChange((items) => items.map((x) => (x.id === pin.id && !isTextBlock(x) ? { ...x, ...fields } : x)))
+    return (
+      <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...dragProps(pin)}>
+        <header>
+          <input
+            className="title-input"
+            value={pin.title}
+            aria-label="Chart title"
+            onChange={(e) => onChange((items) => items.map((x) => (x.id === pin.id ? { ...x, title: e.target.value } : x)))}
+          />
+        </header>
+        {controls(pin)}
+        {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map(describeFilter).join(' · ')}</p>}
+        {merged && merged.inherited.length > 0 && (
+          <p className="muted small-text inherited">
+            <span className="marker">Dashboard</span> {merged.inherited.map(describeFilter).join(' · ')}
+          </p>
+        )}
+        {merged && merged.overridden.length > 0 && (
+          <p className="muted small-text">
+            Dashboard filter on {[...new Set(merged.overridden.map((f) => f.field))].join(', ')} overridden by this chart’s own filter
+          </p>
+        )}
+        {shared.length > 0 && !inherit && <p className="muted small-text">Dashboard filters are off for this chart</p>}
+        {(shared.length > 0 || !inherit) && (
+          <label className="check small-text no-print">
+            <input type="checkbox" checked={inherit} onChange={(e) => patch({ inheritFilters: e.target.checked })} />
+            <span>Use dashboard filters</span>
+          </label>
+        )}
+        {ds && merged ? (
+          <ChartView
+            spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
+            dataset={ds}
+            paper={paper}
+            onPick={
+              cross
+                ? (pick) => {
+                    const fresh = pickFilters(pin.spec, ds.columns, pick)
+                    if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <div className="chart-wrap">
+            <div className="chart-msg">
+              <span>
+                Open <b>{pinSource(pin)}</b> to show this chart.
+                <br />
+                <button className="btn small" onClick={onOpenFiles}>
+                  Open files…
+                </button>
+              </span>
+            </div>
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  if (pins.length === 0) {
+    return (
+      <div className="empty-state inline">
+        <h2>Your dashboard is empty</h2>
+        <p>Build a chart in Explore and choose “Pin to dashboard” to collect it here. Pinned charts are remembered between sessions.</p>
+      </div>
+    )
+  }
+
+  const chartPins = pins.filter((p): p is Pin => !isTextBlock(p))
+  const charts = chartPins.length
+  const texts = pins.length - charts
+  // One shared filter bar per open file (or worksheet) that has charts; filters follow the source, like pins do.
+  const files = datasets.filter((d, i) => chartPins.some((p) => pinMatches(p, d)) && datasets.findIndex((x) => sharedKey(x) === sharedKey(d)) === i)
   const active = files.filter((d) => (sharedFilters[sharedKey(d)] ?? []).length > 0)
 
   return (
-    <div className="dashboard">
+    <div className={paper ? 'dashboard paper' : 'dashboard'} ref={root}>
       <div className="dash-bar no-print">
-        <span className="muted">{pins.length} chart{pins.length === 1 ? '' : 's'}</span>
+        <span className="muted">
+          {charts} chart{charts === 1 ? '' : 's'}
+          {texts > 0 && ` · ${texts} text block${texts === 1 ? '' : 's'}`}
+        </span>
         <div className="spacer" />
         {status && <span className="muted small-text">{status}</span>}
+        <button className="btn small" onClick={() => addText('heading')}>
+          Add heading
+        </button>
+        <button className="btn small" onClick={() => addText('text')}>
+          Add text
+        </button>
         <button className="btn small primary" onClick={() => void exportPdf()}>
           Export PDF
         </button>
       </div>
+      <p className="hint no-print">Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF follows this layout.</p>
       {files.length > 0 && (
         <div className="shared-filters no-print">
           <div className="shared-head">
@@ -71,70 +343,12 @@ export function DashboardView({ pins, datasets, onRename, onRemove, onPatch, sha
       )}
       {active.length > 0 && (
         <p className="print-only small-text shared-print">
-          Dashboard filters: {active.map((ds) => `${files.length > 1 ? `${ds.name} â€” ` : ''}${(sharedFilters[sharedKey(ds)] ?? []).map(describeFilter).join(' Â· ')}`).join('; ')}
+          Dashboard filters: {active.map((ds) => `${files.length > 1 ? `${ds.name} — ` : ''}${(sharedFilters[sharedKey(ds)] ?? []).map(describeFilter).join(' · ')}`).join('; ')}
         </p>
       )}
-      <div className="dash-grid">
-        {pins.map((pin) => {
-          const ds = datasets.find((d) => pinMatches(pin, d))
-          const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
-          const inherit = pin.inheritFilters !== false
-          const merged = ds ? mergeFilters(shared, pin.spec.filters, ds.columns.map((c) => c.name), inherit) : null
-          return (
-            <section className="chart-card dash-card" key={pin.id}>
-              <header>
-                <input className="title-input" value={pin.title} aria-label="Chart title" onChange={(e) => onRename(pin.id, e.target.value)} />
-                <button className="btn small ghost no-print" onClick={() => onRemove(pin.id)} aria-label={`Remove ${pin.title}`}>
-                  Remove
-                </button>
-              </header>
-              {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map(describeFilter).join(' Â· ')}</p>}
-              {merged && merged.inherited.length > 0 && (
-                <p className="muted small-text inherited">
-                  <span className="marker">Dashboard</span> {merged.inherited.map(describeFilter).join(' Â· ')}
-                </p>
-              )}
-              {merged && merged.overridden.length > 0 && (
-                <p className="muted small-text">
-                  Dashboard filter on {[...new Set(merged.overridden.map((f) => f.field))].join(', ')} overridden by this chartâ€™s own filter
-                </p>
-              )}
-              {shared.length > 0 && !inherit && <p className="muted small-text">Dashboard filters are off for this chart</p>}
-              {(shared.length > 0 || !inherit) && (
-                <label className="check small-text no-print">
-                  <input type="checkbox" checked={inherit} onChange={(e) => onPatch(pin.id, { inheritFilters: e.target.checked })} />
-                  <span>Use dashboard filters</span>
-                </label>
-              )}
-              {ds && merged ? (
-                <ChartView
-                  spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
-                  dataset={ds}
-                  onPick={
-                    cross
-                      ? (pick) => {
-                          const fresh = pickFilters(pin.spec, ds.columns, pick)
-                          if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
-                        }
-                      : undefined
-                  }
-                />
-              ) : (
-                <div className="chart-wrap">
-                  <div className="chart-msg">
-                    <span>
-                      Open <b>{pinSource(pin)}</b> to show this chart.
-                      <br />
-                      <button className="btn small" onClick={onOpenFiles}>
-                        Open filesâ€¦
-                      </button>
-                    </span>
-                  </div>
-                </div>
-              )}
-            </section>
-          )
-        })}
+      <div className="dash-grid">{pins.map((item) => (isTextBlock(item) ? textCard(item) : chartCard(item)))}</div>
+      <div className="sr-only" role="status" aria-live="polite">
+        {announce}
       </div>
     </div>
   )

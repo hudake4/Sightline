@@ -24,10 +24,12 @@ interface Props {
   onPick?: (pick: ChartPick) => void
   onResult?: (result: ChartResult | null) => void
   handle?: React.MutableRefObject<ChartHandle | null>
+  /** Render for paper (PDF export): light colors and no animation, whatever the system theme. */
+  paper?: boolean
 }
 
-export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle }: Props): React.JSX.Element {
-  const dark = useDark()
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false }: Props): React.JSX.Element {
+  const dark = useDark() && !paper
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const pick = useRef(onPick)
@@ -108,9 +110,10 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   useEffect(() => {
     if (view !== 'chart' || !chart.current || !result) return
-    chart.current.setOption(buildOption(spec, result, { dark, xKind }), true)
+    const option = buildOption(spec, result, { dark, xKind })
+    chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
+  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
 

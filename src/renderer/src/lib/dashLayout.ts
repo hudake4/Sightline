@@ -1,0 +1,150 @@
+// Dashboard layout logic: ordering, size presets and text blocks. Pure functions over a list of
+// items so it can be tested without Electron or React (scripts/test-dash-layout.mts).
+
+export type CardWidth = 'half' | 'full'
+export type CardHeight = 'normal' | 'tall'
+export type TextStyle = 'heading' | 'text'
+
+/** Stored layout. Every field is optional so older saved pins (which have none) keep today's look. */
+export interface CardLayout {
+  w?: CardWidth
+  h?: CardHeight
+}
+
+export interface ResolvedLayout {
+  w: CardWidth
+  h: CardHeight
+}
+
+/** A heading or paragraph between charts. Lives in the same ordered list as pinned charts. */
+export interface TextBlock {
+  id: string
+  kind: 'text'
+  style: TextStyle
+  text: string
+  layout?: CardLayout
+}
+
+/** The part of a dashboard item (pinned chart or text block) this module needs. */
+export interface LayoutItem {
+  id: string
+  kind?: string
+  layout?: CardLayout
+}
+
+export const WIDTHS: CardWidth[] = ['half', 'full']
+export const HEIGHTS: CardHeight[] = ['normal', 'tall']
+
+export function isTextBlock(item: LayoutItem): item is TextBlock {
+  return item.kind === 'text'
+}
+
+/** Effective layout with defaults filled in: charts are half width and normal height, text is full width. */
+export function resolveLayout(item: LayoutItem): ResolvedLayout {
+  const l = item.layout
+  return {
+    w: l?.w === 'half' || l?.w === 'full' ? l.w : isTextBlock(item) ? 'full' : 'half',
+    h: l?.h === 'tall' || l?.h === 'normal' ? l.h : 'normal'
+  }
+}
+
+export function indexOfItem(items: readonly LayoutItem[], id: string): number {
+  return items.findIndex((i) => i.id === id)
+}
+
+/** Move an item by a number of positions, clamped to the ends. Returns the same array when nothing changes. */
+export function moveBy<T extends LayoutItem>(items: T[], id: string, delta: number): T[] {
+  const from = indexOfItem(items, id)
+  if (from < 0) return items
+  const to = Math.max(0, Math.min(items.length - 1, from + delta))
+  if (to === from) return items
+  const next = items.slice()
+  const [item] = next.splice(from, 1)
+  next.splice(to, 0, item)
+  return next
+}
+
+/** Drop `id` just before or after `targetId` (drag and drop). Returns the same array when nothing changes. */
+export function moveNextTo<T extends LayoutItem>(items: T[], id: string, targetId: string, place: 'before' | 'after'): T[] {
+  if (id === targetId) return items
+  const from = indexOfItem(items, id)
+  if (from < 0 || indexOfItem(items, targetId) < 0) return items
+  const rest = items.filter((i) => i.id !== id)
+  const at = indexOfItem(rest, targetId) + (place === 'after' ? 1 : 0)
+  if (at === from) return items
+  rest.splice(at, 0, items[from])
+  return rest
+}
+
+/** Merge a layout change into one item. Only the fields given are written. */
+export function setLayout<T extends LayoutItem>(items: T[], id: string, patch: CardLayout): T[] {
+  return items.map((i) => (i.id === id ? { ...i, layout: { ...i.layout, ...patch } } : i))
+}
+
+export function removeItem<T extends LayoutItem>(items: T[], id: string): T[] {
+  return items.filter((i) => i.id !== id)
+}
+
+/** Insert an item after `afterId`, or at the end when that id is missing or not given. */
+export function insertAfter<T extends LayoutItem>(items: T[], item: T, afterId?: string): T[] {
+  const at = afterId ? indexOfItem(items, afterId) : -1
+  const next = items.slice()
+  next.splice(at < 0 ? next.length : at + 1, 0, item)
+  return next
+}
+
+export function newTextBlock(id: string, style: TextStyle): TextBlock {
+  return { id, kind: 'text', style, text: '' }
+}
+
+export function updateText<T extends LayoutItem>(items: T[], id: string, text: string): T[] {
+  return items.map((i) => (i.id === id && isTextBlock(i) ? { ...i, text } : i))
+}
+
+export function setTextStyle<T extends LayoutItem>(items: T[], id: string, style: TextStyle): T[] {
+  return items.map((i) => (i.id === id && isTextBlock(i) ? { ...i, style } : i))
+}
+
+/** Keep only the valid width / height values of a stored layout; undefined when none are left. */
+export function cleanLayout(raw: unknown): CardLayout | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const { w, h } = raw as Record<string, unknown>
+  const out: CardLayout = {}
+  if (w === 'half' || w === 'full') out.w = w
+  if (h === 'normal' || h === 'tall') out.h = h
+  return out.w || out.h ? out : undefined
+}
+
+/**
+ * Validate a stored dashboard list. Pinned charts pass through untouched apart from their layout
+ * (old pins without one are not changed); text blocks are rebuilt; anything malformed is dropped.
+ */
+export function sanitizeItems<T extends LayoutItem>(raw: unknown): T[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue
+    const o = r as Record<string, unknown>
+    if (typeof o.id !== 'string' || !o.id || seen.has(o.id)) continue
+    if (o.kind === 'text') {
+      const block: TextBlock = { id: o.id, kind: 'text', style: o.style === 'heading' ? 'heading' : 'text', text: typeof o.text === 'string' ? o.text : '' }
+      const layout = cleanLayout(o.layout)
+      if (layout) block.layout = layout
+      seen.add(o.id)
+      out.push(block as unknown as T)
+    } else if (typeof o.path === 'string' && o.spec && typeof o.spec === 'object') {
+      const { layout: stored, ...rest } = o
+      const layout = cleanLayout(stored)
+      seen.add(o.id)
+      out.push((layout ? { ...rest, layout } : rest) as unknown as T)
+    }
+  }
+  return out
+}
+
+/** CSS classes for an item's card: width and height presets. */
+export function layoutClass(item: LayoutItem): string {
+  const l = resolveLayout(item)
+  return `w-${l.w} h-${l.h}`
+}

@@ -215,17 +215,57 @@ table.grid th.num, table.grid td.num { text-align: right; }
 /* Dashboard */
 .dashboard { display: flex; flex-direction: column; gap: 14px; }
 .dash-bar { display: flex; align-items: center; gap: 10px; }
-.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(480px, 1fr)); gap: 14px; }
+/* Two columns: "half" cards take one, "full" cards span both. The PDF uses the same grid. */
+.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media screen and (max-width: 900px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
+.dash-item.w-full { grid-column: 1 / -1; }
+.dash-item { position: relative; min-width: 0; }
+.dash-card .chart-wrap { height: auto; min-height: 320px; flex: 1; }
+.dash-card.h-tall .chart-wrap { min-height: 520px; }
 .title-input { flex: 1; background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; font-weight: 600; font-size: 15px; min-width: 0; }
 .title-input:hover, .title-input:focus { border-color: var(--axis); }
+.card-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.card-tools .btn.small { padding: 3px 8px; }
+.card-tools .btn:focus-visible, .card-tools .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--accent-soft); }
+.card-tools .segmented button { padding: 3px 9px; }
+.drag-handle { cursor: grab; font-size: 16px; line-height: 1; letter-spacing: -1px; }
+.drag-handle:active { cursor: grabbing; }
+.dash-item.dragging { opacity: 0.45; }
+.dash-item.drop-before { box-shadow: -5px 0 0 var(--accent); }
+.dash-item.drop-after { box-shadow: 5px 0 0 var(--accent); }
+.dash-item.w-full.drop-before { box-shadow: 0 -5px 0 var(--accent); }
+.dash-item.w-full.drop-after { box-shadow: 0 5px 0 var(--accent); }
+.text-card { border: 1px dashed var(--axis); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.text-input { width: 100%; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; font: inherit; color: inherit; resize: vertical; }
+.text-input:hover, .text-input:focus { border-color: var(--axis); }
+textarea.text-input { field-sizing: content; min-height: 3em; line-height: 1.5; }
+.text-card.heading .text-input { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+.dashboard > .hint { margin-top: -6px; }
+/* Paper mode (while exporting): page content width, no editing controls, light theme. Same rules as @media print. */
+.dashboard.paper {
+  width: 273mm;
+  --plane: #f9f9f7; --surface: #fcfcfb; --raised: #ffffff; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --line: #e1e0d9; --axis: #c3c2b7; --accent: #2a78d6; --accent-soft: #e6f0fc; --bar: #2a78d6;
+  background: var(--plane); color: var(--ink);
+}
+.dashboard.paper .no-print { display: none !important; }
+.dashboard.paper .text-card { border: 0; padding: 0; }
+.dashboard.paper .text-card.blank { display: none; }
+.dashboard.paper .text-input { border: 0; padding: 0; resize: none; }
+.dashboard.paper .title-input { border: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
   .no-print { display: none !important; }
   .app { display: block; height: auto; }
   main, .content { display: block; overflow: visible; padding: 0; }
-  .dash-grid { grid-template-columns: 1fr 1fr; }
-  .chart-card { break-inside: avoid; }
+  .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-item { break-inside: avoid; page-break-inside: avoid; }
+  .dash-item.text-card.heading { break-after: avoid; }
+  .text-card { border: 0; padding: 0; }
+  .text-card.blank { display: none; }
+  .text-input { border: 0; padding: 0; resize: none; }
   .title-input { border: 0; }
 }
 

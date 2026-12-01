@@ -6,8 +6,9 @@ import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
-import { defaultSpec, loadPins, savePins, type Pin, type Tab } from './lib/state'
+import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
+import { defaultSpec, loadPins, savePins, type DashItem, type Tab } from './lib/state'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -25,7 +26,7 @@ export function App(): React.JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('explore')
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
-  const [pins, setPins] = useState<Pin[]>(loadPins)
+  const [pins, setPins] = useState<DashItem[]>(loadPins)
   const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
   const [errors, setErrors] = useState<string[]>([])
   const [notes, setNotes] = useState<string[]>([])
@@ -165,7 +166,7 @@ export function App(): React.JSX.Element {
           {TABS.map((t) => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)} disabled={!active && t.id !== 'dashboard'}>
               {t.label}
-              {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.length}</span>}
+              {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
             </button>
           ))}
           {active && <span className="tab-title">{active.name}</span>}
@@ -198,9 +199,7 @@ export function App(): React.JSX.Element {
             <DashboardView
               pins={pins}
               datasets={datasets}
-              onRename={(id, title) => setPins((p) => p.map((x) => (x.id === id ? { ...x, title } : x)))}
-              onRemove={(id) => setPins((p) => p.filter((x) => x.id !== id))}
-              onPatch={(id, patch) => setPins((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
+              onChange={setPins}
               sharedFilters={sharedFilters}
               onSharedFilters={setSharedFilters}
               onOpenFiles={() => void openDialog()}

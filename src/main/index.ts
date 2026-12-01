@@ -82,8 +82,15 @@ function registerIpc(): void {
       filters: [{ name: 'PDF', extensions: ['pdf'] }]
     })
     if (res.canceled || !res.filePath) return null
-    const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', landscape: true })
-    await writeFile(res.filePath, pdf)
+    // The dashboard re-renders itself for paper (page width, light theme, no animation) while we capture.
+    const prepare = (on: boolean): Promise<unknown> => win.webContents.executeJavaScript(`window.__sightlinePrepare ? window.__sightlinePrepare(${on}) : undefined`)
+    await prepare(true)
+    try {
+      const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', landscape: true, preferCSSPageSize: true })
+      await writeFile(res.filePath, pdf)
+    } finally {
+      await prepare(false)
+    }
     return res.filePath
   })
 }
