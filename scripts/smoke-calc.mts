@@ -122,7 +122,7 @@ check(res.ok && res.dataset.columns.filter((c) => c.calculated).map((c) => c.nam
 const pct = await db.chart({ ...base, chart: 'bar', x: 'category', y: 'margin %' })
 check(pct.rows.every((r) => Math.abs(r.y ?? 0) > 1), 'edited expression is used by charts', pct.rows.map((r) => r.y?.toFixed(2)))
 res = await calc.setCalculatedFields(ds.id, [])
-check(res.ok && res.dataset.columns.length === ds.columns.length && db.get(ds.id).base === undefined, 'removing all fields restores the plain table')
+check(res.ok && res.dataset.columns.length === ds.columns.length && !res.dataset.columns.some((c) => c.calculated), 'removing all fields restores the imported columns and their codes')
 await calc.setCalculatedFields(ds.id, [{ name: 'margin', expression: 'profit / sales' }])
 await db.closeDataset(ds.id)
 const left = await db.run(`SELECT count(*)::DOUBLE n FROM duckdb_tables() WHERE table_name LIKE 't_%'`)

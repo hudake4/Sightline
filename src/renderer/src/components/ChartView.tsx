@@ -1,7 +1,7 @@
 import * as echarts from 'echarts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
-import { buildOption } from '../lib/chartOption'
+import { buildOption, shown, type ChartContext } from '../lib/chartOption'
 import { full, measureLabel } from '../lib/format'
 import { useDark } from '../lib/theme'
 
@@ -43,6 +43,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   const key = JSON.stringify(spec)
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
+  const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
 
   useEffect(() => {
     if (!ready) {
@@ -111,16 +112,16 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   useEffect(() => {
     if (view !== 'chart' || !chart.current || !result) return
-    const option = buildOption(spec, result, { dark, xKind })
+    const option = buildOption(spec, result, { dark, xKind, ...dictionaries })
     chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
+  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
 
   return (
     <div className="chart-wrap">
-      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={result} />}
+      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={result} dictionaries={dictionaries} />}
       {!ready && <div className="chart-msg">{prompt(spec)}</div>}
       {error && <div className="chart-msg error">{error}</div>}
       {empty && <div className="chart-msg">No rows match the current filters.</div>}
@@ -129,7 +130,27 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   )
 }
 
-function ResultTable({ spec, result }: { spec: ChartSpec; result: ChartResult | null }): React.JSX.Element {
+type Dictionaries = Pick<ChartContext, 'xCoded' | 'colorLabels' | 'xAxisLabels' | 'yAxisLabels'>
+
+const MEASURE_AGGS = new Set(['avg', 'median', 'min', 'max'])
+
+/**
+ * Which dictionaries a chart needs. The server already returns labels for a code used as a category or color; the
+ * rest (a code on a numeric axis, or the average of a code) is still a number and is named by the renderer.
+ */
+function dictionariesFor(spec: ChartSpec, ds: DatasetInfo): Dictionaries {
+  const coded = (n?: string): string[] | undefined => ds.columns.find((c) => c.name === n)?.coded?.labels
+  const aggregated = spec.chart !== 'scatter' && spec.chart !== 'histogram'
+  const yMeasure = spec.chart === 'scatter' || MEASURE_AGGS.has(spec.agg)
+  return {
+    xCoded: aggregated && !!coded(spec.x),
+    colorLabels: coded(spec.color),
+    xAxisLabels: spec.chart === 'scatter' ? coded(spec.x) : undefined,
+    yAxisLabels: (spec.chart === 'scatter' || spec.chart === 'bar' || spec.chart === 'line' || spec.chart === 'area') && yMeasure ? coded(spec.y) : undefined
+  }
+}
+
+function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: ChartResult | null; dictionaries: Dictionaries }): React.JSX.Element {
   if (!result) return <div className="chart-canvas" />
   const hasColor = result.rows.some((r) => r.c !== undefined)
   const hist = spec.chart === 'histogram'
@@ -147,10 +168,10 @@ function ResultTable({ spec, result }: { spec: ChartSpec; result: ChartResult | 
         <tbody>
           {result.rows.slice(0, 500).map((r, i) => (
             <tr key={i}>
-              <td>{typeof r.x === 'number' ? full(r.x) : (r.x ?? '(null)')}</td>
+              <td>{typeof r.x === 'number' ? shown(r.x, dictionaries.xAxisLabels) : (r.x ?? '(null)')}</td>
               {hist && <td>{full(r.x2)}</td>}
               {hasColor && <td>{r.c}</td>}
-              <td className="num">{full(r.y)}</td>
+              <td className="num">{r.y !== null && dictionaries.yAxisLabels ? shown(r.y, dictionaries.yAxisLabels) : full(r.y)}</td>
             </tr>
           ))}
         </tbody>

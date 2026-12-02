@@ -34,7 +34,7 @@ function source(key: unknown, side: string): Dataset {
 }
 
 function keyColumn(ds: Dataset, name: unknown): ColumnInfo {
-  const col = ds.columns.find((c) => c.name === name)
+  const col = ds.columns.find((c) => c.name === name && !c.coded)
   if (!col) throw new Error(`${ds.name} has no column "${String(name)}"`)
   return col
 }
@@ -69,14 +69,16 @@ function plan(def: JoinDef): Plan {
   // Other columns keep their names unless both sides have one (DuckDB names are case-insensitive), in which
   // case each gets "_<dataset name>" (or _left / _right when both datasets have the same name).
   const lower = (s: string): string => s.toLowerCase()
-  const rightRest = right.columns.filter((c) => !rightKeys.includes(c.name))
-  const leftNames = new Set(left.columns.map((c) => lower(c.name)))
+  // Numeric codes of text columns stay behind; the joined dataset derives its own from the joined text.
+  const leftCols = left.columns.filter((c) => !c.coded)
+  const rightRest = right.columns.filter((c) => !c.coded && !rightKeys.includes(c.name))
+  const leftNames = new Set(leftCols.map((c) => lower(c.name)))
   const rightNames = new Set(rightRest.map((c) => lower(c.name)))
   const same = lower(stem(left.name)) === lower(stem(right.name))
   const suffix = { left: same ? 'left' : stem(left.name), right: same ? 'right' : stem(right.name) }
 
   const planned: (Output & { side: 'left' | 'right'; rename: boolean })[] = []
-  for (const c of left.columns) {
+  for (const c of leftCols) {
     const k = leftKeys.indexOf(c.name)
     if (k >= 0) {
       const l = `l.${ident(c.name)}`

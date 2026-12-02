@@ -15,6 +15,8 @@ export function DataView({ dataset }: { dataset: DatasetInfo }): React.JSX.Eleme
   }, [dataset.id])
 
   if (!rows) return <div className="muted pad">Loading rows…</div>
+  // The numeric codes of text columns are chart helpers, not part of the data.
+  const columns = dataset.columns.filter((c) => !c.coded)
 
   return (
     <div className="data-view">
@@ -26,7 +28,7 @@ export function DataView({ dataset }: { dataset: DatasetInfo }): React.JSX.Eleme
           <thead>
             <tr>
               <th className="rownum">#</th>
-              {dataset.columns.map((c) => (
+              {columns.map((c) => (
                 <th key={c.name} className={c.kind === 'numeric' ? 'num' : ''}>
                   <span className="glyph" aria-hidden>
                     {kindGlyph(c.kind)}
@@ -40,7 +42,7 @@ export function DataView({ dataset }: { dataset: DatasetInfo }): React.JSX.Eleme
             {rows.map((r, i) => (
               <tr key={i}>
                 <td className="rownum">{i + 1}</td>
-                {dataset.columns.map((c) => {
+                {columns.map((c) => {
                   const v = r[c.name]
                   return (
                     <td key={c.name} className={c.kind === 'numeric' ? 'num' : ''}>

@@ -1,11 +1,19 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec, ColumnKind } from '../../../shared/types'
+import { codeText } from '../../../shared/codes'
 import { compact, full, measureLabel } from './format'
 import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
 
 export interface ChartContext {
   dark: boolean
   xKind?: ColumnKind
+  /** X is a numeric code the server already turned into its labels, in code order: a category axis, not a number line. */
+  xCoded?: boolean
+  /** Dictionary of the color field when it is a code; its labels name the series and set their order. */
+  colorLabels?: string[]
+  /** Dictionaries for axes that show code numbers (scatter X, and Y when it is a code): ticks and tooltips name the value. */
+  xAxisLabels?: string[]
+  yAxisLabels?: string[]
 }
 
 interface Group {
@@ -16,7 +24,13 @@ interface Group {
 
 const ADDITIVE = new Set(['sum', 'count', 'countd'])
 
-function groups(rows: ChartRow[], dark: boolean): Group[] {
+/** A value as shown on an axis or tooltip: the dictionary's label for a code, else the number. */
+export const shown = (v: unknown, labels?: string[]): string => {
+  if (typeof v !== 'number') return String(v)
+  return (labels && codeText(v, labels)) || full(v)
+}
+
+function groups(rows: ChartRow[], dark: boolean, order?: string[]): Group[] {
   const palette = CATEGORICAL[dark ? 'dark' : 'light']
   const chrome = CHROME[dark ? 'dark' : 'light']
   const map = new Map<string, ChartRow[]>()
@@ -26,8 +40,12 @@ function groups(rows: ChartRow[], dark: boolean): Group[] {
     if (list) list.push(r)
     else map.set(k, [r])
   }
-  // Alphabetical so a series keeps its color when filters change; "Other" is always muted and last.
-  const names = [...map.keys()].filter((n) => n !== 'Other').sort((a, b) => a.localeCompare(b))
+  // Alphabetical (or dictionary order for a code) so a series keeps its color when filters change; "Other" is always muted and last.
+  const rank = (n: string): number => {
+    const i = order ? order.indexOf(n) : -1
+    return i < 0 ? (order?.length ?? 0) : i
+  }
+  const names = [...map.keys()].filter((n) => n !== 'Other').sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
   if (map.has('Other')) names.push('Other')
   return names.map((name, i) => ({
     name,
@@ -49,18 +67,22 @@ function base(spec: ChartSpec, ctx: ChartContext, seriesCount: number): EChartsO
       backgroundColor: c.surface,
       borderColor: c.axis,
       textStyle: { color: c.ink, fontSize: 12 },
-      valueFormatter: (v) => (typeof v === 'number' ? full(v) : String(v))
+      valueFormatter: (v) => shown(v, ctx.yAxisLabels)
     }
   }
 }
 
-function valueAxis(ctx: ChartContext, name?: string): Record<string, unknown> {
+/** Tick text: whole numbers on a code axis are the dictionary's labels. */
+const tick = (labels?: string[]) => (v: number): string => (labels && Number.isInteger(v) && labels[v - 1]) || compact(v)
+
+function valueAxis(ctx: ChartContext, name?: string, labels?: string[]): Record<string, unknown> {
   const c = CHROME[ctx.dark ? 'dark' : 'light']
   return {
     type: 'value',
     name,
+    ...(labels ? { minInterval: 1 } : {}),
     nameTextStyle: { color: c.muted, align: 'left' },
-    axisLabel: { color: c.muted, formatter: (v: number) => compact(v) },
+    axisLabel: { color: c.muted, formatter: tick(labels) },
     splitLine: { lineStyle: { color: c.grid } },
     axisLine: { show: false },
     axisTick: { show: false }
@@ -79,17 +101,18 @@ function categoryAxis(ctx: ChartContext, data: string[], inverse = false): Recor
   }
 }
 
-function crossAxis(ctx: ChartContext, kind: ColumnKind | undefined, name?: string): Record<string, unknown> {
+function crossAxis(ctx: ChartContext, kind: ColumnKind | undefined, name?: string, labels?: string[]): Record<string, unknown> {
   const c = CHROME[ctx.dark ? 'dark' : 'light']
   const type = kind === 'temporal' ? 'time' : 'value'
   return {
     type,
     name,
+    ...(labels ? { minInterval: 1 } : {}),
     nameLocation: 'middle',
     nameGap: 28,
     nameTextStyle: { color: c.muted },
     scale: true,
-    axisLabel: { color: c.muted, hideOverlap: true, ...(type === 'value' ? { formatter: (v: number) => compact(v) } : {}) },
+    axisLabel: { color: c.muted, hideOverlap: true, ...(type === 'value' ? { formatter: tick(labels) } : {}) },
     axisLine: { lineStyle: { color: c.axis } },
     axisTick: { show: false },
     splitLine: { show: false }
@@ -98,10 +121,10 @@ function crossAxis(ctx: ChartContext, kind: ColumnKind | undefined, name?: strin
 
 export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
-  const gs = groups(res.rows, ctx.dark)
+  const gs = groups(res.rows, ctx.dark, ctx.colorLabels)
   const yName = measureLabel(spec)
   const opt = base(spec, ctx, gs.length)
-  const ordered = ctx.xKind === 'numeric' || ctx.xKind === 'temporal' || !spec.x
+  const ordered = ctx.xKind === 'numeric' || ctx.xKind === 'temporal' || !spec.x || !!ctx.xCoded
   const key = (v: unknown): string => String(v ?? '(null)')
 
   switch (spec.chart) {
@@ -118,7 +141,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
         ...opt,
         tooltip: { ...opt.tooltip, trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: `${chrome.grid}88` } } },
         [horizontal ? 'yAxis' : 'xAxis']: categoryAxis(ctx, cats, horizontal),
-        [horizontal ? 'xAxis' : 'yAxis']: valueAxis(ctx),
+        [horizontal ? 'xAxis' : 'yAxis']: valueAxis(ctx, undefined, ctx.yAxisLabels),
         series: gs.map((g) => {
           const byX = new Map(g.rows.map((r) => [key(r.x), r.y]))
           return {
@@ -136,14 +159,14 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
 
     case 'line':
     case 'area': {
-      const numericAxis = ctx.xKind === 'numeric' || ctx.xKind === 'temporal'
+      const numericAxis = (ctx.xKind === 'numeric' || ctx.xKind === 'temporal') && !ctx.xCoded
       const cats = [...new Set(res.rows.map((r) => key(r.x)))]
       const points = res.rows.length / Math.max(gs.length, 1)
       return {
         ...opt,
         tooltip: { ...opt.tooltip, trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: chrome.axis } } },
         xAxis: numericAxis ? crossAxis(ctx, ctx.xKind) : categoryAxis(ctx, cats),
-        yAxis: valueAxis(ctx),
+        yAxis: valueAxis(ctx, undefined, ctx.yAxisLabels),
         series: gs.map((g) => ({
           type: 'line' as const,
           name: g.name || yName,
@@ -164,18 +187,19 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
     case 'scatter':
       return {
         ...opt,
-        grid: { ...(opt.grid as object), bottom: 28 },
+        // The last tick of a labelled axis is centered on the plot's edge, so it needs room to the right.
+        grid: { ...(opt.grid as object), bottom: 28, ...(ctx.xAxisLabels ? { right: 48 } : {}) },
         tooltip: {
           ...opt.tooltip,
           trigger: 'item',
           formatter: (p: unknown) => {
             const { value, seriesName } = p as { value: number[]; seriesName: string }
             const head = gs.length > 1 ? `<b>${seriesName}</b><br/>` : ''
-            return `${head}${spec.x}: ${full(value[0])}<br/>${spec.y}: ${full(value[1])}`
+            return `${head}${spec.x}: ${shown(value[0], ctx.xAxisLabels)}<br/>${spec.y}: ${shown(value[1], ctx.yAxisLabels)}`
           }
         },
-        xAxis: { ...crossAxis(ctx, 'numeric', spec.x), splitLine: { lineStyle: { color: chrome.grid } } },
-        yAxis: { ...valueAxis(ctx, spec.y), scale: true },
+        xAxis: { ...crossAxis(ctx, 'numeric', spec.x, ctx.xAxisLabels), splitLine: { lineStyle: { color: chrome.grid } } },
+        yAxis: { ...valueAxis(ctx, spec.y, ctx.yAxisLabels), scale: true },
         series: gs.map((g) => ({
           type: 'scatter' as const,
           name: g.name || spec.y || '',

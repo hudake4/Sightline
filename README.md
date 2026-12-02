@@ -65,6 +65,15 @@ In Explore, **+ New calculated field** defines a field from a name and an expres
 - **Safety.** An expression is tokenized and parsed in `src/main/calc.ts`, and SQL is generated only from the parse tree: your text is never pasted into SQL. Semicolons, comments, subqueries, SQL keywords, unknown functions and casts are rejected. Limits: 4000 characters per expression, 100 fields per dataset.
 - **Scope.** Calculated fields are row-level: there is no `SUM()` or `AVG()` inside an expression, and no level-of-detail calculations. They are saved in the workspace and re-applied when it is opened.
 
+### Text as numbers
+
+Text columns can't go where a number is needed (a scatter axis, an average, a correlation). So every text column with 2 to 30 distinct values gets a numeric twin automatically, listed under **Text as numbers** in the field list as `region #`, `segment #` and so on. Nothing to set up, and the imported data is untouched.
+
+- **Dictionary.** Value *n* of a code stands for the *n*-th label of its dictionary, which is A to Z, or the natural order when every value belongs to a known scale: `Low` / `Medium` / `High`, `Never` ... `Always`, `Strongly disagree` ... `Strongly agree`, weekdays and months. Hover a field to see its dictionary.
+- **Charts keep the words.** A code used as the color names the legend with its labels, a code on a bar, line, area, pie or heatmap axis shows its labels in code order, and on a scatter axis (or as the average of a code) the ticks and tooltips name the nearest label. Filters list labels, and clicking a mark drills into the right code.
+- **What is left out.** Unique columns (identifiers) and columns with more than 30 values are not coded; neither are the codes shown in the Data tab, Profile or Insights, so they never add noise or correlations between categories. Histograms take real numbers only. Calculated fields can read a code, but cannot reuse its name.
+- **Workspaces.** The dictionary is derived from the data every time a file loads, so workspaces do not store it, and a joined dataset derives its own from the joined text.
+
 ### Joining files
 
 With two datasets loaded, **Join datasets…** in the sidebar combines them on one or more key columns (inner, left, right or full). The dialog previews the result and shows how many rows matched and how many exist on only one side. It warns when duplicate keys would inflate the row count and when columns are renamed (a column on both sides gets the dataset name as a suffix), and it refuses key columns of different types or a join with no matching rows instead of casting silently. The result is a new dataset that works in every tab.
@@ -79,9 +88,9 @@ A joined dataset is a snapshot taken when it was created, and an existing join c
 
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, insights, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, insights, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
-- `src/shared`: code used by both sides: `types.ts`, `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
+- `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions.
 - `scripts/`: sample data generators, the tests below, and the driver scripts.
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
@@ -94,6 +103,7 @@ The tests run on Node directly and need no Electron:
 node --experimental-strip-types scripts/smoke-db.mts           # data layer: import, profile, charts, insights, drivers
 node --experimental-strip-types scripts/smoke-excel.mts        # sheets, header detection, layout warnings
 node --experimental-strip-types scripts/smoke-calc.mts         # calculated fields
+node --experimental-strip-types scripts/smoke-codes.mts        # numeric codes for text columns and their dictionaries
 node --experimental-strip-types scripts/hostile-calc.mts       # injection and oversized-input attempts on expressions
 node --experimental-strip-types scripts/smoke-join.mts         # joins, key checks, collisions, hostile names
 node --experimental-strip-types scripts/smoke-workspace.mts    # workspace format and the save / open round trip
@@ -105,7 +115,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 
 | Script | What it does |
 | --- | --- |
-| `capture.cjs`, `capture-calc.cjs` | Screenshots of the tabs, and of the calculated-field flow. They use their own profile and session folder under `<out>`, so your real session is left alone. |
+| `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use their own profile and session folder under `<out>`, so your real session is left alone. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
