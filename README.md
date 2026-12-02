@@ -115,7 +115,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 
 | Script | What it does |
 | --- | --- |
-| `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use your **real** user data folder, so with autosave they restore your last session and then overwrite it. |
+| `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use their own profile and session folder under `<out>`, so your real session is left alone. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |

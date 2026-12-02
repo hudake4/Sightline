@@ -7,6 +7,10 @@ const { join } = require('node:path')
 const outDir = process.argv[3]
 mkdirSync(outDir, { recursive: true })
 process.argv.splice(3) // leave only the data file for the app's own launch-path handling
+// Own profile and session folder: the app restores and autosaves the last session, which must not touch the real one.
+app.setPath('userData', join(outDir, 'profile'))
+process.env.SIGHTLINE_SESSION_DIR = join(outDir, 'session')
+mkdirSync(process.env.SIGHTLINE_SESSION_DIR, { recursive: true }) // autosave swallows write errors, so a missing folder would silently disable it
 require('../out/main/index.js')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
