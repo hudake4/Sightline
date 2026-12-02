@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/hudake4/Sightline/compare/v0.2.1...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* automatic numeric codes for text columns ([224b3c4](https://github.com/hudake4/Sightline/commit/224b3c48118abb97953f0dc3e69a2d0d6aa095eb))
+* automatic numeric codes for text columns ([d387120](https://github.com/hudake4/Sightline/commit/d387120cbdbe7ef255100a584fa669ffef7a2226))
+
+
+### Bug Fixes
+
+* readable dropdown lists in dark mode ([256943b](https://github.com/hudake4/Sightline/commit/256943b7bb43822fbdf22039ed6a6571854a636f))
+
 ## [0.2.1](https://github.com/hudake4/Sightline/compare/v0.2.0...v0.2.1) (2026-12-01)
 
 
