@@ -35,7 +35,7 @@ export type DashItem = Pin | TextBlock
 
 export function defaultSpec(ds: DatasetInfo): ChartSpec {
   const time = ds.columns.find((c) => c.kind === 'temporal')
-  const numeric = ds.columns.filter((c) => c.kind === 'numeric' && !/(^|_|\s)id$/i.test(c.name))
+  const numeric = ds.columns.filter((c) => c.kind === 'numeric' && !c.coded && !/(^|_|\s)id$/i.test(c.name))
   const measure = numeric.find((c) => /sales|revenue|amount|total|price|profit|cost|value/i.test(c.name)) ?? numeric[0]
   const dim = ds.columns.find((c) => c.kind === 'text')
   const base: ChartSpec = { datasetId: ds.id, chart: 'bar', timeBin: 'month', agg: 'sum', filters: [], limit: 30 }

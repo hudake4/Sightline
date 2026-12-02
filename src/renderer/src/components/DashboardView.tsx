@@ -243,10 +243,10 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           />
         </header>
         {controls(pin)}
-        {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map(describeFilter).join(' · ')}</p>}
+        {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map((f) => describeFilter(f, ds?.columns)).join(' · ')}</p>}
         {merged && merged.inherited.length > 0 && (
           <p className="muted small-text inherited">
-            <span className="marker">Dashboard</span> {merged.inherited.map(describeFilter).join(' · ')}
+            <span className="marker">Dashboard</span> {merged.inherited.map((f) => describeFilter(f, ds?.columns)).join(' · ')}
           </p>
         )}
         {merged && merged.overridden.length > 0 && (
@@ -360,7 +360,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
       )}
       {active.length > 0 && (
         <p className="print-only small-text shared-print">
-          Dashboard filters: {active.map((ds) => `${files.length > 1 ? `${ds.name} — ` : ''}${(sharedFilters[sharedKey(ds)] ?? []).map(describeFilter).join(' · ')}`).join('; ')}
+          Dashboard filters: {active.map((ds) => `${files.length > 1 ? `${ds.name} — ` : ''}${(sharedFilters[sharedKey(ds)] ?? []).map((f) => describeFilter(f, ds.columns)).join(' · ')}`).join('; ')}
         </p>
       )}
       <div className="dash-grid">{pins.map((item) => (isTextBlock(item) ? textCard(item) : chartCard(item)))}</div>

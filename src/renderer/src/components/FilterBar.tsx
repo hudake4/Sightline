@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DatasetInfo, Filter } from '../../../shared/types'
+import type { ColumnInfo, DatasetInfo, Filter } from '../../../shared/types'
 import { full } from '../lib/format'
 
 interface Props {
@@ -8,9 +8,11 @@ interface Props {
   onChange: (filters: Filter[]) => void
 }
 
-export function describeFilter(f: Filter): string {
+/** A filter in words. Pass the dataset so a filter on a numeric code reads as its labels, not "2, 3". */
+export function describeFilter(f: Filter, columns?: ColumnInfo[]): string {
   if (f.op === 'in') {
-    const v = f.values ?? []
+    const labels = columns?.find((c) => c.name === f.field)?.coded?.labels
+    const v = (f.values ?? []).map((x) => (labels ? (labels[Number(x) - 1] ?? x) : x))
     return `${f.field}: ${v.length > 2 ? `${v.slice(0, 2).join(', ')} +${v.length - 2}` : v.join(', ')}`
   }
   const lo = f.min !== undefined ? (typeof f.min === 'number' ? full(f.min) : f.min) : null
@@ -26,7 +28,7 @@ export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Elem
       <span className="label">Filters</span>
       {filters.map((f, i) => (
         <span className="chip" key={`${f.field}-${i}`}>
-          {describeFilter(f)}
+          {describeFilter(f, dataset.columns)}
           <button aria-label={`Remove filter on ${f.field}`} onClick={() => onChange(filters.filter((_, j) => j !== i))}>
             ×
           </button>
@@ -59,22 +61,25 @@ export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Elem
 function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onApply: (f: Filter) => void; onClose: () => void }): React.JSX.Element {
   const [field, setField] = useState(dataset.columns[0]?.name ?? '')
   const col = dataset.columns.find((c) => c.name === field)
-  const [values, setValues] = useState<string[]>([])
+  // `value` is what the filter carries (the number for a code), `label` what the person sees.
+  const [values, setValues] = useState<{ value: string; label: string }[]>([])
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
   const ref = useRef<HTMLDivElement>(null)
-  const range = col?.kind === 'numeric' || col?.kind === 'temporal'
+  // A code is a category with numbers for names: pick from its labels instead of typing a range.
+  const range = (col?.kind === 'numeric' || col?.kind === 'temporal') && !col.coded
 
   useEffect(() => {
     setPicked(new Set())
     setSearch('')
     setMin('')
     setMax('')
+    if (col?.coded) return setValues(col.coded.labels.map((label, i) => ({ value: String(i + 1), label })))
     if (!col || range) return setValues([])
     let cancelled = false
-    void window.sightline.distinctValues(dataset.id, col.name, 200).then((v) => !cancelled && setValues(v))
+    void window.sightline.distinctValues(dataset.id, col.name, 200).then((v) => !cancelled && setValues(v.map((x) => ({ value: x, label: x }))))
     return () => {
       cancelled = true
     }
@@ -95,7 +100,7 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
     }
   }, [onClose])
 
-  const shown = values.filter((v) => v.toLowerCase().includes(search.toLowerCase()))
+  const shown = values.filter((v) => v.label.toLowerCase().includes(search.toLowerCase()))
   const valid = range ? min !== '' || max !== '' : picked.size > 0
 
   const apply = (): void => {
@@ -132,18 +137,18 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
           <input className="search" placeholder="Search values" value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="value-list">
             {shown.map((v) => (
-              <label key={v} className="check">
+              <label key={v.value} className="check">
                 <input
                   type="checkbox"
-                  checked={picked.has(v)}
+                  checked={picked.has(v.value)}
                   onChange={(e) => {
                     const next = new Set(picked)
-                    if (e.target.checked) next.add(v)
-                    else next.delete(v)
+                    if (e.target.checked) next.add(v.value)
+                    else next.delete(v.value)
                     setPicked(next)
                   }}
                 />
-                <span>{v}</span>
+                <span>{v.label}</span>
               </label>
             ))}
             {shown.length === 0 && <div className="muted pad">No values</div>}

@@ -22,6 +22,7 @@ import type {
   SheetChoice,
   TimeBin
 } from '../shared/types'
+import { encodeText } from './calcFields.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 
 const MAX_COLOR_SERIES = 7
@@ -61,7 +62,7 @@ const num = (v: unknown): number | null => {
 }
 
 export const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`
-const lit = (value: string): string => `'${value.replace(/'/g, "''")}'`
+export const lit = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
 export function kindOf(type: string): ColumnKind {
   const t = type.toUpperCase()
@@ -134,7 +135,8 @@ export async function importFile(path: string, sheet?: SheetChoice): Promise<Dat
     if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
   }
   datasets.set(id, ds)
-  const { table: _t, profile: _p, ...info } = ds
+  await encodeText(ds)
+  const { table: _t, base: _b, profile: _p, ...info } = ds
   return info
 }
 
@@ -175,7 +177,8 @@ export async function materialize(select: string, name: string, path: string, jo
   const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
   const ds: Dataset = { id, table, name, path, rowCount: Number(n), columns, ...(join ? { join } : {}) }
   datasets.set(id, ds)
-  const { table: _t, profile: _p, ...info } = ds
+  await encodeText(ds)
+  const { table: _t, base: _b, profile: _p, ...info } = ds
   return info
 }
 
@@ -248,8 +251,15 @@ function aggExpr(agg: Agg, col: ColumnInfo | undefined): string {
   }
 }
 
+/** A code column read as its dictionary label, so charts group and name it like the text it came from. */
+function labelExpr(col: ColumnInfo): string {
+  const whens = (col.coded?.labels ?? []).map((l, i) => `WHEN ${i + 1} THEN ${lit(l)}`).join(' ')
+  return `COALESCE(CASE CAST(${ident(col.name)} AS INTEGER) ${whens} END, '(null)')`
+}
+
 function dimExpr(col: ColumnInfo, bin: TimeBin): string {
   const c = ident(col.name)
+  if (col.coded) return labelExpr(col)
   if (col.kind === 'temporal') return binExpr(col.name, bin === 'none' ? 'month' : bin)
   if (col.kind === 'numeric') return `CAST(${c} AS DOUBLE)`
   return `COALESCE(CAST(${c} AS VARCHAR), '(null)')`
@@ -257,7 +267,7 @@ function dimExpr(col: ColumnInfo, bin: TimeBin): string {
 
 /** Group expression for a color dimension: the top series keep their names, the rest fold into "Other". */
 async function colorExpr(ds: Dataset, col: ColumnInfo, filters: string, yAgg: string, fold: boolean): Promise<string> {
-  const base = col.kind === 'temporal' ? binExpr(col.name, 'month') : `COALESCE(CAST(${ident(col.name)} AS VARCHAR), '(null)')`
+  const base = col.coded ? labelExpr(col) : col.kind === 'temporal' ? binExpr(col.name, 'month') : `COALESCE(CAST(${ident(col.name)} AS VARCHAR), '(null)')`
   if (!fold) return base
   const top = await run(
     `SELECT ${base} v FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${yAgg} DESC, 1 LIMIT ${MAX_COLOR_SERIES + 1}`
@@ -360,7 +370,9 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   }
   // Position of the measure in the select list: x, [c], y
   const group = ce ? '1, 2' : '1'
-  const order = ordered || ce ? group : '2 DESC, 1'
+  // Code labels sort by their code (Low, Medium, High), not alphabetically.
+  const rank = xCol?.coded ? `min(CAST(${ident(xCol.name)} AS INTEGER))` : null
+  const order = rank ? (ce ? `${rank}, 2` : rank) : ordered || ce ? group : '2 DESC, 1'
   const cap = ce ? 2000 : ordered ? 500 : limit
   const rows = await run(
     `SELECT ${xe} x, ${ce ? `${ce} c,` : ''} ${yAgg} y FROM ${ds.table} ${w}
@@ -394,7 +406,10 @@ export async function distinctValues(id: string, field: string, limit: number): 
 
 export async function preview(id: string, limit: number): Promise<PreviewRow[]> {
   const ds = get(id)
-  return (await run(`SELECT * FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
+  // The data as imported plus calculated fields; the numeric codes are chart helpers, not data.
+  const codes = ds.columns.filter((c) => c.coded).map((c) => ident(c.name))
+  const except = codes.length ? ` EXCLUDE (${codes.join(', ')})` : ''
+  return (await run(`SELECT *${except} FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
 }
 
 // ---------------------------------------------------------------------------
@@ -470,7 +485,8 @@ export async function profile(id: string): Promise<DatasetProfile> {
   if (ds.profile) return ds.profile
   const [d] = await run(`SELECT count(*)::DOUBLE n FROM (SELECT DISTINCT * FROM ${ds.table})`)
   const columns: ColumnProfile[] = []
-  for (const col of ds.columns) columns.push(await profileColumn(ds, col))
+  // Codes repeat their text column; profiling them would only add noise (and correlations between categories).
+  for (const col of ds.columns) if (!col.coded) columns.push(await profileColumn(ds, col))
   ds.profile = { rowCount: ds.rowCount, duplicateRows: ds.rowCount - Number(d.n), columns }
   return ds.profile
 }

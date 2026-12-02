@@ -8,6 +8,11 @@ export interface ColumnInfo {
   kind: ColumnKind
   /** True for calculated fields. */
   calculated?: boolean
+  /**
+   * Set on the numeric code Sightline derives from a text column (see shared/codes.ts): value n stands for
+   * `labels[n - 1]`. Charts show the labels wherever the code would appear.
+   */
+  coded?: { source: string; labels: string[] }
 }
 
 export interface DatasetInfo {

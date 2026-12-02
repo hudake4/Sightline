@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { codeOf } from '../../../shared/codes'
 import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { CalcFieldDialog } from './CalcFieldDialog'
@@ -41,13 +42,15 @@ const BINS: TimeBin[] = ['year', 'quarter', 'month', 'week', 'day']
 /** Hide fields the chosen chart type cannot use, so switching types never shows an error. */
 function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   const kind = (n?: string): string | undefined => ds.columns.find((c) => c.name === n)?.kind
+  const coded = (n?: string): boolean => !!ds.columns.find((c) => c.name === n)?.coded
   const next = { ...spec }
   if (next.chart === 'scatter') {
     if (kind(next.x) !== 'numeric') next.x = undefined
     if (kind(next.y) !== 'numeric') next.y = undefined
   }
   if (next.chart === 'histogram') {
-    if (kind(next.x) !== 'numeric') next.x = undefined
+    // A code is a category with numbers for names; its distribution is the bar chart of counts.
+    if (kind(next.x) !== 'numeric' || coded(next.x)) next.x = undefined
     next.y = undefined
   }
   if (next.chart === 'pie') next.color = undefined
@@ -76,13 +79,19 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const onPick = (p: ChartPick): void => {
     if (spec.chart === 'scatter' || p.x === undefined) return
     const fresh: Filter[] = []
+    // Charts name a code by its label; filters on the code field carry the code itself.
+    const asFilterValue = (col: ColumnInfo | undefined, label: string): string | null => (col?.coded ? codeOf(col.coded.labels, label) : label)
     if (spec.chart === 'histogram' && typeof p.x === 'number' && spec.x) {
       fresh.push({ field: spec.x, op: 'range', min: p.x, max: p.x2 })
     } else if (spec.x && xCol) {
       const bin = xCol.kind === 'temporal' ? (spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
-      fresh.push({ field: spec.x, op: 'in', values: [String(p.x)], bin })
+      const value = asFilterValue(xCol, String(p.x))
+      if (value !== null) fresh.push({ field: spec.x, op: 'in', values: [value], bin })
     }
-    if (spec.color && p.series && p.series !== 'Other') fresh.push({ field: spec.color, op: 'in', values: [p.series] })
+    if (spec.color && p.series && p.series !== 'Other') {
+      const value = asFilterValue(dataset.columns.find((c) => c.name === spec.color), p.series)
+      if (value !== null) fresh.push({ field: spec.color, op: 'in', values: [value] })
+    }
     update({ filters: [...spec.filters.filter((f) => !fresh.some((n) => n.field === f.field && n.op === f.op)), ...fresh] })
   }
 
@@ -96,11 +105,12 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   }
 
   const dims = useMemo(() => dataset.columns.filter((c) => c.kind !== 'numeric'), [dataset])
-  const measures = useMemo(() => dataset.columns.filter((c) => c.kind === 'numeric'), [dataset])
+  const measures = useMemo(() => dataset.columns.filter((c) => c.kind === 'numeric' && !c.coded), [dataset])
+  const codes = useMemo(() => dataset.columns.filter((c) => c.coded), [dataset])
 
-  const xAllowed = (c: ColumnInfo): boolean => (spec.chart === 'scatter' || spec.chart === 'histogram' ? c.kind === 'numeric' : true)
+  const xAllowed = (c: ColumnInfo): boolean => (spec.chart === 'scatter' ? c.kind === 'numeric' : spec.chart === 'histogram' ? c.kind === 'numeric' && !c.coded : true)
   const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
-  const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric'
+  const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric' || !!c.coded
 
   const editCalc = (name: string): void => setCalcEditor({ field: calcs.find((c) => c.name === name) })
   const saveCalc = async (field: CalcField): Promise<string | null> => {
@@ -131,6 +141,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
         </button>
         <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} />
         <FieldGroup title="Measures" columns={measures} onEdit={editCalc} />
+        {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} />}
         <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
       </aside>
       {calcEditor && (
@@ -244,7 +255,7 @@ function FieldGroup({ title, columns, onEdit }: { title: string; columns: Column
             e.dataTransfer.setData('text/plain', c.name)
             e.dataTransfer.effectAllowed = 'copy'
           }}
-          title={`${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
+          title={c.coded ? `${c.name} · ${c.coded.labels.map((l, i) => `${i + 1} = ${l}`).join(', ')}` : `${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
         >
           <span className="glyph" aria-hidden>
             {kindGlyph(c.kind)}
