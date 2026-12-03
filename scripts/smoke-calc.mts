@@ -79,7 +79,7 @@ const prof = await db.profile(ds.id)
 const pm = prof.columns.find((c) => c.name === 'margin')
 check(pm?.kind === 'numeric' && pm.mean !== null && pm.histogram !== undefined, 'profile includes margin', pm && { mean: pm.mean, median: pm.median })
 check(prof.columns.some((c) => c.name === 'Margin band' && c.top?.length), 'profile includes margin band top values')
-const ins = await db.insights(ds.id)
+const ins = (await (await import('../src/main/insights.ts')).insights(ds.id)).insights
 check(ins.some((i) => i.title.includes('margin')), 'insights mention a calculated field', ins.filter((i) => i.title.includes('margin')).map((i) => i.title))
 const drv = await db.drivers({ datasetId: ds.id, measure: 'margin', agg: 'avg', filters: [] })
 check(drv.length > 0 && drv[0].dimension === 'Margin band', 'drivers: margin explained by margin band first', drv.slice(0, 3).map((d) => `${d.dimension} ${d.explained.toFixed(3)}`))

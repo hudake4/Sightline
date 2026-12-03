@@ -80,8 +80,9 @@ try {
   check(!Object.keys(pv[0]).some((k) => k.endsWith(' #')), 'data preview shows only the imported columns', Object.keys(pv[0]))
   const prof = await db.profile(ds.id)
   check(!prof.columns.some((c) => c.name.endsWith(' #')), 'profile skips the codes')
-  const ins = await db.insights(ds.id)
-  check(!ins.some((i) => i.title.includes(' #') || i.detail.includes(' #')), 'insights never report on the codes')
+  const ins = (await (await import('../src/main/insights.ts')).insights(ds.id)).insights
+  const text = (i: (typeof ins)[number]): string => JSON.stringify(i)
+  check(!ins.some((i) => text(i).includes(' #')), 'insights never report on the codes')
   const drivers = await db.drivers({ datasetId: ds.id, measure: 'sales', agg: 'sum', filters: [] })
   check(!drivers.some((d) => d.dimension.endsWith(' #')), 'drivers do not list the codes as dimensions')
 

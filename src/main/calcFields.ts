@@ -45,6 +45,15 @@ function state(ds: Dataset): State {
   return st
 }
 
+/** Calculated fields of a dataset with the names their expressions read, so analyses can tell derived fields from their inputs. */
+export function calculatedInputs(ds: Dataset): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const f of states.get(ds)?.fields ?? []) {
+    out.set(f.name, [...f.expression.matchAll(/\[([^\]]+)\]|"([^"]+)"/g)].map((m) => m[1] ?? m[2]))
+  }
+  return out
+}
+
 /** Names a calculated field cannot reuse and may read: imported columns and their codes. */
 const fixedNames = (st: State): string[] => [...st.baseColumns.map((c) => c.name), ...st.coded.map((c) => c.name)]
 

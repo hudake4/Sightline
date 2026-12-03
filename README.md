@@ -35,7 +35,7 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 | Data | First 200 rows of the dataset |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
 | Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
-| Insights | Automatic findings: missing data, duplicates, outliers, skew, correlations, trends over time |
+| Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest |
 | Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
 The "What drives it?" panel in Explore ranks each category field by the share of variance in the chosen measure that it explains (eta squared), within the current filters.
@@ -88,7 +88,7 @@ A joined dataset is a snapshot taken when it was created, and an existing join c
 
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, insights, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
 - `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions.
@@ -101,6 +101,7 @@ The tests run on Node directly and need no Electron:
 
 ```powershell
 node --experimental-strip-types scripts/smoke-db.mts           # data layer: import, profile, charts, insights, drivers
+node --experimental-strip-types scripts/test-insights.mts      # insights: statistics, planted data problems, hostile inputs
 node --experimental-strip-types scripts/smoke-excel.mts        # sheets, header detection, layout warnings
 node --experimental-strip-types scripts/smoke-calc.mts         # calculated fields
 node --experimental-strip-types scripts/smoke-codes.mts        # numeric codes for text columns and their dictionaries

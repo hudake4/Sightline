@@ -82,7 +82,7 @@ assert.ok(Math.abs(bySupplier.rows.reduce((s, r) => s + (r.y ?? 0), 0) - total) 
 assert.ok(bySupplier.rows.some((r) => r.x === '(null)'), 'unmatched orders show as (null) supplier')
 const prof = await db.profile(joined.left.id)
 assert.equal(prof.rowCount, orders.rowCount)
-assert.ok((await db.insights(joined.left.id)).length > 0)
+assert.ok((await (await import('../src/main/insights.ts')).insights(joined.left.id)).insights.length > 0)
 ok('chart, profile and insights work on the joined dataset')
 
 // --- Name collisions -------------------------------------------------------------------------------------

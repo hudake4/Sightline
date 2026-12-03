@@ -16,7 +16,6 @@ import type {
   DriverResult,
   Filter,
   Histogram,
-  Insight,
   JoinDef,
   PreviewRow,
   SheetChoice,
@@ -55,7 +54,7 @@ export async function run(sql: string): Promise<Row[]> {
   return reader.getRowObjectsJson() as Row[]
 }
 
-const num = (v: unknown): number | null => {
+export const num = (v: unknown): number | null => {
   if (v === null || v === undefined) return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
@@ -489,165 +488,6 @@ export async function profile(id: string): Promise<DatasetProfile> {
   for (const col of ds.columns) if (!col.coded) columns.push(await profileColumn(ds, col))
   ds.profile = { rowCount: ds.rowCount, duplicateRows: ds.rowCount - Number(d.n), columns }
   return ds.profile
-}
-
-// ---------------------------------------------------------------------------
-// Insights
-// ---------------------------------------------------------------------------
-
-const pct = (n: number): string => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`
-const fmt = (n: number): string => (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 0 }) : String(+n.toFixed(2)))
-
-export async function insights(id: string): Promise<Insight[]> {
-  const ds = get(id)
-  const p = await profile(id)
-  const out: Insight[] = []
-
-  // Data quality
-  if (p.duplicateRows > 0) {
-    out.push({
-      id: 'dupes',
-      severity: p.duplicateRows / p.rowCount > 0.05 ? 'warning' : 'info',
-      category: 'quality',
-      title: `${fmt(p.duplicateRows)} duplicate rows`,
-      detail: `${pct(p.duplicateRows / p.rowCount)} of rows are exact copies of another row. Aggregates like sums and counts will be inflated unless that is intended.`
-    })
-  }
-  for (const col of p.columns) {
-    const total = col.count + col.nulls
-    if (total === 0) continue
-    const missing = col.nulls / total
-    if (missing >= 0.05) {
-      out.push({
-        id: `missing-${col.name}`,
-        severity: missing >= 0.3 ? 'warning' : 'notable',
-        category: 'quality',
-        title: `${col.name} is ${pct(missing)} empty`,
-        detail: `${fmt(col.nulls)} of ${fmt(total)} rows have no value. Charts that use this field silently skip those rows.`
-      })
-    }
-    if (col.count > 0 && col.distinct === 1) {
-      out.push({
-        id: `constant-${col.name}`,
-        severity: 'info',
-        category: 'quality',
-        title: `${col.name} never changes`,
-        detail: `Every non-empty row has the same value, so it cannot explain differences in anything else.`
-      })
-    }
-    if (col.kind === 'text' && col.count > 20 && col.distinct === col.count) {
-      out.push({
-        id: `unique-${col.name}`,
-        severity: 'info',
-        category: 'quality',
-        title: `${col.name} looks like an identifier`,
-        detail: `Every value is unique, so it is better used to count rows than to group or color a chart.`
-      })
-    }
-  }
-
-  // Distribution: outliers, skew, dominant categories
-  for (const col of p.columns) {
-    if (col.kind === 'numeric' && col.count > 20) {
-      const share = (col.outliers ?? 0) / col.count
-      if (share >= 0.01) {
-        out.push({
-          id: `outliers-${col.name}`,
-          severity: share >= 0.05 ? 'notable' : 'info',
-          category: 'outlier',
-          title: `${col.name} has ${fmt(col.outliers ?? 0)} outliers`,
-          detail: `${pct(share)} of values fall more than 1.5×IQR outside the middle half of the data (${fmt(col.q1 ?? 0)} to ${fmt(col.q3 ?? 0)}). Averages are likely pulled by them; the median is ${fmt(col.median ?? 0)}.`,
-          chart: { chart: 'histogram', x: col.name }
-        })
-      } else if (col.stddev && col.mean !== null && col.median !== null && col.mean !== undefined && col.median !== undefined) {
-        const skew = (col.mean - col.median) / col.stddev
-        if (Math.abs(skew) > 0.5) {
-          out.push({
-            id: `skew-${col.name}`,
-            severity: 'info',
-            category: 'distribution',
-            title: `${col.name} is skewed ${skew > 0 ? 'right' : 'left'}`,
-            detail: `The mean (${fmt(col.mean)}) sits well ${skew > 0 ? 'above' : 'below'} the median (${fmt(col.median)}), so a few ${skew > 0 ? 'large' : 'small'} values dominate the average.`,
-            chart: { chart: 'histogram', x: col.name }
-          })
-        }
-      }
-    }
-    if ((col.kind === 'text' || col.kind === 'boolean') && col.top?.length && col.count > 0 && col.distinct > 1) {
-      const share = col.top[0].count / col.count
-      if (share >= 0.6) {
-        out.push({
-          id: `dominant-${col.name}`,
-          severity: 'info',
-          category: 'distribution',
-          title: `${col.name} is dominated by "${col.top[0].value}"`,
-          detail: `${pct(share)} of rows share that value across ${fmt(col.distinct)} distinct values.`,
-          chart: { chart: 'bar', x: col.name, agg: 'count' }
-        })
-      }
-    }
-  }
-
-  // Correlations
-  const numeric = p.columns.filter((c) => c.kind === 'numeric' && c.distinct > 2 && (c.stddev ?? 0) > 0).slice(0, 25)
-  if (numeric.length >= 2) {
-    const pairs: [string, string][] = []
-    for (let i = 0; i < numeric.length; i++) for (let j = i + 1; j < numeric.length; j++) pairs.push([numeric[i].name, numeric[j].name])
-    const exprs = pairs.map(([a, b], k) => `corr(CAST(${ident(a)} AS DOUBLE), CAST(${ident(b)} AS DOUBLE)) c${k}`)
-    const [r] = await run(`SELECT ${exprs.join(', ')} FROM ${ds.table}`)
-    const found = pairs
-      .map(([a, b], k) => ({ a, b, r: num(r[`c${k}`]) }))
-      .filter((x): x is { a: string; b: string; r: number } => x.r !== null && Math.abs(x.r) >= 0.5)
-      .sort((x, y) => Math.abs(y.r) - Math.abs(x.r))
-      .slice(0, 8)
-    for (const f of found) {
-      const strong = Math.abs(f.r) >= 0.8
-      out.push({
-        id: `corr-${f.a}-${f.b}`,
-        severity: strong ? 'notable' : 'info',
-        category: 'correlation',
-        title: `${f.a} and ${f.b} move ${f.r > 0 ? 'together' : 'in opposite directions'}`,
-        detail: `Correlation of ${f.r.toFixed(2)} (${strong ? 'strong' : 'moderate'}, ${f.r > 0 ? 'positive' : 'negative'}). Correlation alone does not show that one causes the other.`,
-        chart: { chart: 'scatter', x: f.a, y: f.b }
-      })
-    }
-  }
-
-  // Trends over time
-  const time = ds.columns.find((c) => c.kind === 'temporal')
-  if (time) {
-    const t = ident(time.name)
-    const [span] = await run(`SELECT date_diff('day', CAST(min(${t}) AS DATE), CAST(max(${t}) AS DATE))::DOUBLE d FROM ${ds.table}`)
-    const days = num(span.d) ?? 0
-    const bin: TimeBin = days >= 730 ? 'month' : days >= 90 ? 'week' : 'day'
-    const measures = numeric.filter((c) => !/(^|_|\s)id$/i.test(c.name)).slice(0, 6)
-    for (const m of measures) {
-      const mc = `CAST(${ident(m.name)} AS DOUBLE)`
-      const [r] = await run(
-        `WITH b AS (SELECT date_trunc('${bin}', ${t}) b, avg(${mc}) v FROM ${ds.table} WHERE ${t} IS NOT NULL GROUP BY 1),
-              n AS (SELECT row_number() OVER (ORDER BY b) rn, v FROM b)
-         SELECT count(*)::DOUBLE k, corr(rn, v) r, arg_min(v, rn) first, arg_max(v, rn) last FROM n`
-      )
-      const k = num(r.k) ?? 0
-      const rr = num(r.r)
-      const first = num(r.first)
-      const last = num(r.last)
-      if (k >= 6 && rr !== null && Math.abs(rr) >= 0.5 && first !== null && last !== null && first !== 0) {
-        const change = (last - first) / Math.abs(first)
-        out.push({
-          id: `trend-${m.name}`,
-          severity: Math.abs(rr) >= 0.8 ? 'notable' : 'info',
-          category: 'trend',
-          title: `Average ${m.name} is trending ${rr > 0 ? 'up' : 'down'} over ${time.name}`,
-          detail: `Across ${k} ${bin}s the average moved from ${fmt(first)} to ${fmt(last)} (${change > 0 ? '+' : ''}${pct(change)}), trend strength r = ${rr.toFixed(2)}.`,
-          chart: { chart: 'line', x: time.name, timeBin: bin, y: m.name, agg: 'avg' }
-        })
-      }
-    }
-  }
-
-  const rank = { warning: 0, notable: 1, info: 2 } as const
-  return out.sort((a, b) => rank[a.severity] - rank[b.severity])
 }
 
 // ---------------------------------------------------------------------------

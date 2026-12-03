@@ -175,14 +175,42 @@ export interface ChartResult {
 
 export type InsightSeverity = 'info' | 'notable' | 'warning'
 
+export type InsightCategory = 'quality' | 'correlation' | 'outlier' | 'trend' | 'distribution' | 'segment'
+
+export interface InsightFact {
+  label: string
+  value: string
+}
+
 export interface Insight {
   id: string
   severity: InsightSeverity
-  category: 'quality' | 'correlation' | 'outlier' | 'trend' | 'distribution'
+  category: InsightCategory
   title: string
+  /** One or two sentences saying what was found. */
   detail: string
+  /** The numbers behind the finding. */
+  facts?: InsightFact[]
+  /** Concrete values that show the problem (misspellings, extreme values, rows that failed to parse...). */
+  examples?: string[]
+  /** Fields the finding is about. */
+  columns?: string[]
+  /** Why it matters and what to do about it. */
+  advice?: string
+  /** Strength of the evidence (0-1); orders findings of the same severity. */
+  score?: number
   /** Chart the user can open to inspect the finding. */
   chart?: Partial<ChartSpec>
+}
+
+export interface InsightReport {
+  insights: Insight[]
+  /** Limits of the analysis: checks that could not run, columns that were left out, fields that were chosen automatically. */
+  notes: string[]
+  rows: number
+  columns: number
+  /** Time the analysis took. */
+  ms: number
 }
 
 export interface DriverResult {
@@ -234,7 +262,7 @@ export interface SightlineApi {
   profile(datasetId: string): Promise<DatasetProfile>
   chart(spec: ChartSpec): Promise<ChartResult>
   distinctValues(datasetId: string, field: string, limit: number): Promise<string[]>
-  insights(datasetId: string): Promise<Insight[]>
+  insights(datasetId: string): Promise<InsightReport>
   drivers(spec: BreakdownSpec): Promise<DriverResult[]>
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
   exportPdf(defaultName: string): Promise<string | null>
