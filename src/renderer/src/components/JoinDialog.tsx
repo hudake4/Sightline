@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { DatasetInfo, JoinDef, JoinPreview, JoinType } from '../../../shared/types'
 import { JOIN_TYPES, sourceKey } from '../../../shared/join'
+import { rovingKeyDown, useDialog } from '../lib/a11y'
 import { full, kindGlyph } from '../lib/format'
 import './JoinDialog.css'
 
@@ -30,19 +31,12 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
+  const dialog = useDialog(onCancel)
 
   const left = datasets.find((d) => d.id === lid)
   const right = datasets.find((d) => d.id === rid)
   const def: JoinDef | null = left && right && keys.length > 0 ? { left: sourceKey(left), right: sourceKey(right), keys, type } : null
   const defKey = JSON.stringify(def)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onCancel()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
 
   useEffect(() => {
     if (!left || !right) return
@@ -105,7 +99,7 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="join-dialog" role="dialog" aria-modal="true" aria-labelledby="join-title">
+      <div ref={dialog} className="join-dialog" role="dialog" aria-modal="true" aria-labelledby="join-title" tabIndex={-1}>
         <header className="join-head">
           <h2 id="join-title">Join datasets</h2>
           <div className="spacer" />
@@ -117,7 +111,7 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
         <div className="join-sides">
           <label className="field-label">
             Left
-            <select value={lid} onChange={(e) => pickSide(setLid, e.target.value)}>
+            <select value={lid} autoFocus onChange={(e) => pickSide(setLid, e.target.value)}>
               {datasets.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -138,9 +132,9 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
         </div>
 
         <div className="join-type">
-          <div className="segmented" role="radiogroup" aria-label="Join type">
+          <div className="segmented" role="radiogroup" aria-label="Join type" onKeyDown={(e) => rovingKeyDown(e, '[role=radio]', true)}>
             {JOIN_TYPES.map((t) => (
-              <button key={t} role="radio" aria-checked={type === t} className={type === t ? 'active' : ''} onClick={() => setType(t)}>
+              <button key={t} role="radio" aria-checked={type === t} tabIndex={type === t ? 0 : -1} className={type === t ? 'active' : ''} onClick={() => setType(t)}>
                 {t[0].toUpperCase() + t.slice(1)}
               </button>
             ))}
@@ -204,7 +198,7 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
                 {w}
               </div>
             ))}
-            <div className="table-scroll join-preview">
+            <div className="table-scroll join-preview" tabIndex={0} role="region" aria-label="Preview of the joined rows">
               <table className="grid">
                 <thead>
                   <tr>

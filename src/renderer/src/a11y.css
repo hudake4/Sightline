@@ -1,0 +1,14 @@
+/* Keyboard focus. styles.css already draws a ring on :focus-visible; these rules only keep it from being clipped. */
+
+/* Controls inside a container with overflow hidden or auto lose a ring drawn outside them, so draw it inside. */
+.segmented button:focus-visible,
+.dataset-list button:focus-visible,
+.fields .btn:focus-visible,
+.driver-head:focus-visible,
+.palette-card:focus-visible { outline-offset: -2px; }
+
+/* The tab's underline is its own indicator; keep the ring on the tab itself. */
+.tabs button:focus-visible { outline-offset: -3px; }
+
+/* A dialog is only focused as a fallback when it has no control; its frame needs no ring. */
+[role='dialog']:focus-visible { outline: none; }

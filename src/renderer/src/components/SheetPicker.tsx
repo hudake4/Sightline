@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { SheetChoice, SheetInfo, WorkbookInfo } from '../../../shared/types'
+import { useDialog } from '../lib/a11y'
 import './sheet-picker.css'
 
 interface Props {
@@ -14,6 +15,9 @@ export function SheetPicker({ workbook, onImport, onCancel }: Props): React.JSX.
     () => new Set(workbook.sheets.filter((s) => s.rowCount > 0 && !s.hidden).map((s) => s.name))
   )
   const [headers, setHeaders] = useState<Record<string, number>>({})
+  // Cancelling only drops the choice of sheets; nothing has been opened yet, so Escape is safe.
+  const dialog = useDialog(onCancel)
+  const titleId = useId()
   const headerOf = (s: SheetInfo): number => headers[s.name] ?? s.headerRow
 
   const toggle = (name: string): void =>
@@ -32,8 +36,8 @@ export function SheetPicker({ workbook, onImport, onCancel }: Props): React.JSX.
 
   return (
     <div className="modal-backdrop" role="presentation">
-      <div className="modal sheet-picker" role="dialog" aria-modal="true" aria-label={`Choose sheets from ${workbook.name}`}>
-        <h2>{workbook.name}</h2>
+      <div ref={dialog} className="modal sheet-picker" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <h2 id={titleId}>{workbook.name}</h2>
         <p className="muted">This workbook has {workbook.sheets.length} sheets. Each sheet you pick opens as its own dataset.</p>
         <ul className="sheet-list">
           {workbook.sheets.map((s) => {

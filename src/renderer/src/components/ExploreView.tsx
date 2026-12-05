@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { codeOf } from '../../../shared/codes'
 import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, ExportFormat, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
 import { CHART_DEFS, chartDef, EXTENDED_CHART_TYPES, hasColorWell, isExtendedChart, type WellDef } from '../../../shared/charts/index.ts'
 import { fitWells, wellColumns, wellFields, withWell } from '../../../shared/charts/wells.ts'
 import { mapDefaults } from '../../../shared/charts/map.ts'
+import { rovingKeyDown } from '../lib/a11y'
 import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
@@ -11,6 +12,7 @@ import { CalcFieldDialog } from './CalcFieldDialog'
 import { dictionariesFor, resultTableData } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
+import { ErrorBoundary } from './ErrorBoundary'
 import { ExportMenu, ExportNotice, useExport } from './ExportMenu'
 import { FilterBar } from './FilterBar'
 
@@ -112,6 +114,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const handle = useRef<ChartHandle | null>(null)
 
   const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
+  // The chart-type toolbar is one Tab stop; arrow keys move within it. A type missing from the picker falls back to the first.
+  const pickerStop = CHARTS.some((c) => c.type === spec.chart) ? spec.chart : CHARTS[0].type
   const def = chartDef(spec.chart)
   const xCol = dataset.columns.find((c) => c.name === spec.x)
   // The aggregate applies once there is a measure: the Y shelf, or any measure well of an extended chart.
@@ -239,12 +243,12 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
       )}
 
       <section className="canvas">
-        <div className="chart-types" role="tablist" aria-label="Chart type">
+        <div className="chart-types" role="toolbar" aria-label="Chart type" onKeyDown={(e) => rovingKeyDown(e, 'button')}>
           {CHARTS.map((c) => (
             <button
               key={c.type}
-              role="tab"
-              aria-selected={spec.chart === c.type}
+              aria-pressed={spec.chart === c.type}
+              tabIndex={c.type === pickerStop ? 0 : -1}
               className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
               title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
               onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset), ...mapDefaults(c.type, rawSpec, dataset.columns) })}
@@ -320,10 +324,10 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
-              <button className={view === 'chart' ? 'active' : ''} onClick={() => setView('chart')}>
+              <button className={view === 'chart' ? 'active' : ''} aria-pressed={view === 'chart'} onClick={() => setView('chart')}>
                 Chart
               </button>
-              <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>
+              <button className={view === 'table' ? 'active' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>
                 Table
               </button>
             </div>
@@ -347,7 +351,9 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             </button>
           </header>
           <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
-          <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), dataset.id, dataset.columns, view]}>
+            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+          </ErrorBoundary>
           {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
           {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}
           {def?.hint && def.status === 'ready' && <p className="hint">{def.hint}</p>}
@@ -368,32 +374,36 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
 }
 
 function FieldGroup({ title, columns, onEdit }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void }): React.JSX.Element {
+  const headingId = useId()
   return (
     <div className="field-group">
-      <h3>{title}</h3>
+      <h3 id={headingId}>{title}</h3>
       {columns.length === 0 && <div className="muted small-text">None</div>}
-      {columns.map((c) => (
-        <div
-          key={c.name}
-          className={`field-item ${c.kind}`}
-          draggable
-          onDragStart={(e) => {
-            e.dataTransfer.setData('text/plain', c.name)
-            e.dataTransfer.effectAllowed = 'copy'
-          }}
-          title={c.coded ? `${c.name} · ${c.coded.labels.map((l, i) => `${i + 1} = ${l}`).join(', ')}` : `${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
-        >
-          <span className="glyph" aria-hidden>
-            {kindGlyph(c.kind)}
-          </span>
-          <span className="name">{c.name}</span>
-          {c.calculated && (
-            <button className="calc-edit" aria-label={`Edit calculated field ${c.name}`} title="Edit calculated field" onClick={() => onEdit(c.name)}>
-              ƒx
-            </button>
-          )}
-        </div>
-      ))}
+      <div role="list" aria-labelledby={headingId}>
+        {columns.map((c) => (
+          <div
+            key={c.name}
+            role="listitem"
+            className={`field-item ${c.kind}`}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData('text/plain', c.name)
+              e.dataTransfer.effectAllowed = 'copy'
+            }}
+            title={c.coded ? `${c.name} · ${c.coded.labels.map((l, i) => `${i + 1} = ${l}`).join(', ')}` : `${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
+          >
+            <span className="glyph" aria-hidden>
+              {kindGlyph(c.kind)}
+            </span>
+            <span className="name">{c.name}</span>
+            {c.calculated && (
+              <button className="calc-edit" aria-label={`Edit calculated field ${c.name}`} title="Edit calculated field" onClick={() => onEdit(c.name)}>
+                ƒx
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -408,7 +418,28 @@ function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: 
   const add = (name: string): void => {
     if (!full && !value.includes(name) && columns.some((c) => c.name === name)) onChange([...value, name])
   }
-  const earlier = (i: number): void => onChange(value.map((f, j) => (j === i - 1 ? value[i] : j === i ? value[i - 1] : f)))
+  const chips = useRef<HTMLDivElement>(null)
+  // A chip that was moved or removed is re-rendered or gone, which drops keyboard focus; put it somewhere sensible.
+  const refocus = useRef<{ field: string; control: 'earlier' | 'remove' } | null>(null)
+  useLayoutEffect(() => {
+    const want = refocus.current
+    if (!want || !chips.current) return
+    refocus.current = null
+    const chip = [...chips.current.querySelectorAll<HTMLElement>('[data-field]')].find((el) => el.dataset.field === want.field)
+    const target = chip?.querySelector<HTMLElement>(`[data-control="${want.control}"]`) ?? chip?.querySelector<HTMLElement>('[data-control="remove"]') ?? chips.current.querySelector<HTMLElement>('select:not(:disabled)')
+    target?.focus()
+  }, [value])
+  const earlier = (i: number): void => {
+    refocus.current = { field: value[i], control: 'earlier' }
+    onChange(value.map((f, j) => (j === i - 1 ? value[i] : j === i ? value[i - 1] : f)))
+  }
+  const remove = (f: string): void => {
+    // Focus the neighbouring chip's remove button, or the add list when none is left.
+    const next = value[value.indexOf(f) + 1] ?? value[value.indexOf(f) - 1]
+    refocus.current = next ? { field: next, control: 'remove' } : null
+    onChange(value.filter((x) => x !== f))
+    if (!next) requestAnimationFrame(() => chips.current?.querySelector<HTMLElement>('select:not(:disabled)')?.focus())
+  }
   const missing = well.min - value.length
   return (
     <div
@@ -430,16 +461,16 @@ function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: 
         {well.label}
         {missing > 0 && <span className="well-need"> · {missing} more needed</span>}
       </span>
-      <div className="well-chips">
+      <div className="well-chips" ref={chips}>
         {value.map((f, i) => (
-          <span className="well-chip" key={f}>
+          <span className="well-chip" key={f} data-field={f}>
             <span className="name">{f}</span>
             {i > 0 && (
-              <button type="button" aria-label={`Move ${f} earlier`} title="Move earlier" onClick={() => earlier(i)}>
+              <button type="button" data-control="earlier" aria-label={`Move ${f} earlier`} title="Move earlier" onClick={() => earlier(i)}>
                 ‹
               </button>
             )}
-            <button type="button" aria-label={`Remove ${f}`} title="Remove" onClick={() => onChange(value.filter((x) => x !== f))}>
+            <button type="button" data-control="remove" aria-label={`Remove ${f}`} title="Remove" onClick={() => remove(f)}>
               ×
             </button>
           </span>
@@ -461,6 +492,7 @@ function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: 
 
 function Shelf({ label, value, columns, emptyLabel = 'None', onChange }: { label: string; value?: string; columns: ColumnInfo[]; emptyLabel?: string; onChange: (v?: string) => void }): React.JSX.Element {
   const [over, setOver] = useState(false)
+  const labelId = useId()
   return (
     <label
       className={`shelf ${over ? 'over' : ''}`}
@@ -476,8 +508,10 @@ function Shelf({ label, value, columns, emptyLabel = 'None', onChange }: { label
         if (columns.some((c) => c.name === name)) onChange(name)
       }}
     >
-      <span className="shelf-label">{label}</span>
-      <select value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
+      <span className="shelf-label" id={labelId}>
+        {label}
+      </span>
+      <select aria-labelledby={labelId} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
         <option value="">{emptyLabel}</option>
         {columns.map((c) => (
           <option key={c.name} value={c.name}>

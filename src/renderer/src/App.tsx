@@ -4,6 +4,7 @@ import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
@@ -15,6 +16,7 @@ import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 import { defaultSpec, type DashItem, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
+import { rovingKeyDown } from './lib/a11y'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -55,6 +57,8 @@ export function App(): React.JSX.Element {
   useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
+  // The tab bar is one Tab stop: the current tab, or the first usable one while the current tab is unavailable (no data yet).
+  const tabStop = TABS.find((t) => t.id === tab && (active || t.id === 'dashboard'))?.id ?? (active ? TABS[0] : TABS[TABS.length - 1]).id
 
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
@@ -352,7 +356,7 @@ export function App(): React.JSX.Element {
         <ul className="dataset-list">
           {datasets.map((d) => (
             <li key={d.id} className={d.id === activeId ? 'active' : ''}>
-              <button className="ds-main" onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
+              <button className="ds-main" aria-current={d.id === activeId ? 'true' : undefined} onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
                 <span className="ds-name">{d.name}</span>
                 <span className="muted small-text">
                   {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
@@ -383,14 +387,28 @@ export function App(): React.JSX.Element {
       </aside>
 
       <main>
-        <nav className="tabs no-print" role="tablist">
+        <nav className="tabs no-print" role="tablist" aria-label="Views" onKeyDown={(e) => rovingKeyDown(e, '[role=tab]', true)}>
           {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)} disabled={!active && t.id !== 'dashboard'}>
+            <button
+              key={t.id}
+              id={`tab-${t.id}`}
+              role="tab"
+              aria-selected={tab === t.id}
+              aria-controls="tabpanel"
+              tabIndex={t.id === tabStop ? 0 : -1}
+              className={tab === t.id ? 'active' : ''}
+              onClick={() => setTab(t.id)}
+              disabled={!active && t.id !== 'dashboard'}
+            >
               {t.label}
               {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
             </button>
           ))}
-          {active && <span className="tab-title">{active.name}</span>}
+          {active && (
+            <span className="tab-title" aria-hidden>
+              {active.name}
+            </span>
+          )}
         </nav>
 
         {errors.length > 0 && (
@@ -415,45 +433,47 @@ export function App(): React.JSX.Element {
           </div>
         )}
 
-        <div className="content">
-          {tab === 'dashboard' ? (
-            <DashboardView
-              pins={pins}
-              datasets={datasets}
-              onChange={setPins}
-              sharedFilters={sharedFilters}
-              onSharedFilters={setSharedFilters}
-              onOpenFiles={() => void openDialog()}
-              onRecreateJoin={(def) => void recreateJoin(def)}
-            />
-          ) : !active ? (
-            <Welcome onOpen={() => void openDialog()} />
-          ) : tab === 'data' ? (
-            <DataView dataset={active} />
-          ) : tab === 'profile' ? (
-            <ProfileView
-              dataset={active}
-              onExplore={(c) => {
-                setSpec({
-                  ...defaultSpec(active),
-                  ...(c.kind === 'numeric' ? { chart: 'histogram', x: c.name, y: undefined } : { chart: 'bar', x: c.name, y: undefined, agg: 'count' }),
-                  datasetId: active.id
-                })
-                setTab('explore')
-              }}
-            />
-          ) : tab === 'explore' && specs[active.id] ? (
-            <ExploreView
-              dataset={active}
-              spec={specs[active.id]}
-              setSpec={setSpec}
-              onPin={pin}
-              calcs={calcs[active.id] ?? []}
-              onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
-            />
-          ) : (
-            <InsightsView dataset={active} onOpen={openInsight} />
-          )}
+        <div className="content" id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+          <ErrorBoundary title="This tab couldn’t be shown" resetKey={[tab, activeId]}>
+            {tab === 'dashboard' ? (
+              <DashboardView
+                pins={pins}
+                datasets={datasets}
+                onChange={setPins}
+                sharedFilters={sharedFilters}
+                onSharedFilters={setSharedFilters}
+                onOpenFiles={() => void openDialog()}
+                onRecreateJoin={(def) => void recreateJoin(def)}
+              />
+            ) : !active ? (
+              <Welcome onOpen={() => void openDialog()} />
+            ) : tab === 'data' ? (
+              <DataView dataset={active} />
+            ) : tab === 'profile' ? (
+              <ProfileView
+                dataset={active}
+                onExplore={(c) => {
+                  setSpec({
+                    ...defaultSpec(active),
+                    ...(c.kind === 'numeric' ? { chart: 'histogram', x: c.name, y: undefined } : { chart: 'bar', x: c.name, y: undefined, agg: 'count' }),
+                    datasetId: active.id
+                  })
+                  setTab('explore')
+                }}
+              />
+            ) : tab === 'explore' && specs[active.id] ? (
+              <ExploreView
+                dataset={active}
+                spec={specs[active.id]}
+                setSpec={setSpec}
+                onPin={pin}
+                calcs={calcs[active.id] ?? []}
+                onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
+              />
+            ) : (
+              <InsightsView dataset={active} onOpen={openInsight} />
+            )}
+          </ErrorBoundary>
         </div>
       </main>
 

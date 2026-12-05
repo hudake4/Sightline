@@ -23,6 +23,7 @@ export function describeFilter(f: Filter, columns?: ColumnInfo[]): string {
 
 export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
   return (
     <div className="filter-bar">
       <span className="label">Filters</span>
@@ -35,16 +36,20 @@ export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Elem
         </span>
       ))}
       <div className="popover-anchor">
-        <button className="btn small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <button ref={opener} className="btn small" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog">
           + Add filter
         </button>
         {open && (
           <FilterEditor
             dataset={dataset}
-            onClose={() => setOpen(false)}
+            onClose={(refocus) => {
+              setOpen(false)
+              if (refocus) opener.current?.focus()
+            }}
             onApply={(f) => {
               onChange([...filters.filter((x) => !(x.field === f.field && x.op === f.op)), f])
               setOpen(false)
+              opener.current?.focus()
             }}
           />
         )}
@@ -58,7 +63,8 @@ export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Elem
   )
 }
 
-function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onApply: (f: Filter) => void; onClose: () => void }): React.JSX.Element {
+/** onClose(true) when the editor was dismissed from the keyboard or its own buttons (focus goes back to the button that opened it); alse when the user clicked elsewhere. */
+function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onApply: (f: Filter) => void; onClose: (refocus: boolean) => void }): React.JSX.Element {
   const [field, setField] = useState(dataset.columns[0]?.name ?? '')
   const col = dataset.columns.find((c) => c.name === field)
   // `value` is what the filter carries (the number for a code), `label` what the person sees.
@@ -87,10 +93,10 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
 
   useEffect(() => {
     const away = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose(false)
     }
     const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onClose(true)
     }
     document.addEventListener('mousedown', away)
     document.addEventListener('keydown', esc)
@@ -99,6 +105,9 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
       document.removeEventListener('keydown', esc)
     }
   }, [onClose])
+
+  // Keyboard users arrive in the popover instead of being left on the button that opened it.
+  useEffect(() => ref.current?.querySelector('select')?.focus(), [])
 
   const shown = values.filter((v) => v.label.toLowerCase().includes(search.toLowerCase()))
   const valid = range ? min !== '' || max !== '' : picked.size > 0
@@ -134,7 +143,7 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
         </div>
       ) : (
         <>
-          <input className="search" placeholder="Search values" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="search" placeholder="Search values" aria-label="Search values" value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="value-list">
             {shown.map((v) => (
               <label key={v.value} className="check">
@@ -156,7 +165,7 @@ function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onA
         </>
       )}
       <div className="popover-actions">
-        <button className="btn small ghost" onClick={onClose}>
+        <button className="btn small ghost" onClick={() => onClose(true)}>
           Cancel
         </button>
         <button className="btn small primary" disabled={!valid} onClick={apply}>

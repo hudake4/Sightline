@@ -25,6 +25,7 @@ import { addFilters, mergeFilters, pickFilters, sharedKey, withFilters, type Sha
 import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
+import { ErrorBoundary } from './ErrorBoundary'
 
 interface Props {
   pins: DashItem[]
@@ -262,19 +263,21 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           </label>
         )}
         {ds && merged ? (
-          <ChartView
-            spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
-            dataset={ds}
-            paper={paper}
-            onPick={
-              cross
-                ? (pick) => {
-                    const fresh = pickFilters(pin.spec, ds.columns, pick)
-                    if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
-                  }
-                : undefined
-            }
-          />
+          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(pin.spec), JSON.stringify(merged.effective), ds.id, ds.columns]}>
+            <ChartView
+              spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
+              dataset={ds}
+              paper={paper}
+              onPick={
+                cross
+                  ? (pick) => {
+                      const fresh = pickFilters(pin.spec, ds.columns, pick)
+                      if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
+                    }
+                  : undefined
+              }
+            />
+          </ErrorBoundary>
         ) : join ? (
           <div className="chart-wrap">
             <div className="chart-msg">
