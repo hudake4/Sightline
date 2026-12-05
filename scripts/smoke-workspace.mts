@@ -98,6 +98,11 @@ await ok('waterfall and funnel specs are accepted', () => {
   for (const chart of ['waterfall', 'funnel']) assert.equal(ws.sanitizeSpec({ ...spec, chart })?.chart, chart)
 })
 
+await ok('a calendar spec survives sanitizing unchanged', () => {
+  const cal = { chart: 'calendar', x: 'order_date', y: 'sales', timeBin: 'month', agg: 'sum', filters: [{ field: 'order_date', op: 'in', values: ['2022-03-04'], bin: 'day' }], limit: 30 }
+  assert.deepEqual(ws.sanitizeSpec({ ...cal, datasetId: 'x' }), cal)
+})
+
 await ok('reconcileSpec drops fields and filters for missing columns', () => {
   const r = ws.reconcileSpec({ ...spec, color: 'gone', filters: [...spec.filters, { field: 'gone2', op: 'range', min: 1 }] } as never, [{ name: 'category' }, { name: 'sales' }, { name: 'region' }])
   assert.equal(r.spec.color, undefined)

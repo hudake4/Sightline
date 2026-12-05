@@ -56,6 +56,8 @@ export function chartTitle(spec: ChartSpec): string {
       return `Density of ${spec.x ?? '…'}${by}`
     case 'heatmap':
       return `${measureLabel(spec)}: ${spec.x ?? '…'} × ${spec.color ?? '…'}`
+    case 'calendar':
+      return `${measureLabel(spec)} by day of ${spec.x ?? '…'}`
     default:
       return `${measureLabel(spec)}${spec.x ? ` by ${spec.x}` : ''}${by}`
   }

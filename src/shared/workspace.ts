@@ -106,7 +106,7 @@ export interface WorkspaceSaveResult {
   error?: string
 }
 
-const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel']
+const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel', 'calendar']
 const AGGS: Agg[] = ['sum', 'avg', 'min', 'max', 'median', 'count', 'countd']
 const BINS: TimeBin[] = ['none', 'year', 'quarter', 'month', 'week', 'day']
 

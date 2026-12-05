@@ -22,6 +22,7 @@ import type {
   TimeBin
 } from '../shared/types'
 import { encodeText } from './calcFields.ts'
+import { latestYears } from '../shared/calendar.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 
 const MAX_COLOR_SERIES = 7
@@ -397,6 +398,21 @@ async function densityRows(
   return rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(colorSql ? { c: String(r.c) } : {}) }))
 }
 
+/** One row per day (always daily, whatever the time bin) for the latest years of a date field; undated rows are skipped. */
+async function calendarRows(ds: Dataset, col: ColumnInfo, filters: string, yAgg: string): Promise<{ rows: ChartRow[]; truncated: boolean }> {
+  const c = ident(col.name)
+  const day = `CAST(${c} AS DATE)`
+  const dated = and(filters, `${c} IS NOT NULL AND isfinite(${c})`)
+  const found = await run(`SELECT DISTINCT year(${day})::INTEGER y FROM ${ds.table} ${dated}`)
+  const { years, truncated } = latestYears(found.map((r) => Number(r.y)))
+  if (years.length === 0) return { rows: [], truncated: false }
+  const rows = await run(
+    `SELECT strftime(${day}, '%Y-%m-%d') x, ${yAgg} y FROM ${ds.table} ${and(dated, `year(${day}) >= ${years[0]}`)}
+     GROUP BY 1 ORDER BY 1`
+  )
+  return { rows: rows.map((r) => ({ x: String(r.x), y: num(r.y) })), truncated }
+}
+
 export async function chart(spec: ChartSpec): Promise<ChartResult> {
   const ds = get(spec.datasetId)
   const filters = where(ds, spec.filters)
@@ -445,6 +461,11 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   if (spec.chart === 'waterfall' || spec.chart === 'funnel') {
     if (!xCol) throw new Error(`A ${spec.chart} chart needs an X field`)
     return flowRows(ds, xCol, spec.timeBin, filters, yAgg, limit, spec.chart === 'waterfall', matched)
+  }
+
+  if (spec.chart === 'calendar') {
+    if (!xCol || xCol.kind !== 'temporal') throw new Error('A calendar heatmap needs a date X field')
+    return { ...(await calendarRows(ds, xCol, filters, yAgg)), matched }
   }
 
   // Aggregated charts: bar, line, area, pie, heatmap.
