@@ -106,7 +106,7 @@ export interface WorkspaceSaveResult {
   error?: string
 }
 
-const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'histogram', 'pie', 'heatmap', 'waterfall', 'funnel']
+const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel']
 const AGGS: Agg[] = ['sum', 'avg', 'min', 'max', 'median', 'count', 'countd']
 const BINS: TimeBin[] = ['none', 'year', 'quarter', 'month', 'week', 'day']
 
@@ -171,9 +171,10 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
   if (!AGGS.includes(raw.agg as Agg)) out.agg = 'sum'
   if (!BINS.includes(raw.timeBin as TimeBin)) out.timeBin = 'month'
   if (typeof raw.limit !== 'number' || !Number.isFinite(raw.limit) || raw.limit < 1) out.limit = 30
-  for (const k of ['x', 'y', 'color']) {
+  for (const k of ['x', 'y', 'color', 'size']) {
     if (raw[k] !== undefined && typeof raw[k] !== 'string') delete out[k]
   }
+  if (raw.opacity !== undefined && !(typeof raw.opacity === 'number' && raw.opacity >= 0.1 && raw.opacity <= 1)) delete out.opacity
   out.filters = (Array.isArray(raw.filters) ? raw.filters : []).map(sanitizeFilter).filter((f): f is Filter => f !== null)
   return out as unknown as SavedSpec
 }
@@ -183,7 +184,7 @@ export function reconcileSpec<T extends SavedSpec | ChartSpec>(spec: T, columns:
   const known = new Set(columns.map((c) => c.name))
   const dropped: string[] = []
   const next = { ...spec } as T & Extra
-  for (const k of ['x', 'y', 'color'] as const) {
+  for (const k of ['x', 'y', 'color', 'size'] as const) {
     const v = next[k]
     if (typeof v === 'string' && !known.has(v)) {
       dropped.push(v)

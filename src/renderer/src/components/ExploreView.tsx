@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { codeOf } from '../../../shared/codes'
 import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
+import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
@@ -22,19 +23,23 @@ const CHARTS: { type: ChartType; label: string }[] = [
   { type: 'line', label: 'Line' },
   { type: 'area', label: 'Area' },
   { type: 'scatter', label: 'Scatter' },
+  { type: 'bubble', label: 'Bubble' },
   { type: 'histogram', label: 'Histogram' },
+  { type: 'density', label: 'Density' },
   { type: 'pie', label: 'Pie' },
   { type: 'heatmap', label: 'Heatmap' },
   { type: 'waterfall', label: 'Waterfall' },
   { type: 'funnel', label: 'Funnel' }
 ]
 
-const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string }> = {
+const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string; size?: string }> = {
   bar: { x: 'X · category', y: 'Y · measure', color: 'Split by' },
   line: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
   area: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
   scatter: { x: 'X · numeric', y: 'Y · numeric', color: 'Color by' },
+  bubble: { x: 'X · numeric', y: 'Y · numeric', color: 'Color by', size: 'Size · numeric' },
   histogram: { x: 'Field · numeric', color: 'Split by' },
+  density: { x: 'Field · numeric', color: 'Split by' },
   pie: { x: 'Slices', y: 'Size · measure' },
   heatmap: { x: 'Columns', y: 'Cell value', color: 'Rows' },
   waterfall: { x: 'Steps · category or time', y: 'Change · measure' },
@@ -52,7 +57,12 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
     if (kind(next.x) !== 'numeric') next.x = undefined
     if (kind(next.y) !== 'numeric') next.y = undefined
   }
-  if (next.chart === 'histogram') {
+  if (next.chart === 'bubble') {
+    if (kind(next.x) !== 'numeric') next.x = undefined
+    if (kind(next.y) !== 'numeric') next.y = undefined
+    if (kind(next.size) !== 'numeric') next.size = undefined
+  }
+  if (next.chart === 'histogram' || next.chart === 'density') {
     // A code is a category with numbers for names; its distribution is the bar chart of counts.
     if (kind(next.x) !== 'numeric' || coded(next.x)) next.x = undefined
     next.y = undefined
@@ -75,14 +85,14 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
   const xCol = dataset.columns.find((c) => c.name === spec.x)
   const numericAgg = spec.y ? spec.agg : 'count'
-  const showAgg = !['scatter', 'histogram'].includes(spec.chart)
+  const showAgg = !['scatter', 'bubble', 'histogram', 'density'].includes(spec.chart)
   const showBin = xCol?.kind === 'temporal' && showAgg
   const labels = SHELF_LABELS[spec.chart]
 
   const addFilter = (f: Filter): void => update({ filters: [...spec.filters.filter((x) => !(x.field === f.field && x.op === f.op)), f] })
 
   const onPick = (p: ChartPick): void => {
-    if (spec.chart === 'scatter' || p.x === undefined) return
+    if (spec.chart === 'scatter' || spec.chart === 'bubble' || spec.chart === 'density' || p.x === undefined) return
     const fresh: Filter[] = []
     // Charts name a code by its label; filters on the code field carry the code itself.
     const asFilterValue = (col: ColumnInfo | undefined, label: string): string | null => (col?.coded ? codeOf(col.coded.labels, label) : label)
@@ -113,7 +123,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const measures = useMemo(() => dataset.columns.filter((c) => c.kind === 'numeric' && !c.coded), [dataset])
   const codes = useMemo(() => dataset.columns.filter((c) => c.coded), [dataset])
 
-  const xAllowed = (c: ColumnInfo): boolean => (spec.chart === 'scatter' ? c.kind === 'numeric' : spec.chart === 'histogram' ? c.kind === 'numeric' && !c.coded : true)
+  const xAllowed = (c: ColumnInfo): boolean =>
+    ['scatter', 'bubble'].includes(spec.chart) ? c.kind === 'numeric' : ['histogram', 'density'].includes(spec.chart) ? c.kind === 'numeric' && !c.coded : true
   const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
   const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric' || !!c.coded
 
@@ -171,8 +182,23 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
 
         <div className="shelves">
           <Shelf label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />
-          {labels.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' ? 'None' : 'Count of records'} onChange={(y) => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })} />}
+          {labels.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' || spec.chart === 'bubble' ? 'None' : 'Count of records'} onChange={(y) => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })} />}
           {labels.color && <Shelf label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
+          {labels.size && <Shelf label={labels.size} value={spec.size} columns={measures} onChange={(size) => update({ size })} />}
+          {spec.chart === 'bubble' && (
+            <label className="field-label compact">
+              Bubble opacity · {Math.round((spec.opacity ?? BUBBLE_OPACITY.initial) * 100)}%
+              <input
+                type="range"
+                className="opacity-slider"
+                min={BUBBLE_OPACITY.min}
+                max={BUBBLE_OPACITY.max}
+                step={BUBBLE_OPACITY.step}
+                value={spec.opacity ?? BUBBLE_OPACITY.initial}
+                onChange={(e) => update({ opacity: Number(e.target.value) })}
+              />
+            </label>
+          )}
           {showAgg && (
             <label className="field-label compact">
               Aggregate
@@ -208,7 +234,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             {result && (
               <span className="muted small-text" aria-live="polite">
                 {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
-                {result.truncated && (spec.chart === 'scatter' ? ' · sampled 5,000 points' : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
+                {result.truncated && (spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
@@ -230,7 +256,9 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             </button>
           </header>
           <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
-          {spec.chart !== 'scatter' && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
+          {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
+          {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}
+          {!['scatter', 'bubble', 'density'].includes(spec.chart) && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
         </div>
       </section>
 

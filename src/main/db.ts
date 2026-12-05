@@ -346,6 +346,57 @@ async function flowRows(
   return { matched, truncated: fold, rows: rows.map((r) => ({ x: r.x as string | number | null, y: num(r.y) })) }
 }
 
+const DENSITY_POINTS = 128
+const DENSITY_BINS = 4096
+
+/**
+ * Gaussian kernel density estimate of a numeric field on a fixed grid, one curve per color series. Every curve
+ * integrates to 1, so groups of different sizes compare by shape. The bandwidth is Silverman's rule of thumb per series,
+ * never narrower than a grid cell; rows are pre-binned finely so the cost does not grow with the row count.
+ */
+async function densityRows(
+  ds: Dataset,
+  col: ColumnInfo,
+  filters: string,
+  colorSql?: string
+): Promise<ChartRow[]> {
+  const v = `CAST(${ident(col.name)} AS DOUBLE)`
+  const nonNull = and(filters, `${ident(col.name)} IS NOT NULL AND isfinite(${v})`)
+  const c = colorSql ?? `''`
+  const stats = await run(
+    `SELECT ${c} c, count(*)::DOUBLE n, stddev_samp(${v}) sd, quantile_cont(${v}, 0.75) - quantile_cont(${v}, 0.25) iqr,
+            min(${v}) lo, max(${v}) hi
+     FROM ${ds.table} ${nonNull} GROUP BY 1`
+  )
+  if (stats.length === 0) return []
+  const lo = Math.min(...stats.map((s) => Number(s.lo)))
+  const hi = Math.max(...stats.map((s) => Number(s.hi)))
+  const cell = hi > lo ? (hi - lo) / (DENSITY_POINTS - 1) : 1
+  const series = stats.map((s) => {
+    const n = Number(s.n)
+    const sd = num(s.sd) ?? 0
+    const iqr = num(s.iqr) ?? 0
+    let spread = Math.min(sd, iqr / 1.34)
+    if (!(spread > 0)) spread = sd || cell
+    return { c: String(s.c), n, lo: Number(s.lo), hi: Number(s.hi), h: Math.max(0.9 * spread * Math.pow(n, -0.2), cell) }
+  })
+  const start = Math.min(...series.map((s) => s.lo - 3 * s.h))
+  const end = Math.max(...series.map((s) => s.hi + 3 * s.h))
+  const step = (end - start) / (DENSITY_POINTS - 1)
+  const width = (end - start) / DENSITY_BINS
+  const dbl = (n: number): string => `CAST(${n} AS DOUBLE)`
+  const params = series.map((s) => `(${lit(s.c)}, ${dbl(s.h)}, ${dbl(s.n)})`).join(', ')
+  const rows = await run(
+    `WITH b AS (
+       SELECT ${c} c, LEAST(FLOOR((${v} - ${dbl(start)}) / ${dbl(width)}), ${DENSITY_BINS - 1})::INTEGER i, count(*)::DOUBLE n
+       FROM ${ds.table} ${nonNull} GROUP BY 1, 2
+     ), p(c, h, n) AS (VALUES ${params}), g AS (SELECT ${dbl(start)} + range * ${dbl(step)} x FROM range(${DENSITY_POINTS}))
+     SELECT p.c c, g.x x, sum(b.n * exp(-0.5 * pow((g.x - (${dbl(start)} + (b.i + 0.5) * ${dbl(width)})) / p.h, 2))) / (p.n * p.h * sqrt(2 * pi())) y
+     FROM b JOIN p ON b.c = p.c CROSS JOIN g GROUP BY p.c, g.x, p.h, p.n ORDER BY 1, 2`
+  )
+  return rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(colorSql ? { c: String(r.c) } : {}) }))
+}
+
 export async function chart(spec: ChartSpec): Promise<ChartResult> {
   const ds = get(spec.datasetId)
   const filters = where(ds, spec.filters)
@@ -364,19 +415,28 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
     return { rows: h.rows, truncated: false, matched }
   }
 
-  if (spec.chart === 'scatter') {
-    if (!xCol || !yCol || xCol.kind !== 'numeric' || yCol.kind !== 'numeric') {
-      throw new Error('A scatter plot needs numeric X and Y fields')
-    }
+  if (spec.chart === 'density') {
+    if (!xCol || xCol.kind !== 'numeric') throw new Error('A density plot needs a numeric X field')
     const cs = cCol ? await colorExpr(ds, cCol, filters, 'count(*)', true) : undefined
-    const w = and(filters, `${ident(xCol.name)} IS NOT NULL AND ${ident(yCol.name)} IS NOT NULL`)
+    return { rows: await densityRows(ds, xCol, filters, cs), truncated: false, matched }
+  }
+
+  if (spec.chart === 'scatter' || spec.chart === 'bubble') {
+    const bubble = spec.chart === 'bubble'
+    const sCol = bubble && spec.size ? column(ds, spec.size, 'size') : undefined
+    if (!xCol || !yCol || xCol.kind !== 'numeric' || yCol.kind !== 'numeric') {
+      throw new Error(`A ${bubble ? 'bubble chart' : 'scatter plot'} needs numeric X and Y fields`)
+    }
+    if (bubble && sCol?.kind !== 'numeric') throw new Error('A bubble chart needs a numeric Size field')
+    const cs = cCol ? await colorExpr(ds, cCol, filters, 'count(*)', true) : undefined
+    const w = and(filters, [xCol, yCol, sCol].flatMap((f) => (f ? [`${ident(f.name)} IS NOT NULL`] : [])).join(' AND '))
     const sample = 5000
     const rows = await run(
-      `SELECT CAST(${ident(xCol.name)} AS DOUBLE) x, CAST(${ident(yCol.name)} AS DOUBLE) y${cs ? `, ${cs} c` : ''}
+      `SELECT CAST(${ident(xCol.name)} AS DOUBLE) x, CAST(${ident(yCol.name)} AS DOUBLE) y${sCol ? `, CAST(${ident(sCol.name)} AS DOUBLE) s` : ''}${cs ? `, ${cs} c` : ''}
        FROM (SELECT * FROM ${ds.table} ${w}) USING SAMPLE ${sample} ROWS`
     )
     return {
-      rows: rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(cs ? { c: String(r.c) } : {}) })),
+      rows: rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(sCol ? { s: Number(r.s) } : {}), ...(cs ? { c: String(r.c) } : {}) })),
       truncated: matched > sample,
       matched
     }

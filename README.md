@@ -34,7 +34,7 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 | --- | --- |
 | Data | First 200 rows of the dataset |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
-| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap, waterfall, funnel; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
+| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, bubble (third numeric field sets point size, with an opacity slider), histogram, density (smoothed distribution, optionally split by a field), pie, heatmap, waterfall, funnel; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
 | Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest |
 | Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
@@ -108,6 +108,7 @@ node --experimental-strip-types scripts/smoke-codes.mts        # numeric codes f
 node --experimental-strip-types scripts/hostile-calc.mts       # injection and oversized-input attempts on expressions
 node --experimental-strip-types scripts/smoke-join.mts         # joins, key checks, collisions, hostile names
 node --experimental-strip-types scripts/smoke-workspace.mts    # workspace format and the save / open round trip
+node --experimental-strip-types scripts/smoke-plots.mts        # bubble and density charts: sampling, KDE accuracy, workspace round trip
 node --experimental-strip-types scripts/test-dash-layout.mts   # dashboard ordering and layout
 node --experimental-strip-types scripts/test-shared-filters.mts
 node --experimental-strip-types scripts/test-flow.mts          # waterfall / funnel shaping and queries

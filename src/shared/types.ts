@@ -131,7 +131,7 @@ export interface DatasetProfile {
 }
 
 export type Agg = 'sum' | 'avg' | 'min' | 'max' | 'median' | 'count' | 'countd'
-export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'histogram' | 'pie' | 'heatmap' | 'waterfall' | 'funnel'
+export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | 'histogram' | 'density' | 'pie' | 'heatmap' | 'waterfall' | 'funnel'
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
 
 export interface Filter {
@@ -153,6 +153,10 @@ export interface ChartSpec {
   y?: string
   agg: Agg
   color?: string
+  /** Numeric field that sizes the points of a bubble chart. */
+  size?: string
+  /** Fill opacity of bubbles (0.1-1); cosmetic, so it never re-runs the query. */
+  opacity?: number
   filters: Filter[]
   limit: number
 }
@@ -163,6 +167,8 @@ export interface ChartRow {
   c?: string | null
   /** Upper edge of a histogram bin. */
   x2?: number
+  /** Size value of a bubble point. */
+  s?: number
 }
 
 export interface ChartResult {
