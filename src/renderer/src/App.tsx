@@ -16,6 +16,7 @@ import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 import { defaultSpec, type DashItem, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
+import { rovingKeyDown } from './lib/a11y'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -56,6 +57,8 @@ export function App(): React.JSX.Element {
   useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
+  // The tab bar is one Tab stop: the current tab, or the first usable one while the current tab is unavailable (no data yet).
+  const tabStop = TABS.find((t) => t.id === tab && (active || t.id === 'dashboard'))?.id ?? (active ? TABS[0] : TABS[TABS.length - 1]).id
 
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
@@ -353,7 +356,7 @@ export function App(): React.JSX.Element {
         <ul className="dataset-list">
           {datasets.map((d) => (
             <li key={d.id} className={d.id === activeId ? 'active' : ''}>
-              <button className="ds-main" onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
+              <button className="ds-main" aria-current={d.id === activeId ? 'true' : undefined} onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
                 <span className="ds-name">{d.name}</span>
                 <span className="muted small-text">
                   {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
@@ -384,14 +387,28 @@ export function App(): React.JSX.Element {
       </aside>
 
       <main>
-        <nav className="tabs no-print" role="tablist">
+        <nav className="tabs no-print" role="tablist" aria-label="Views" onKeyDown={(e) => rovingKeyDown(e, '[role=tab]', true)}>
           {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)} disabled={!active && t.id !== 'dashboard'}>
+            <button
+              key={t.id}
+              id={`tab-${t.id}`}
+              role="tab"
+              aria-selected={tab === t.id}
+              aria-controls="tabpanel"
+              tabIndex={t.id === tabStop ? 0 : -1}
+              className={tab === t.id ? 'active' : ''}
+              onClick={() => setTab(t.id)}
+              disabled={!active && t.id !== 'dashboard'}
+            >
               {t.label}
               {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
             </button>
           ))}
-          {active && <span className="tab-title">{active.name}</span>}
+          {active && (
+            <span className="tab-title" aria-hidden>
+              {active.name}
+            </span>
+          )}
         </nav>
 
         {errors.length > 0 && (
@@ -416,7 +433,7 @@ export function App(): React.JSX.Element {
           </div>
         )}
 
-        <div className="content">
+        <div className="content" id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           <ErrorBoundary title="This tab couldn’t be shown" resetKey={[tab, activeId]}>
             {tab === 'dashboard' ? (
               <DashboardView

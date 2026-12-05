@@ -47,8 +47,8 @@ export function InsightsView({ dataset, onOpen }: { dataset: DatasetInfo; onOpen
     [report, severity, category]
   )
 
-  if (error) return <div className="notice error">{error}</div>
-  if (!report) return <div className="muted pad">Looking for patterns in {dataset.name}…</div>
+  if (error) return <div className="notice error" role="alert">{error}</div>
+  if (!report) return <div className="muted pad" role="status">Looking for patterns in {dataset.name}…</div>
 
   const notes = report.notes.length > 0 && (
     <details className="insight-notes">
@@ -84,11 +84,11 @@ export function InsightsView({ dataset, onOpen }: { dataset: DatasetInfo; onOpen
 
       <div className="insight-filters">
         <div className="segmented" role="group" aria-label="Filter by importance">
-          <button className={severity === 'all' ? 'active' : ''} onClick={() => setSeverity('all')}>
+          <button className={severity === 'all' ? 'active' : ''} aria-pressed={severity === 'all'} onClick={() => setSeverity('all')}>
             All {report.insights.length}
           </button>
           {SEVERITIES.filter((s) => count(s) > 0).map((s) => (
-            <button key={s} className={severity === s ? 'active' : ''} onClick={() => setSeverity(s)} title={SEVERITY[s].label}>
+            <button key={s} className={severity === s ? 'active' : ''} aria-pressed={severity === s} onClick={() => setSeverity(s)} title={SEVERITY[s].label}>
               <span aria-hidden>{SEVERITY[s].icon}</span> {SEVERITY[s].label} {count(s)}
             </button>
           ))}

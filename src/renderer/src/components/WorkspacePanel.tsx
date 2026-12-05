@@ -17,7 +17,7 @@ export function WorkspaceBar({ name, dirty, busy, onOpen, onSave, onSaveAs }: Ba
     <div className="ws-bar">
       <div className="ws-name" title={name ?? 'Not saved yet'}>
         <span>{name ?? 'Untitled workspace'}</span>
-        {dirty && <span className="ws-dirty" title="Unsaved changes" aria-label="Unsaved changes" />}
+        {dirty && <span className="ws-dirty" role="img" title="Unsaved changes" aria-label="Unsaved changes" />}
       </div>
       <div className="ws-buttons">
         <button className="btn small" onClick={onOpen} disabled={busy} title="Open a saved workspace (Ctrl+Shift+O)">

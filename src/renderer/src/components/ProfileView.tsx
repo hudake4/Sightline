@@ -19,8 +19,8 @@ export function ProfileView({ dataset, onExplore }: { dataset: DatasetInfo; onEx
     }
   }, [dataset.id])
 
-  if (error) return <div className="notice error">{error}</div>
-  if (!profile) return <div className="muted pad">Profiling {dataset.name}…</div>
+  if (error) return <div className="notice error" role="alert">{error}</div>
+  if (!profile) return <div className="muted pad" role="status">Profiling {dataset.name}…</div>
 
   const cells = profile.rowCount * profile.columns.length
   const missing = profile.columns.reduce((s, c) => s + c.nulls, 0)
@@ -93,7 +93,7 @@ function ColumnCard({ col, total, onExplore }: { col: ColumnProfile; total: numb
           </>
         )}
       </dl>
-      <button className="btn small" onClick={onExplore}>
+      <button className="btn small" aria-label={`Explore ${col.name}`} onClick={onExplore}>
         Explore
       </button>
     </article>

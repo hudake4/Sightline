@@ -6,7 +6,7 @@ import { wellsReady } from '../../../shared/charts/wells.ts'
 import { buildOption, shown, type ChartContext } from '../lib/chartOption'
 import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
 import { defaultTable } from '../lib/charts/table'
-import { density, full, measureLabel } from '../lib/format'
+import { chartTitle, density, full, measureLabel } from '../lib/format'
 import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
 
 export type { ChartPick }
@@ -153,11 +153,15 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   return (
     <div className="chart-wrap">
-      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={result} dictionaries={dictionaries} />}
+      {view === 'chart' ? <div ref={host} className="chart-canvas" role="img" aria-label={`Chart: ${chartTitle(spec)}`} /> : <ResultTable spec={spec} result={result} dictionaries={dictionaries} />}
       {!ready && <div className="chart-msg">{prompt(spec)}</div>}
-      {error && <div className="chart-msg error">{error}</div>}
+      {error && (
+        <div className="chart-msg error" role="alert">
+          {error}
+        </div>
+      )}
       {empty && <div className="chart-msg">No rows match the current filters.</div>}
-      {loading && <div className="chart-loading" aria-label="Loading" />}
+      {loading && <div className="chart-loading" role="status" aria-label="Loading" />}
     </div>
   )
 }
