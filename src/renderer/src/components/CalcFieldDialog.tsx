@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { CalcCheck, CalcField, DatasetInfo } from '../../../shared/types'
+import { useDialog } from '../lib/a11y'
 import { full, kindGlyph } from '../lib/format'
 import '../calc.css'
 
@@ -34,6 +35,7 @@ export function CalcFieldDialog({ dataset, field, available, onSave, onDelete, o
   const [confirmDelete, setConfirmDelete] = useState(false)
   const exprRef = useRef<HTMLTextAreaElement>(null)
   const titleId = useId()
+  const dialog = useDialog(onClose)
 
   // Live check, debounced so typing stays smooth; stale answers are ignored.
   useEffect(() => {
@@ -93,12 +95,13 @@ export function CalcFieldDialog({ dataset, field, available, onSave, onDelete, o
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
+        ref={dialog}
         className="modal calc-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose()
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save()
         }}
       >
@@ -166,7 +169,7 @@ export function CalcFieldDialog({ dataset, field, available, onSave, onDelete, o
                 </span>
                 {checking && <span className="chart-loading static" aria-label="Checking" />}
               </div>
-              <div className="calc-preview">
+              <div className="calc-preview" tabIndex={0} role="region" aria-label="Preview of the first rows">
                 <table className="grid">
                   <thead>
                     <tr>
