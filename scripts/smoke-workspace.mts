@@ -94,6 +94,10 @@ await ok('repairs cosmetic spec problems', () => {
   assert.deepEqual(s.filters, [{ field: 'a', op: 'in', values: ['1', '2'] }])
 })
 
+await ok('waterfall and funnel specs are accepted', () => {
+  for (const chart of ['waterfall', 'funnel']) assert.equal(ws.sanitizeSpec({ ...spec, chart })?.chart, chart)
+})
+
 await ok('reconcileSpec drops fields and filters for missing columns', () => {
   const r = ws.reconcileSpec({ ...spec, color: 'gone', filters: [...spec.filters, { field: 'gone2', op: 'range', min: 1 }] } as never, [{ name: 'category' }, { name: 'sales' }, { name: 'region' }])
   assert.equal(r.spec.color, undefined)

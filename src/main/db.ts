@@ -316,6 +316,36 @@ async function histogramRows(
   }
 }
 
+/**
+ * Waterfall and funnel rows: one aggregate per X value. Dates and numbers stay in X order (capped like a bar chart);
+ * categories are ranked by size and everything past `limit` folds into "Other", so the waterfall total and the
+ * funnel's first stage stay true to the data. A waterfall ranks by magnitude so large decreases survive the cut.
+ */
+async function flowRows(
+  ds: Dataset,
+  xCol: ColumnInfo,
+  bin: TimeBin,
+  filters: string,
+  yAgg: string,
+  limit: number,
+  byMagnitude: boolean,
+  matched: number
+): Promise<ChartResult> {
+  const xe = dimExpr(xCol, bin)
+  const ordered = xCol.kind !== 'text' && xCol.kind !== 'boolean'
+  if (ordered) {
+    const cap = 500
+    const rows = await run(`SELECT ${xe} x, ${yAgg} y FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY 1 LIMIT ${cap + 1}`)
+    return { matched, truncated: rows.length > cap, rows: rows.slice(0, cap).map((r) => ({ x: r.x as string | number | null, y: num(r.y) })) }
+  }
+  const rank = byMagnitude ? `abs(${yAgg})` : yAgg
+  const top = await run(`SELECT ${xe} v FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${rank} DESC, 1 LIMIT ${limit + 1}`)
+  const fold = top.length > limit
+  const group = fold ? `CASE WHEN ${xe} IN (${top.slice(0, limit).map((r) => lit(String(r.v))).join(',')}) THEN ${xe} ELSE 'Other' END` : xe
+  const rows = await run(`SELECT ${group} x, ${yAgg} y FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${byMagnitude ? 'abs(y)' : 'y'} DESC, 1`)
+  return { matched, truncated: fold, rows: rows.map((r) => ({ x: r.x as string | number | null, y: num(r.y) })) }
+}
+
 export async function chart(spec: ChartSpec): Promise<ChartResult> {
   const ds = get(spec.datasetId)
   const filters = where(ds, spec.filters)
@@ -352,8 +382,13 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
     }
   }
 
+  if (spec.chart === 'waterfall' || spec.chart === 'funnel') {
+    if (!xCol) throw new Error(`A ${spec.chart} chart needs an X field`)
+    return flowRows(ds, xCol, spec.timeBin, filters, yAgg, limit, spec.chart === 'waterfall', matched)
+  }
+
   // Aggregated charts: bar, line, area, pie, heatmap.
-  const xe = xCol ? dimExpr(xCol, spec.timeBin) : lit('All')
+  const xe =xCol ? dimExpr(xCol, spec.timeBin) : lit('All')
   const ordered = !xCol || xCol.kind !== 'text' && xCol.kind !== 'boolean'
   const isHeat = spec.chart === 'heatmap'
   if (isHeat && (!xCol || !cCol)) throw new Error('A heatmap needs an X field and a Color field')

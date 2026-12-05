@@ -1,4 +1,4 @@
-﻿# Sightline
+# Sightline
 
 Desktop app for exploring data: import a file, profile it, build charts by dragging fields, and let the app point out outliers, relationships, trends and what drives your numbers. Combine files with joins, add your own calculated fields, lay out a dashboard, and save the whole session as a workspace. Built with Electron, React, TypeScript and DuckDB.
 
@@ -34,7 +34,7 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 | --- | --- |
 | Data | First 200 rows of the dataset |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
-| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
+| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, histogram, pie, heatmap, waterfall, funnel; aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
 | Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest |
 | Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
@@ -110,6 +110,7 @@ node --experimental-strip-types scripts/smoke-join.mts         # joins, key chec
 node --experimental-strip-types scripts/smoke-workspace.mts    # workspace format and the save / open round trip
 node --experimental-strip-types scripts/test-dash-layout.mts   # dashboard ordering and layout
 node --experimental-strip-types scripts/test-shared-filters.mts
+node --experimental-strip-types scripts/test-flow.mts          # waterfall / funnel shaping and queries
 ```
 
 Scripts that drive the built app (`npm run build` first) and save screenshots:
@@ -117,6 +118,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | Script | What it does |
 | --- | --- |
 | `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use their own profile and session folder under `<out>`, so your real session is left alone. |
+| `capture-plots.cjs <data> <out> chart,x,y[,agg[,bin]] ...` | Draws the given charts in Explore in light and dark and saves a screenshot of each. Uses its own profile and session. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |

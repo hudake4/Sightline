@@ -1,7 +1,8 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec, ColumnKind } from '../../../shared/types'
 import { codeText } from '../../../shared/codes'
-import { compact, full, measureLabel } from './format'
+import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
+import { compact, full, measureLabel, percent } from './format'
 import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
 
 export interface ChartContext {
@@ -117,6 +118,20 @@ function crossAxis(ctx: ChartContext, kind: ColumnKind | undefined, name?: strin
     axisTick: { show: false },
     splitLine: { show: false }
   }
+}
+
+/** Tooltips are HTML, so category names from the data are escaped before they go in. */
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
+}
+
+/** Color at a fractional position along a ramp of hex colors, mixing the two neighbours. */
+function rampColor(ramp: string[], pos: number): string {
+  const i = Math.min(Math.max(Math.floor(pos), 0), ramp.length - 2)
+  const t = Math.min(Math.max(pos - i, 0), 1)
+  const rgb = (h: string): number[] => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16))
+  const [a, b] = [rgb(ramp[i]), rgb(ramp[i + 1])]
+  return `#${a.map((v, k) => Math.round(v + (b[k] - v) * t).toString(16).padStart(2, '0')).join('')}`
 }
 
 export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
@@ -266,6 +281,118 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           data,
           label: { show: false },
           itemStyle: { borderColor: chrome.surface, borderWidth: 2, borderRadius: 3 }
+        }]
+      }
+    }
+
+    case 'waterfall': {
+      const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+      // Blue / orange stay apart for color-blind readers; the total is neutral. Signed labels back the colors up.
+      const style: Record<StepKind, { label: string; color: string }> = {
+        increase: { label: 'Increase', color: palette[0] },
+        decrease: { label: 'Decrease', color: palette[1] },
+        total: { label: 'Total', color: chrome.ink2 }
+      }
+      const steps = waterfallSteps(waterfallOrder(res.rows, ordered))
+      const signed = (n: number): string => (n > 0 ? `+${compact(n)}` : compact(n))
+      const part = (kind: StepKind, side: 'pos' | 'neg') => ({
+        type: 'bar' as const,
+        name: style[kind].label,
+        stack: 'w',
+        barMaxWidth: 36,
+        data: steps.map((s) => (s.kind === kind && s[side] !== 0 ? s[side] : null)),
+        itemStyle: { color: style[kind].color }
+      })
+      return {
+        ...opt,
+        legend: { top: 0, data: (['increase', 'decrease', 'total'] as StepKind[]).map((k) => style[k].label), icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: chrome.ink2 } },
+        grid: { ...(opt.grid as object), top: 36 },
+        tooltip: {
+          ...opt.tooltip,
+          trigger: 'axis',
+          axisPointer: { type: 'shadow', shadowStyle: { color: `${chrome.grid}88` } },
+          formatter: (ps: unknown) => {
+            const s = steps[(ps as { dataIndex: number }[])[0].dataIndex]
+            const head = `<b>${escapeHtml(s.name)}</b><br/>`
+            if (s.kind === 'total') return `${head}${yName}: <b>${full(s.end)}</b>`
+            return `${head}Change: <b>${s.delta > 0 ? '+' : ''}${full(s.delta)}</b><br/>Running total: ${full(s.start)} → ${full(s.end)}`
+          }
+        },
+        // Pinned to the bottom so category names clear bars that run below zero; the zero line is drawn separately.
+        xAxis: (() => {
+          const axis = categoryAxis(ctx, steps.map((s) => s.name))
+          // Every step name should be readable; tilt them rather than let hideOverlap drop every other one.
+          const labelStyle = { ...(axis.axisLabel as object), interval: 0, rotate: steps.length > 6 ? 35 : 0, width: 100 }
+          return { ...axis, axisLabel: labelStyle, axisLine: { onZero: false, lineStyle: { color: chrome.axis } } }
+        })(),
+        yAxis: valueAxis(ctx),
+        series: [
+          { type: 'bar' as const, name: 'base', stack: 'w', silent: true, data: steps.map((s) => s.base), itemStyle: { color: 'transparent' }, emphasis: { disabled: true } },
+          part('increase', 'pos'),
+          part('increase', 'neg'),
+          part('decrease', 'pos'),
+          part('decrease', 'neg'),
+          part('total', 'pos'),
+          part('total', 'neg'),
+          // Invisible line that carries the value labels above each bar, and the zero line.
+          {
+            type: 'line' as const,
+            name: 'labels',
+            silent: true,
+            // Labels hang off the symbols, so keep a zero-size one (symbol: 'none' drops them, and hiding it by opacity hides the label too).
+            symbol: 'circle',
+            symbolSize: 0,
+            lineStyle: { width: 0 },
+            data: steps.map((s) => Math.max(s.start, s.end)),
+            label: { show: true, position: 'top' as const, color: chrome.ink2, fontSize: 11, formatter: (p: unknown) => {
+              const s = steps[(p as { dataIndex: number }).dataIndex]
+              return s.kind === 'total' ? compact(s.end) : signed(s.delta)
+            } },
+            labelLayout: { hideOverlap: true },
+            markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: chrome.axis, type: 'solid' as const }, data: [{ yAxis: 0 }] }
+          }
+        ]
+      }
+    }
+
+    case 'funnel': {
+      const stages = funnelStages(res.rows)
+      const ramp = SEQUENTIAL[ctx.dark ? 'dark' : 'light']
+      // The biggest stage takes the strongest end of the sequential ramp (darkest on light, lightest on dark).
+      const shade = (i: number): string => rampColor(ramp, 4 - (2 * i) / Math.max(stages.length - 1, 1))
+      const clip = (s: string): string => (s.length > 26 ? `${s.slice(0, 25)}…` : s)
+      return {
+        ...opt,
+        legend: { show: false },
+        tooltip: { ...opt.tooltip, trigger: 'item', formatter: (p: unknown) => {
+          const i = (p as { dataIndex: number }).dataIndex
+          const s = stages[i]
+          const step = s.step === null ? '' : `<br/>${percent(s.step, 1)} of ${escapeHtml(stages[i - 1].name)}`
+          return `<b>${escapeHtml(s.name)}</b><br/>${yName}: <b>${full(s.value)}</b><br/>${percent(s.ofFirst, 1)} of ${escapeHtml(stages[0].name)}${step}`
+        } },
+        series: [{
+          type: 'funnel',
+          name: yName,
+          sort: 'descending',
+          left: '4%',
+          width: '58%',
+          top: 8,
+          bottom: 8,
+          minSize: '6%',
+          gap: 2,
+          data: stages.map((s, i) => ({ name: s.name, value: s.value, itemStyle: { color: s.name === 'Other' ? chrome.other : shade(i) } })),
+          label: {
+            show: true,
+            position: 'right',
+            color: chrome.ink2,
+            fontSize: 11,
+            formatter: (p: unknown) => {
+              const s = stages[(p as { dataIndex: number }).dataIndex]
+              return `${clip(s.name)}  ${compact(s.value)} · ${percent(s.ofFirst, s.ofFirst < 0.1 ? 1 : 0)}${s.step === null ? '' : ` (${percent(s.step, 0)} of prev)`}`
+            }
+          },
+          labelLine: { show: true, length: 14, lineStyle: { color: chrome.axis } },
+          itemStyle: { borderColor: chrome.surface, borderWidth: 1 }
         }]
       }
     }

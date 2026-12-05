@@ -96,6 +96,11 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
         pick.current?.({ x: o.xAxis[0].data[v[0]], series: o.yAxis[0].data[v[1]] })
         return
       }
+      if (spec.chart === 'waterfall' || spec.chart === 'funnel') {
+        // The total bar and a folded "Other" group aren't single values of X, so there is nothing to filter on.
+        if (d.seriesName === 'Total' && spec.chart === 'waterfall') return
+        if (d.name === 'Other' && resultRef.current?.truncated) return
+      }
       if (d.name !== undefined) pick.current?.({ x: d.name, series })
     })
     const ro = new ResizeObserver(() => inst.resize())
@@ -189,6 +194,9 @@ function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
       return has(spec.x) && has(spec.y)
     case 'heatmap':
       return has(spec.x) && has(spec.color)
+    case 'waterfall':
+    case 'funnel':
+      return has(spec.x)
     default:
       return true
   }
@@ -202,6 +210,10 @@ function prompt(spec: ChartSpec): string {
       return 'Choose numeric fields for X and Y.'
     case 'heatmap':
       return 'Choose a field for X and a field for Rows.'
+    case 'waterfall':
+      return 'Choose a category or date field for the steps.'
+    case 'funnel':
+      return 'Choose a field for the stages.'
     default:
       return ''
   }
