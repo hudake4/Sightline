@@ -125,7 +125,10 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
     if (well.id === 'y') return setY(fields[0])
     // The first measure in a measure well switches Count to Sum, like the Y shelf.
     const agg = well.accepts === 'measure' && fields.length > 0 && spec.agg === 'count' ? { agg: 'sum' as const } : {}
-    setSpec({ ...withWell(rawSpec, well.id, fields), ...agg })
+    // A map reads a region field before latitude / longitude, so placing coordinates (a calculated field whose name does
+    // not say 'latitude' never triggers the defaults) must not leave a region field carried over from another chart.
+    const coordinates = spec.chart === 'map' && (well.id === 'lat' || well.id === 'lon') && fields.length > 0 ? { x: undefined } : {}
+    setSpec({ ...withWell(rawSpec, well.id, fields), ...agg, ...coordinates })
   }
 
   const addFilter = (f: Filter): void => update({ filters: [...spec.filters.filter((x) => !(x.field === f.field && x.op === f.op)), f] })
