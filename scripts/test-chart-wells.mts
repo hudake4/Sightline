@@ -134,7 +134,7 @@ ok('saved specs: legacy unchanged, wells/options sanitized, reconciled and prune
 const orders = await db.importFile(fileURLToPath(new URL('../sample-data/retail-orders.csv', import.meta.url)))
 const q: ChartSpec = { datasetId: orders.id, chart: 'sankey', timeBin: 'month', agg: 'sum', filters: [], limit: 30 }
 for (const t of EXPECTED) {
-  await assert.rejects(db.chart({ ...q, chart: t as ChartSpec['chart'] }), /not available yet/, `${t} refuses until built`)
+  if (CHART_DEFS[t as keyof typeof CHART_DEFS].status === 'planned') await assert.rejects(db.chart({ ...q, chart: t as ChartSpec['chart'] }), /not available yet/, `${t} refuses until built`)
 }
 assert.ok((await db.chart({ ...q, chart: 'bar', x: 'region', y: 'sales' })).rows.length > 0, 'legacy charts still run')
 ok('planned types refuse with a readable message; legacy charts unaffected')
