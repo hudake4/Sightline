@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/hudake4/Sightline/compare/v0.3.0...v0.4.0) (2026-12-05)
+
+
+### Features
+
+* **explore:** add bubble and density chart types ([14304a1](https://github.com/hudake4/Sightline/commit/14304a129bf8a7536775bf98e0f0af760201635d))
+* **explore:** add bubble and density chart types ([69568c8](https://github.com/hudake4/Sightline/commit/69568c8fe1caaac1d4c051e6a2e448f43f7dfe40))
+* **explore:** add calendar heatmap chart ([1a6f6e6](https://github.com/hudake4/Sightline/commit/1a6f6e6be38048485a039c52860b9853b0d720dc))
+* **explore:** add calendar heatmap chart ([53bd875](https://github.com/hudake4/Sightline/commit/53bd875ca3286e0f77c5dccd4875df540a9d3573))
+* **explore:** add waterfall and funnel chart types ([c492054](https://github.com/hudake4/Sightline/commit/c49205453935b095363456b85bba651f531a28a3))
+* **explore:** add waterfall and funnel chart types ([fdb2eca](https://github.com/hudake4/Sightline/commit/fdb2eca87831b47786b3cf0d0f582872875aa68f))
+* more robust, more detailed Insights tab ([be8adca](https://github.com/hudake4/Sightline/commit/be8adcacd09661737071ea1cf7389f5eec89c8ee))
+
 ## [0.3.0](https://github.com/hudake4/Sightline/compare/v0.2.1...v0.3.0) (2026-12-02)
 
 
