@@ -29,7 +29,7 @@ function option(spec: ChartSpec, res: ChartResult, ctx: Parameters<ChartRenderer
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
   const names = wellFields(spec, 'measures')
   const rows = res.rows.filter((r) => r.v && r.v.length === names.length)
-  const gs = groups(rows, ctx.dark, ctx.colorLabels)
+  const gs = groups(rows, ctx, ctx.colorLabels)
   const opt = base(spec, ctx, gs.length)
   const many = rows.length > 800
   const nameWidth = Math.min(140, Math.max(56, Math.floor(760 / Math.max(1, names.length))))

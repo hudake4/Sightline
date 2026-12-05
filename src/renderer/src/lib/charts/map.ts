@@ -8,9 +8,9 @@ import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 import { wellFields } from '../../../../shared/charts/wells.ts'
 import type { ChartResult, ChartRow, ChartSpec } from '../../../../shared/types.ts'
-import { base, escapeHtml, type ChartContext } from '../chartKit.ts'
+import { colorsOf, base, escapeHtml, type ChartContext } from '../chartKit.ts'
 import { compact, full, measureLabel } from '../format.ts'
-import { CATEGORICAL, CHROME, SEQUENTIAL } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
 
 export type MapScope = 'world' | 'us'
@@ -171,7 +171,7 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
       text: [compact(max), compact(min)],
       textGap: 6,
       textStyle: { color: c.muted, fontSize: 11 },
-      inRange: { color: SEQUENTIAL[theme] }
+      inRange: { color: colorsOf(ctx).sequential }
     },
     series: [
       {
@@ -193,7 +193,7 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
         showLegendSymbol: false,
         label: { show: false },
         itemStyle: { areaColor: noData(ctx), borderColor: c.surface, borderWidth: 0.6 },
-        emphasis: { label: { show: false }, itemStyle: { areaColor: CATEGORICAL[theme][3], borderColor: c.ink, borderWidth: 0.8 } },
+        emphasis: { label: { show: false }, itemStyle: { areaColor: colorsOf(ctx).categorical[3], borderColor: c.ink, borderWidth: 0.8 } },
         data: regions.filter((r) => r.y !== null).map((r) => ({ name: r.x, value: r.y as number }))
       }
     ],
@@ -265,7 +265,7 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
         coordinateSystem: 'geo',
         data: rows.map((r) => [r.v![1], r.v![0], r.y]),
         symbolSize: (v: [number, number, number | null]) => size(v[2]),
-        itemStyle: { color: CATEGORICAL[theme][0], opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
+        itemStyle: { color: colorsOf(ctx).categorical[0], opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
         emphasis: { itemStyle: { opacity: 1, borderColor: c.ink } },
         large: rows.length > 3000
       }

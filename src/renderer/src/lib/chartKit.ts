@@ -4,10 +4,12 @@ import type { EChartsOption } from 'echarts'
 import type { ChartRow, ChartSpec, ColumnKind } from '../../../shared/types.ts'
 import { codeText } from '../../../shared/codes.ts'
 import { compact, full } from './format.ts'
-import { CATEGORICAL, CHROME } from './theme.ts'
+import { CHROME, DEFAULT_APPEARANCE, resolveColors, type ChartColors } from './theme.ts'
 
 export interface ChartContext {
   dark: boolean
+  /** The user's chart palette, already resolved for the light or dark surface. Absent means the default palette. */
+  colors?: ChartColors
   xKind?: ColumnKind
   /** X is a numeric code the server already turned into its labels, in code order: a category axis, not a number line. */
   xCoded?: boolean
@@ -24,6 +26,9 @@ export interface Group {
   color: string
 }
 
+/** The series and heatmap colors to draw with: the user's palette, or the default one when the context carries none. */
+export const colorsOf = (ctx: ChartContext): ChartColors => ctx.colors ?? resolveColors(DEFAULT_APPEARANCE, ctx.dark ? 'dark' : 'light')
+
 /** A value as shown on an axis or tooltip: the dictionary's label for a code, else the number. */
 export const shown = (v: unknown, labels?: string[]): string => {
   if (typeof v !== 'number') return String(v)
@@ -31,9 +36,9 @@ export const shown = (v: unknown, labels?: string[]): string => {
 }
 
 /** Rows split into series by their `c` value, each with a stable palette color. */
-export function groups(rows: ChartRow[], dark: boolean, order?: string[]): Group[] {
-  const palette = CATEGORICAL[dark ? 'dark' : 'light']
-  const chrome = CHROME[dark ? 'dark' : 'light']
+export function groups(rows: ChartRow[], ctx: ChartContext, order?: string[]): Group[] {
+  const palette = colorsOf(ctx).categorical
+  const chrome = CHROME[ctx.dark ? 'dark' : 'light']
   const map = new Map<string, ChartRow[]>()
   for (const r of rows) {
     const k = r.c ?? ''
@@ -61,7 +66,7 @@ export function base(_spec: ChartSpec, ctx: ChartContext, seriesCount: number): 
   return {
     animationDuration: 250,
     textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: c.ink2 },
-    color: CATEGORICAL[ctx.dark ? 'dark' : 'light'],
+    color: colorsOf(ctx).categorical,
     legend: seriesCount >= 2 ? { top: 0, type: 'scroll', icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: c.ink2 } } : { show: false },
     grid: { left: 8, right: 16, top: seriesCount >= 2 ? 36 : 16, bottom: 8, containLabel: true },
     tooltip: {

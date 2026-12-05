@@ -2,11 +2,11 @@ import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartSpec } from '../../../shared/types'
 import { isExtendedChart } from '../../../shared/charts/index.ts'
 import { calendarSlots, dayYear, formatDay } from '../../../shared/calendar'
-import { base, categoryAxis, crossAxis, escapeHtml, groups, rampColor, shown, valueAxis, type ChartContext } from './chartKit'
+import { base, categoryAxis, colorsOf, crossAxis, escapeHtml, groups, rampColor, shown, valueAxis, type ChartContext } from './chartKit'
 import { CHART_RENDERERS } from './charts/index.ts'
 import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
 import { compact, density, full, measureLabel, percent } from './format'
-import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
+import { CHROME } from './theme'
 
 // The helpers moved to chartKit.ts; these re-exports keep existing imports working.
 export { shown, type ChartContext } from './chartKit'
@@ -26,7 +26,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
   // Extended chart types build their options in their own module (lib/charts/<type>.ts).
   if (isExtendedChart(spec.chart)) return CHART_RENDERERS[spec.chart].option(spec, res, ctx)
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
-  const gs = groups(res.rows, ctx.dark, ctx.colorLabels)
+  const gs = groups(res.rows, ctx, ctx.colorLabels)
   const yName = measureLabel(spec)
   const opt = base(spec, ctx, gs.length)
   const ordered = ctx.xKind === 'numeric' || ctx.xKind === 'temporal' || !spec.x || !!ctx.xCoded
@@ -221,7 +221,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
 
     case 'pie': {
       const sorted = [...res.rows].filter((r) => (r.y ?? 0) > 0).sort((a, b) => (b.y ?? 0) - (a.y ?? 0))
-      const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+      const palette = colorsOf(ctx).categorical
       const top = sorted.slice(0, 7)
       const rest = sorted.slice(7).reduce((s, r) => s + (r.y ?? 0), 0)
       const data = top.map((r, i) => ({ name: key(r.x), value: r.y ?? 0, itemStyle: { color: palette[i] } }))
@@ -246,7 +246,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
     }
 
     case 'waterfall': {
-      const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+      const palette = colorsOf(ctx).categorical
       // Blue / orange stay apart for color-blind readers; the total is neutral. Signed labels back the colors up.
       const style: Record<StepKind, { label: string; color: string }> = {
         increase: { label: 'Increase', color: palette[0] },
@@ -317,7 +317,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
 
     case 'funnel': {
       const stages = funnelStages(res.rows)
-      const ramp = SEQUENTIAL[ctx.dark ? 'dark' : 'light']
+      const ramp = colorsOf(ctx).sequential
       // The biggest stage takes the strongest end of the sequential ramp (darkest on light, lightest on dark).
       const shade = (i: number): string => rampColor(ramp, 4 - (2 * i) / Math.max(stages.length - 1, 1))
       const clip = (s: string): string => (s.length > 26 ? `${s.slice(0, 25)}…` : s)
@@ -388,7 +388,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           itemHeight: 160,
           text: [compact(Math.max(...values, 0)), compact(Math.min(0, ...values))],
           textStyle: { color: chrome.muted },
-          inRange: { color: SEQUENTIAL[ctx.dark ? 'dark' : 'light'] }
+          inRange: { color: colorsOf(ctx).sequential }
         },
         series: [{
           type: 'heatmap',
@@ -423,7 +423,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           itemHeight: 160,
           text: [compact(Math.max(...values, 0)), compact(Math.min(0, ...values))],
           textStyle: { color: chrome.muted },
-          inRange: { color: SEQUENTIAL[ctx.dark ? 'dark' : 'light'] }
+          inRange: { color: colorsOf(ctx).sequential }
         },
         calendar: years.map((year, i) => ({
           range: String(year),

@@ -4,9 +4,9 @@
 import type { EChartsOption } from 'echarts'
 import { wellFields } from '../../../../shared/charts/wells.ts'
 import type { ChartResult, ChartSpec } from '../../../../shared/types.ts'
-import { base, escapeHtml, messageOption, type ChartContext } from '../chartKit.ts'
+import { colorsOf, base, escapeHtml, messageOption, type ChartContext } from '../chartKit.ts'
 import { AGG_LABEL, compact, full } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
 
 /** The smallest "round" number (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 x 10^k) at or above `v`; 0 for anything not positive. */
@@ -47,7 +47,7 @@ const range = (s: Spoke): string => `${s.min < 0 ? compact(s.min) : '0'} – ${c
 
 function option(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const c = CHROME[ctx.dark ? 'dark' : 'light']
-  const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+  const palette = colorsOf(ctx).categorical
   const rows = res.rows
   const names = wellFields(spec, 'measures')
   // ChartView can draw a new chart type with the previous type's result for one frame; a radar without spokes would throw.

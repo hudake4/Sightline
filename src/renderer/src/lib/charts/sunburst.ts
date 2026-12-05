@@ -2,9 +2,9 @@
 // tree, sums the parents and draws ECharts' 'sunburst' series.
 import type { EChartsOption } from 'echarts'
 import type { ChartRow } from '../../../../shared/types.ts'
-import { countLeftOut, escapeHtml, leftOutNote, messageOption, rampColor } from '../chartKit.ts'
+import { colorsOf, countLeftOut, escapeHtml, leftOutNote, messageOption, rampColor } from '../chartKit.ts'
 import { full, measureLabel, percent } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer } from './types.ts'
 
 export interface SunNode {
@@ -68,7 +68,7 @@ export const renderer: ChartRenderer = {
     if (tree.length === 0) return messageOption(ctx, 'No positive values to draw. A sunburst needs sizes above zero.')
     const mode = ctx.dark ? 'dark' : 'light'
     const chrome = CHROME[mode]
-    const palette = CATEGORICAL[mode]
+    const palette = colorsOf(ctx).categorical
     const total = tree.reduce((s, n) => s + n.value, 0)
     const rings = Math.max(...res.rows.map((r) => r.path?.length ?? 0), 1)
 

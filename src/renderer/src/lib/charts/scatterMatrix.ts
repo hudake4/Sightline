@@ -5,9 +5,9 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec } from '../../../../shared/types.ts'
 import { wellFields } from '../../../../shared/charts/wells.ts'
-import { base, escapeHtml, groups } from '../chartKit.ts'
+import { colorsOf, base, escapeHtml, groups } from '../chartKit.ts'
 import { compact, full } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer } from './types.ts'
 
 /** Pearson correlation of two columns over the rows where both are finite; null when fewer than 3 rows or no spread. */
@@ -79,11 +79,11 @@ const short = (s: string, max: number): string => (s.length > max ? `${s.slice(0
 
 function option(spec: ChartSpec, res: ChartResult, ctx: Parameters<ChartRenderer['option']>[2]): EChartsOption {
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
-  const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+  const palette = colorsOf(ctx).categorical
   const names = wellFields(spec, 'measures')
   const n = names.length
   const rows = res.rows.filter((r) => r.v && r.v.length === n)
-  const gs = groups(rows, ctx.dark, ctx.colorLabels)
+  const gs = groups(rows, ctx, ctx.colorLabels)
   const opt = base(spec, ctx, gs.length)
   if (n < 2 || rows.length === 0) return { ...opt, animation: false }
 

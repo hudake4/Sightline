@@ -3,9 +3,9 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartSpec, TimeBin } from '../../../../shared/types.ts'
 import { wellFields } from '../../../../shared/charts/wells.ts'
-import { base, categoryAxis, escapeHtml, valueAxis } from '../chartKit.ts'
+import { colorsOf, base, categoryAxis, escapeHtml, valueAxis } from '../chartKit.ts'
 import { full } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
 
 /** The first day of a bin as people name it: '2024', '2024 Q2', '2024-05', or the date itself for weeks and days. */
@@ -37,7 +37,7 @@ const signed = (n: number): string => `${n > 0 ? '+' : ''}${full(n)}`
 function option(spec: ChartSpec, res: ChartResult, ctx: Parameters<ChartRenderer['option']>[2]): EChartsOption {
   const opt = base(spec, ctx, 1)
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
-  const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+  const palette = colorsOf(ctx).categorical
   const [up, down] = [palette[0], palette[1]]
   const bin = spec.timeBin
   const rows = res.rows

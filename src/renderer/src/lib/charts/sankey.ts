@@ -2,9 +2,9 @@
 // pair of path values is a link, and links between the same two nodes add up. ECharts' 'sankey' series draws it.
 import type { EChartsOption } from 'echarts'
 import type { ChartRow } from '../../../../shared/types.ts'
-import { countLeftOut, escapeHtml, leftOutNote, messageOption } from '../chartKit.ts'
+import { colorsOf, countLeftOut, escapeHtml, leftOutNote, messageOption } from '../chartKit.ts'
 import { full, measureLabel, percent } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer } from './types.ts'
 
 export interface FlowNode {
@@ -63,7 +63,7 @@ export const renderer: ChartRenderer = {
     if (links.length === 0) return messageOption(ctx, 'No positive values to draw. A Sankey needs flows above zero.')
     const mode = ctx.dark ? 'dark' : 'light'
     const chrome = CHROME[mode]
-    const palette = CATEGORICAL[mode]
+    const palette = colorsOf(ctx).categorical
     const unit = measureLabel(spec)
     const text = new Map(nodes.map((n) => [n.id, n.text]))
 

@@ -6,9 +6,9 @@
 import type { EChartsOption } from 'echarts'
 import { effectiveBin, kpiTitle, previousBin } from '../../../../shared/charts/kpi.ts'
 import type { ChartResult, ChartSpec, TimeBin } from '../../../../shared/types.ts'
-import { base, escapeHtml, type ChartContext } from '../chartKit.ts'
+import { colorsOf, base, escapeHtml, type ChartContext } from '../chartKit.ts'
 import { compact, full } from '../format.ts'
-import { CATEGORICAL, CHROME } from '../theme.ts'
+import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -84,6 +84,8 @@ interface Model {
   vsLong: string
   spark: { x: string[]; y: (number | null)[]; labels: string[] } | null
   dark: boolean
+  /** First palette color: the sparkline's line and fill. */
+  accent: string
 }
 
 function model(spec: ChartSpec, res: ChartResult, ctx: ChartContext): Model {
@@ -101,7 +103,8 @@ function model(spec: ChartSpec, res: ChartResult, ctx: ChartContext): Model {
     vsShort,
     vsLong: prior !== null ? `vs ${headline(prior)} previous ${unit}` : vsShort,
     spark: dated && res.rows.length > 1 ? { x: res.rows.map((r) => String(r.x)), y: res.rows.map((r) => r.y), labels: res.rows.map((r) => periodText(r.x, spec.timeBin)) } : null,
-    dark: ctx.dark
+    dark: ctx.dark,
+    accent: colorsOf(ctx).categorical[0]
   }
 }
 
@@ -156,7 +159,7 @@ function layout(m: Model, w: number, h: number): Layout {
 function tile(m: Model, l: Layout, w: number): EChartsOption {
   const c = CHROME[m.dark ? 'dark' : 'light']
   const colors = DELTA[m.dark ? 'dark' : 'light']
-  const accent = CATEGORICAL[m.dark ? 'dark' : 'light'][0]
+  const accent = m.accent
   const maxText = Math.max(60, Math.floor(w * 0.92))
   let y = 0
   const labelY = y
@@ -224,7 +227,7 @@ const HEIGHTS = [0, 80, 110, 160, 220, 300, 380, 460, 560, 700, 860]
 function option(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const m = model(spec, res, ctx)
   const c = CHROME[ctx.dark ? 'dark' : 'light']
-  const accent = CATEGORICAL[ctx.dark ? 'dark' : 'light'][0]
+  const accent = colorsOf(ctx).categorical[0]
   const s = m.spark
   const media: { query: Record<string, number>; option: EChartsOption }[] = []
   WIDTHS.forEach((w, wi) => {
