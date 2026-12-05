@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1](https://github.com/hudake4/Sightline/compare/v0.5.0...v0.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **charts:** stop the US map stretching and keep Hawaii off the lower 48 ([79952de](https://github.com/hudake4/Sightline/commit/79952ded5ad047924b7269275d143d187bf01292))
+* **charts:** stop the US map stretching and keep Hawaii off the lower 48 ([73553fb](https://github.com/hudake4/Sightline/commit/73553fb057b6cf0016bc403bf59260e3fc9dcb1b))
+* **map:** clear a carried-over region field when latitude or longitude is chosen ([f4f1616](https://github.com/hudake4/Sightline/commit/f4f16164d74a4b48221a797d92b76090bb416054))
+* **map:** clear a carried-over region field when latitude or longitude is chosen ([acec25e](https://github.com/hudake4/Sightline/commit/acec25ecc99bd6465cd577f1735a3eb5a9f97bfb))
+
 ## [0.5.0](https://github.com/hudake4/Sightline/compare/v0.4.0...v0.5.0) (2026-12-05)
 
 
