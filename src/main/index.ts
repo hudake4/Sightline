@@ -7,6 +7,7 @@ import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
 import * as joins from './join'
+import { registerExportIpc } from './exportIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
@@ -68,6 +69,7 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 
 function registerIpc(): void {
   registerWorkspaceIpc()
+  registerExportIpc()
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
     return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)

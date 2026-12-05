@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { codeOf } from '../../../shared/codes'
-import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
+import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, ExportFormat, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
 import { CHART_DEFS, chartDef, EXTENDED_CHART_TYPES, hasColorWell, isExtendedChart, type WellDef } from '../../../shared/charts/index.ts'
 import { fitWells, wellColumns, wellFields, withWell } from '../../../shared/charts/wells.ts'
 import { mapDefaults } from '../../../shared/charts/map.ts'
@@ -8,8 +8,10 @@ import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { CalcFieldDialog } from './CalcFieldDialog'
+import { dictionariesFor, resultTableData } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
+import { ExportMenu, ExportNotice, useExport } from './ExportMenu'
 import { FilterBar } from './FilterBar'
 
 interface Props {
@@ -168,6 +170,16 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
     a.click()
   }
 
+  // Exports: the chart's Table view, or the dataset's rows that pass the chart's filters (see main/exportData.ts).
+  const exporter = useExport()
+  const fileName = chartTitle(spec)
+  const exportResult = (format: ExportFormat): void => {
+    if (result) void exporter.run(() => window.sightline.exportTable(resultTableData(spec, result, dictionariesFor(spec, dataset)), format, fileName))
+  }
+  const exportRows = (format: ExportFormat): void =>
+    void exporter.run(() => window.sightline.exportDataset(dataset.id, spec.filters, format, `${dataset.name.replace(/\.[^.\\/ ]+(?= \/ |$)/, '')}${spec.filters.length > 0 ? ' (filtered)' : ''}`))
+  const rowsHint = `${(result?.matched ?? dataset.rowCount).toLocaleString()} of ${dataset.rowCount.toLocaleString()} rows${spec.filters.length > 0 ? ', chart filters applied' : ''}`
+
   const dims = useMemo(() => dataset.columns.filter((c) => c.kind !== 'numeric'), [dataset])
   const measures = useMemo(() => dataset.columns.filter((c) => c.kind === 'numeric' && !c.coded), [dataset])
   const codes = useMemo(() => dataset.columns.filter((c) => c.coded), [dataset])
@@ -318,6 +330,15 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             <button className="btn small" onClick={savePng} disabled={view !== 'chart'}>
               Save PNG
             </button>
+            <ExportMenu
+              busy={exporter.busy}
+              items={[
+                { label: 'Chart result as CSV', hint: 'The rows of the Table view', disabled: !result, onSelect: () => exportResult('csv') },
+                { label: 'Chart result as Excel', hint: 'The rows of the Table view', disabled: !result, onSelect: () => exportResult('xlsx') },
+                { label: 'Data rows as CSV', hint: rowsHint, onSelect: () => exportRows('csv') },
+                { label: 'Data rows as Excel', hint: rowsHint, onSelect: () => exportRows('xlsx') }
+              ]}
+            />
             <button className="btn small" onClick={() => setDrivers((d) => !d)} aria-pressed={drivers}>
               {drivers ? 'Hide' : 'Show'} drivers
             </button>
@@ -325,6 +346,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
               Pin to dashboard
             </button>
           </header>
+          <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
           <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
           {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
           {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}

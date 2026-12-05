@@ -304,6 +304,30 @@ export type CalcCheck =
 
 export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error: string; field: string }
 
+/** File formats of the data exports. */
+export type ExportFormat = 'csv' | 'xlsx'
+
+/** A table to export: what the Table view of a chart (or the Insights list) shows. Cells are plain values. */
+export interface ExportTable {
+  columns: { label: string; numeric?: boolean }[]
+  rows: (string | number | boolean | null)[][]
+}
+
+/** How an export ended. The file name always comes from the save dialog; `canceled` means the user closed it. */
+export type ExportResult =
+  | {
+      status: 'saved'
+      file: string
+      /** Data rows written (not counting the header). */
+      rows: number
+      /** Rows the data has in all, when fewer were written (Excel's row limit). */
+      totalRows?: number
+      /** Things the user should know about the file: truncated rows, shortened cells... */
+      notes: string[]
+    }
+  | { status: 'canceled' }
+  | { status: 'failed'; error: string }
+
 export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
@@ -342,5 +366,9 @@ export interface SightlineApi {
   setCalculatedFields(datasetId: string, fields: CalcField[]): Promise<CalcResult>
   joinPreview(def: JoinDef): Promise<JoinPreview>
   createJoin(def: JoinDef): Promise<DatasetInfo>
+  /** Saves a table (a chart's Table view, the findings list) after asking where; `defaultName` has no extension. */
+  exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
+  /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */
+  exportDataset(datasetId: string, filters: Filter[], format: ExportFormat, defaultName: string): Promise<ExportResult>
 }
 

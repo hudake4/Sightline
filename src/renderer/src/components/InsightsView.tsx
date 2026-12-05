@@ -1,19 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
+import { CATEGORY_LABEL as CATEGORY, insightsTable, SEVERITY_LABEL } from '../../../shared/insightExport'
 import type { DatasetInfo, Insight, InsightCategory, InsightReport, InsightSeverity } from '../../../shared/types'
+import { ExportNotice, useExport } from './ExportMenu'
 
 const SEVERITY: Record<InsightSeverity, { label: string; icon: string }> = {
-  warning: { label: 'Needs attention', icon: '▲' },
-  notable: { label: 'Notable', icon: '●' },
-  info: { label: 'For context', icon: '○' }
-}
-
-const CATEGORY: Record<InsightCategory, string> = {
-  quality: 'Data quality',
-  correlation: 'Relationship',
-  outlier: 'Outliers',
-  trend: 'Trend',
-  distribution: 'Distribution',
-  segment: 'Group difference'
+  warning: { label: SEVERITY_LABEL.warning, icon: '▲' },
+  notable: { label: SEVERITY_LABEL.notable, icon: '●' },
+  info: { label: SEVERITY_LABEL.info, icon: '○' }
 }
 
 const SEVERITIES: InsightSeverity[] = ['warning', 'notable', 'info']
@@ -24,6 +17,7 @@ export function InsightsView({ dataset, onOpen }: { dataset: DatasetInfo; onOpen
   const [severity, setSeverity] = useState<InsightSeverity | 'all'>('all')
   const [category, setCategory] = useState<InsightCategory | 'all'>('all')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const exporter = useExport()
 
   useEffect(() => {
     let cancelled = false
@@ -104,6 +98,14 @@ export function InsightsView({ dataset, onOpen }: { dataset: DatasetInfo; onOpen
           </select>
         )}
         <span className="spacer" />
+        <button
+          className="btn small"
+          disabled={exporter.busy || shown.length === 0}
+          title="Save the findings listed below as a CSV file: title, type, importance, summary and the numbers behind each"
+          onClick={() => void exporter.run(() => window.sightline.exportTable(insightsTable(shown), 'csv', `Findings - ${dataset.name.replace(/\.[^.\\/ ]+(?= \/ |$)/, '')}`))}
+        >
+          {exporter.busy ? 'Exporting…' : 'Export CSV'}
+        </button>
         <button className="btn small ghost" onClick={() => setAll(true)}>
           Expand all
         </button>
@@ -112,6 +114,7 @@ export function InsightsView({ dataset, onOpen }: { dataset: DatasetInfo; onOpen
         </button>
       </div>
 
+      <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
       {shown.length === 0 && <p className="muted">No findings match these filters.</p>}
       <ul>
         {shown.map((i) => {
