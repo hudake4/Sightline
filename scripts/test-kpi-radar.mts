@@ -281,7 +281,7 @@ assert.ok(JSON.stringify(build(radarRenderer, rd, emptyRadar, false)).includes('
 const evilTip = (build(radarRenderer, rd, { ...r1, rows: [{ x: '<img src=x onerror=alert(1)>', y: null, v: [1, null, 3] }] }, false).tooltip.formatter as (p: unknown) => string)({ dataIndex: 0, name: '<img src=x onerror=alert(1)>', color: '#000' })
 assert.ok(!evilTip.includes('<img') && evilTip.includes('&lt;img') && evilTip.includes('–'), 'tooltip escapes names and shows nulls as a dash')
 const longNames = build(radarRenderer, { ...rd, wells: { measures: ['a{b}|c really long measure name', 'b', 'c'] } }, { ...r1, rows: r1.rows.slice(0, 1) }, false)
-assert.match(longNames.radar.axisName.formatter('a{b}|c really long measure name'), /^\{n\|a b  c really lon…\}/)
+assert.match(longNames.radar.axisName.formatter('a{b}|c really long measure name'), /^\{n\|a b {2}c really lon…\}/)
 assert.deepEqual(radarRenderer.pick!({ componentType: 'series', name: 'West', dataIndex: 0 }, r1, rd), { x: 'West' })
 assert.equal(radarRenderer.pick!({ componentType: 'series', name: 'All', dataIndex: 0 }, all, { ...rd, x: undefined }), null, 'nothing to drill into without a category')
 assert.equal(radarRenderer.pick!({ componentType: 'radar', dataIndex: 0 }, r1, rd), null)

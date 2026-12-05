@@ -11,6 +11,9 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node scripts/run-tests.mjs",
+    "lint:install": "npm ci --prefix tools/lint",
+    "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs src scripts electron.vite.config.ts",
     "dist": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {

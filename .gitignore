@@ -5,3 +5,6 @@ release/
 
 out/
 *.log
+
+# Sibling worktrees created by T3 Code live inside the repo folder.
+t3-*/

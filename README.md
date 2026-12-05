@@ -119,6 +119,12 @@ node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, pa
 node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
 ```
 
+`npm test` runs all of them (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure and exits non-zero if any failed. Pass substrings to run a subset: `npm test -- calc join`. CI runs it on every pull request.
+
+### Lint
+
+`npm run lint:install` once (installs ESLint into `tools/lint`, kept apart from the app because typescript-eslint cannot use the TypeScript 7 compiler the app builds with), then `npm run lint`. Only real problems are errors (for example `react-hooks/rules-of-hooks`); `exhaustive-deps` and the stylistic rules are warnings. The config is `tools/lint/eslint.config.mjs`.
+
 Scripts that drive the built app (`npm run build` first) and save screenshots:
 
 | Script | What it does |
