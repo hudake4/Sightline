@@ -1,10 +1,12 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec, ColumnKind } from '../../../shared/types'
 import { compact, full, measureLabel } from './format'
-import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
+import { CHROME, type ChartColors } from './theme'
 
 export interface ChartContext {
   dark: boolean
+  /** The palette in use, already resolved for the light or dark surface. */
+  colors: ChartColors
   xKind?: ColumnKind
 }
 
@@ -16,9 +18,9 @@ interface Group {
 
 const ADDITIVE = new Set(['sum', 'count', 'countd'])
 
-function groups(rows: ChartRow[], dark: boolean): Group[] {
-  const palette = CATEGORICAL[dark ? 'dark' : 'light']
-  const chrome = CHROME[dark ? 'dark' : 'light']
+function groups(rows: ChartRow[], ctx: ChartContext): Group[] {
+  const palette = ctx.colors.categorical
+  const chrome = CHROME[ctx.dark ? 'dark' : 'light']
   const map = new Map<string, ChartRow[]>()
   for (const r of rows) {
     const k = r.c ?? ''
@@ -41,7 +43,7 @@ function base(spec: ChartSpec, ctx: ChartContext, seriesCount: number): EChartsO
   return {
     animationDuration: 250,
     textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: c.ink2 },
-    color: CATEGORICAL[ctx.dark ? 'dark' : 'light'],
+    color: ctx.colors.categorical,
     legend: seriesCount >= 2 ? { top: 0, type: 'scroll', icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: c.ink2 } } : { show: false },
     grid: { left: 8, right: 16, top: seriesCount >= 2 ? 36 : 16, bottom: 8, containLabel: true },
     tooltip: {
@@ -98,7 +100,7 @@ function crossAxis(ctx: ChartContext, kind: ColumnKind | undefined, name?: strin
 
 export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
-  const gs = groups(res.rows, ctx.dark)
+  const gs = groups(res.rows, ctx)
   const yName = measureLabel(spec)
   const opt = base(spec, ctx, gs.length)
   const ordered = ctx.xKind === 'numeric' || ctx.xKind === 'temporal' || !spec.x
@@ -222,7 +224,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
 
     case 'pie': {
       const sorted = [...res.rows].filter((r) => (r.y ?? 0) > 0).sort((a, b) => (b.y ?? 0) - (a.y ?? 0))
-      const palette = CATEGORICAL[ctx.dark ? 'dark' : 'light']
+      const palette = ctx.colors.categorical
       const top = sorted.slice(0, 7)
       const rest = sorted.slice(7).reduce((s, r) => s + (r.y ?? 0), 0)
       const data = top.map((r, i) => ({ name: key(r.x), value: r.y ?? 0, itemStyle: { color: palette[i] } }))
@@ -277,7 +279,7 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           itemHeight: 160,
           text: [compact(Math.max(...values, 0)), compact(Math.min(0, ...values))],
           textStyle: { color: chrome.muted },
-          inRange: { color: SEQUENTIAL[ctx.dark ? 'dark' : 'light'] }
+          inRange: { color: ctx.colors.sequential }
         },
         series: [{
           type: 'heatmap',

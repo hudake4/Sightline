@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
+import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ExploreView } from './components/ExploreView'
@@ -13,6 +14,7 @@ import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 import { defaultSpec, type DashItem, type Tab } from './lib/state'
+import { useThemeSync } from './lib/theme'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -49,6 +51,8 @@ export function App(): React.JSX.Element {
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
   const [joining, setJoining] = useState(false)
+  const [coloring, setColoring] = useState(false)
+  useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
 
@@ -370,6 +374,11 @@ export function App(): React.JSX.Element {
           onLocate={(u) => void reconnect(u)}
           onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
         />
+        <h3 className="side-title">Appearance</h3>
+        <ThemeSwitch />
+        <button className="btn block" onClick={() => setColoring(true)}>
+          Chart colors…
+        </button>
         <div className="side-foot muted small-text">CSV, TSV, Excel, Parquet, JSON</div>
       </aside>
 
@@ -458,6 +467,8 @@ export function App(): React.JSX.Element {
       )}
 
       {joining && <JoinDialog datasets={datasets} leftId={activeId} onCancel={() => setJoining(false)} onCreated={addJoined} />}
+
+      {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
 
       {dragging && (
         <div className="drop-overlay">

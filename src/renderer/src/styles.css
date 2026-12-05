@@ -22,8 +22,12 @@
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 }
 
+/* Theme: follows the system unless Settings pins it with <html data-theme="light|dark">.
+   The dark values appear twice because CSS cannot share a block between a media query and an attribute selector. */
+:root[data-theme='light'] { color-scheme: light; }
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --plane: #0d0d0d;
     --surface: #1a1a19;
     --raised: #222221;
@@ -42,6 +46,27 @@
     --bad-soft: #3a1c15;
     --warn-soft: #33270b;
   }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --plane: #0d0d0d;
+  --surface: #1a1a19;
+  --raised: #222221;
+  --ink: #f0efec;
+  --ink-2: #c3c2b7;
+  --line: #2c2c2a;
+  --axis: #383835;
+  --ring: rgba(255, 255, 255, 0.1);
+  --accent: #3987e5;
+  --accent-ink: #0b0b0b;
+  --accent-soft: #14283f;
+  --bar: #3987e5;
+  --good: #0ca30c;
+  --warn: #fab219;
+  --bad: #ec835a;
+  --bad-soft: #3a1c15;
+  --warn-soft: #33270b;
 }
 
 * { box-sizing: border-box; }

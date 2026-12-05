@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
 import { buildOption } from '../lib/chartOption'
 import { full, measureLabel } from '../lib/format'
-import { useDark } from '../lib/theme'
+import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
 
 export interface ChartPick {
   /** The clicked x value (category, bin start or date). */
@@ -30,6 +30,8 @@ interface Props {
 
 export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false }: Props): React.JSX.Element {
   const dark = useDark() && !paper
+  const appearance = useAppearance()
+  const colors = useMemo(() => resolveColors(appearance, dark ? 'dark' : 'light'), [appearance, dark])
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const pick = useRef(onPick)
@@ -99,7 +101,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     })
     const ro = new ResizeObserver(() => inst.resize())
     ro.observe(host.current)
-    if (handle) handle.current = { png: () => inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: dark ? '#1a1a19' : '#fcfcfb' }) }
+    if (handle) handle.current = { png: () => inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: CHROME[dark ? 'dark' : 'light'].surface }) }
     return () => {
       ro.disconnect()
       inst.dispose()
@@ -111,10 +113,10 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   useEffect(() => {
     if (view !== 'chart' || !chart.current || !result) return
-    const option = buildOption(spec, result, { dark, xKind })
+    const option = buildOption(spec, result, { dark, colors, xKind })
     chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
+  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
 
