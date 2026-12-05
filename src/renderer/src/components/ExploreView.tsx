@@ -22,16 +22,6 @@ interface Props {
   onCalcs: (fields: CalcField[], rename?: [string, string]) => Promise<Extract<CalcResult, { ok: false }> | null>
 }
 
-/** Show chart types that are still 'planned' (placeholders with live field wells): always in dev builds, else opt-in. */
-function previewCharts(): boolean {
-  if (import.meta.env.DEV) return true
-  try {
-    return localStorage.getItem('sightline.previewCharts') === '1'
-  } catch {
-    return false
-  }
-}
-
 const LEGACY_CHARTS: { type: LegacyChartType; label: string }[] = [
   { type: 'bar', label: 'Bar' },
   { type: 'line', label: 'Line' },
@@ -47,12 +37,12 @@ const LEGACY_CHARTS: { type: LegacyChartType; label: string }[] = [
   { type: 'calendar', label: 'Calendar' }
 ]
 
-/** The chart-type picker: the legacy types, then the extended ones that are ready (or previewed). */
+/** The chart-type picker: the legacy types, then the extended ones that are ready. */
 const CHARTS: { type: ChartType; label: string; planned?: boolean }[] = [
   ...LEGACY_CHARTS,
   ...EXTENDED_CHART_TYPES.map((t) => CHART_DEFS[t])
-    .filter((d) => d.status === 'ready' || previewCharts())
-    .map((d) => ({ type: d.type, label: d.label, planned: d.status !== 'ready' }))
+    .filter((d) => d.status === 'ready')
+    .map((d) => ({ type: d.type, label: d.label }))
 ]
 
 const SHELF_LABELS: Record<LegacyChartType, { x: string; y?: string; color?: string; size?: string }> = {

@@ -113,6 +113,10 @@ node --experimental-strip-types scripts/test-dash-layout.mts   # dashboard order
 node --experimental-strip-types scripts/test-shared-filters.mts
 node --experimental-strip-types scripts/test-flow.mts          # waterfall / funnel shaping and queries
 node --experimental-strip-types scripts/test-chart-wells.mts   # extended chart registries, field wells, multi-field query shapes
+node --experimental-strip-types scripts/test-sunburst-sankey.mts   # sunburst and Sankey queries and options
+node --experimental-strip-types scripts/test-kpi-radar.mts     # KPI cards and radar queries and options
+node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, parallel coordinates, scatter matrix
+node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
 ```
 
 Scripts that drive the built app (`npm run build` first) and save screenshots:
