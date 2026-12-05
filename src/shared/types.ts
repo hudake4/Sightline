@@ -312,10 +312,16 @@ export interface SightlineApi {
   openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string
   profile(datasetId: string): Promise<DatasetProfile>
-  chart(spec: ChartSpec): Promise<ChartResult>
+  /**
+   * With a `channel`, this request replaces the one still running on the same channel: that one is interrupted and
+   * rejects with a message containing SUPERSEDED_MARKER (see shared/queryChannel.ts), which callers should ignore.
+   */
+  chart(spec: ChartSpec, channel?: string): Promise<ChartResult>
+  /** Interrupts the request running on `channel`, e.g. when the view that asked for it goes away. */
+  cancelQueries(channel: string): void
   distinctValues(datasetId: string, field: string, limit: number): Promise<string[]>
   insights(datasetId: string): Promise<InsightReport>
-  drivers(spec: BreakdownSpec): Promise<DriverResult[]>
+  drivers(spec: BreakdownSpec, channel?: string): Promise<DriverResult[]>
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
   /** A sorted, searched page of rows for the Data tab, with the total number of matching rows. */
   dataPage(req: DataPageRequest): Promise<DataPageResult>

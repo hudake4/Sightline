@@ -88,10 +88,11 @@ A joined dataset is a snapshot taken when it was created, and an existing join c
 
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, `queryChannels.ts` (cancellable queries, below), and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
 - `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions.
+- **Cancellable queries.** The shared DuckDB connection runs one statement at a time, so a stale query used to make every newer one wait. A chart (and the "What drives it?" panel) now sends its requests on a channel of its own (`window.sightline.chart(spec, channel)`). A new request on a channel interrupts the previous one, which rejects with a `[superseded]` message that the UI ignores; the chart also cancels when it goes away. Such requests run on a connection borrowed from a small pool (not the shared one), so an interrupt never reaches other work. Requests without a channel behave as before. Insights, profiles, filter values and previews are not cancellable.
 - `scripts/`: sample data generators, the tests below, and the driver scripts.
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
@@ -118,6 +119,7 @@ node --experimental-strip-types scripts/test-sunburst-sankey.mts   # sunburst an
 node --experimental-strip-types scripts/test-kpi-radar.mts     # KPI cards and radar queries and options
 node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, parallel coordinates, scatter matrix
 node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
+node --experimental-strip-types scripts/test-query-cancel.mts  # stale chart queries are interrupted, not queued (builds a table of up to 60M rows)
 ```
 
 `npm test` runs all of them (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure and exits non-zero if any failed. Pass substrings to run a subset: `npm test -- calc join`. CI runs it on every pull request.
@@ -151,5 +153,6 @@ Releases are automated with release-please. Commits to `main` use conventional c
 - Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
 - A worksheet's chosen header row is not remembered; a reopened workspace uses the suggested header row.
 - Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
+- Only chart and drivers queries are cancelled when superseded. A running Insights analysis, profile or import still runs to the end, and anything on the shared connection waits for it.
 - The Windows builds are unsigned, and the portable exe registers no file associations. Each "Open with" starts a new window.
 - Packaging and the release workflow target Windows x64 only.

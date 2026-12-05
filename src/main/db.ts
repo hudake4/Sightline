@@ -30,6 +30,7 @@ import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
 import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
+import { currentLease, outsideLease, withChannel } from './queryChannels.ts'
 
 const MAX_COLOR_SERIES = 7
 const MAX_PROFILE_TOP = 8
@@ -41,13 +42,14 @@ export interface Dataset extends DatasetInfo {
   profile?: DatasetProfile
 }
 
+let instance: DuckDBInstance | null = null
 let connection: DuckDBConnection | null = null
 const datasets = new Map<string, Dataset>()
 let counter = 0
 
 async function conn(): Promise<DuckDBConnection> {
   if (!connection) {
-    const instance = await DuckDBInstance.create(':memory:')
+    instance = await DuckDBInstance.create(':memory:')
     connection = await instance.connect()
   }
   return connection
@@ -55,10 +57,23 @@ async function conn(): Promise<DuckDBConnection> {
 
 type Row = Record<string, unknown>
 
+/** Runs on the shared connection, or on the leased one when called inside `cancellable` (see queryChannels.ts). */
 export async function run(sql: string): Promise<Row[]> {
-  const c = await conn()
-  const reader = await c.runAndReadAll(sql)
-  return reader.getRowObjectsJson() as Row[]
+  const read = async (c: DuckDBConnection): Promise<Row[]> => (await c.runAndReadAll(sql)).getRowObjectsJson() as Row[]
+  const lease = currentLease()
+  return lease ? lease.exec(read) : read(await conn())
+}
+
+/**
+ * Runs `fn` (a chart, drivers) as the current request of `channel`: a newer call with the same channel interrupts this
+ * one, which then rejects with SupersededError. Its queries run on a connection of their own, so interrupting them
+ * cannot disturb other work.
+ */
+export function cancellable<T>(channel: string, fn: () => Promise<T>): Promise<T> {
+  return withChannel(channel, async () => {
+    await conn()
+    return instance!.connect()
+  }, fn)
 }
 
 export const num = (v: unknown): number | null => {
@@ -694,7 +709,8 @@ export async function drivers(spec: BreakdownSpec): Promise<DriverResult[]> {
   const sst = num(t.sst) ?? 0
   const grand = num(t.mean) ?? 0
   const results: DriverResult[] = []
-  const prof = await profile(spec.datasetId)
+  // The profile is the same for every request and cached, so it is not cancelled with this one.
+  const prof = await outsideLease(() => profile(spec.datasetId))
 
   for (const col of ds.columns) {
     if (col.kind !== 'text' && col.kind !== 'boolean') continue

@@ -8,6 +8,7 @@ import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData 
 import { defaultTable } from '../lib/charts/table'
 import { density, full, measureLabel } from '../lib/format'
 import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
+import { isSuperseded, useQueryChannel } from '../lib/queryChannel'
 
 export type { ChartPick }
 
@@ -42,9 +43,13 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   specRef.current = spec
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const channel = useQueryChannel('chart')
 
   // Opacity is cosmetic: changing it must redraw, not re-run (and re-sample) the query.
   const key = JSON.stringify({ ...spec, opacity: undefined })
+  // The spec `result` was computed for. While a newer spec is loading, the old result stays on screen but is never
+  // drawn (or tabulated) as if it belonged to the new spec.
+  const resultKey = useRef<string | null>(null)
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
   const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
@@ -55,29 +60,38 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   useEffect(() => {
     if (!ready) {
       setResult(null)
+      resultKey.current = null
       setError(null)
+      setLoading(false)
       onResult?.(null)
       return
     }
+    // Each run asks for its answer on this chart's channel, so the main process interrupts the previous (now stale)
+    // query instead of letting it run on, and the cleanup below does the same when the chart goes away.
     let cancelled = false
     setLoading(true)
     window.sightline
-      .chart(spec)
+      .chart(spec, channel)
       .then((r) => {
         if (cancelled) return
         setResult(r)
+        resultKey.current = key
         setError(null)
         onResult?.(r)
+        setLoading(false)
       })
       .catch((e: unknown) => {
-        if (cancelled) return
+        // A request replaced by a newer one is not a failure; the newer one owns the state from here on.
+        if (cancelled || isSuperseded(e)) return
         setResult(null)
+        resultKey.current = null
         setError(cleanError(e))
         onResult?.(null)
+        setLoading(false)
       })
-      .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
+      window.sightline.cancelQueries(channel)
     }
     // dataset.columns changes when calculated fields are edited, which can change results for the same spec.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,7 +149,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   }, [view, spec.chart, spec.color, dark])
 
   useEffect(() => {
-    if (view !== 'chart' || !chart.current || !result) return
+    if (view !== 'chart' || !chart.current || !result || resultKey.current !== key) return
     const option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
     chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -145,7 +159,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   return (
     <div className="chart-wrap">
-      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={result} dictionaries={dictionaries} />}
+      {view === 'chart' ? <div ref={host} className="chart-canvas" /> : <ResultTable spec={spec} result={resultKey.current === key ? result : null} dictionaries={dictionaries} />}
       {!ready && <div className="chart-msg">{prompt(spec)}</div>}
       {error && <div className="chart-msg error">{error}</div>}
       {empty && <div className="chart-msg">No rows match the current filters.</div>}
