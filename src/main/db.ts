@@ -58,6 +58,13 @@ export async function run(sql: string): Promise<Row[]> {
   return reader.getRowObjectsJson() as Row[]
 }
 
+/** Rows of a query in batches, so a large result is never held in memory at once (exports). Values come as JSON. */
+export async function* runStream(sql: string): AsyncGenerator<unknown[][]> {
+  const c = await conn()
+  const result = await c.stream(sql)
+  for await (const rows of result.yieldRowsJson()) yield rows as unknown[][]
+}
+
 export const num = (v: unknown): number | null => {
   if (v === null || v === undefined) return null
   const n = Number(v)
@@ -197,7 +204,7 @@ function binExpr(col: string, bin: TimeBin): string {
   return `strftime(date_trunc('${unit}', ${ident(col)}), '%Y-%m-%d')`
 }
 
-function where(ds: Dataset, filters: Filter[]): string {
+export function where(ds: Dataset, filters: Filter[]): string {
   const parts: string[] = []
   for (const f of filters) {
     const col = column(ds, f.field, 'filter')

@@ -23,7 +23,9 @@ const api: SightlineApi = {
   checkCalculatedField: (id, field, editing) => ipcRenderer.invoke('check-calc', id, field, editing),
   setCalculatedFields: (id, fields) => ipcRenderer.invoke('set-calcs', id, fields),
   joinPreview: (def) => ipcRenderer.invoke('join-preview', def),
-  createJoin: (def) => ipcRenderer.invoke('create-join', def)
+  createJoin: (def) => ipcRenderer.invoke('create-join', def),
+  exportTable: (table, format, name) => ipcRenderer.invoke('export-table', table, format, name),
+  exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

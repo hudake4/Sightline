@@ -34,8 +34,8 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 | --- | --- |
 | Data | First 200 rows of the dataset |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
-| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, bubble (third numeric field sets point size, with an opacity slider), histogram, density (smoothed distribution, optionally split by a field), pie, heatmap, waterfall, funnel, calendar heatmap (daily, one calendar per year); aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG export; calculated fields |
-| Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest |
+| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, bubble (third numeric field sets point size, with an opacity slider), histogram, density (smoothed distribution, optionally split by a field), pie, heatmap, waterfall, funnel, calendar heatmap (daily, one calendar per year); aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG, CSV and Excel export; calculated fields |
+| Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest; export the list to CSV |
 | Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
 The "What drives it?" panel in Explore ranks each category field by the share of variance in the chosen measure that it explains (eta squared), within the current filters.
@@ -86,12 +86,21 @@ A joined dataset is a snapshot taken when it was created, and an existing join c
 - **Dashboard filters.** A filter bar above the grid applies to every chart from the same file (or worksheet). A chart's own filter on the same field overrides the shared one, and a chart can opt out. Optionally, clicking a mark on one chart sets a dashboard filter that the others follow.
 - **PDF.** Export follows the on-screen layout in a light theme, does not split a card across pages, and prints the dashboard filters.
 
+### Exporting data
+
+- **Chart result.** In Explore, **Export ▾** next to Save PNG writes the current chart's result to CSV or Excel (`.xlsx`): the rows and headings of the Table view, so a code from *Text as numbers* is saved as its label ("Medium", "1.7 (≈ Medium)") and every column is named as in the table. The Table view lists the first 500 rows; the file has all of the result (a bar chart's top categories, a scatter plot's 5,000 sampled points). Numbers keep their full precision, trimmed to the 15 digits Excel holds.
+- **Data rows.** *Data rows as CSV / Excel* writes the active dataset's rows that pass the chart's current filters: the imported columns and your calculated fields, in their original types. The automatic *Text as numbers* columns are left out, as in the Data tab. CSV goes straight through DuckDB (`COPY ... TO`) and Excel is written row by row from a streamed query, so a large dataset is never held in memory at once (a million rows takes roughly ten seconds).
+- **Findings.** The Insights tab's **Export CSV** saves the listed findings (after the importance and type filters) with their title, type, importance, summary, the numbers behind them, the fields involved, examples and what to do next.
+- **Where files go.** The location always comes from the native save dialog: the page only says what to export and in which format, never where to write. Files are written under a temporary name and renamed when complete, so a failure (a read-only folder, a file open in Excel) leaves the old file untouched. Success and failure are shown under the chart header or the findings filters.
+- **CSV details.** UTF-8 with a byte order mark so Excel shows accents and non-Latin text correctly; fields containing commas, quotes or line breaks are quoted; a missing value is an empty field. Dates are `YYYY-MM-DD`.
+- **Excel details.** One sheet with a bold, frozen header row; numbers, dates and booleans keep their types. A sheet holds 1,048,576 rows, so a larger dataset is cut after 1,048,575 rows and the message says how many rows were written and that CSV has them all (the file is complete and opens normally). Text longer than Excel's 32,767-character cell limit is shortened and counted in the message, control characters Excel cannot store are removed, and dates before 1900 are kept as text.
+- **Spreadsheet formula injection.** A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return can run as a formula when a file is opened in Excel, LibreOffice or Sheets. In CSV, such **text** (including column headings) gets a leading apostrophe, so `=1+1` is saved as `'=1+1` and shown as text. Numbers, dates and booleans are never touched, so a negative number stays a number; the price is that a text value such as `-5` or `+1 555 0100` gains the apostrophe. In xlsx the same text is stored as a string cell, which Excel does not evaluate, so the value is kept exactly.
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, and `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs).
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs), and `exportData.ts` / `exportIpc.ts` (CSV and Excel export; the first knows nothing of Electron, the second asks where to save).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
-- `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified).
-- `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions.
+- `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified) and `insightExport.ts` (the findings as a table, and their labels).
+- `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions; `lib/resultTable.ts` builds the Table view's data, which both the view and the export use.
 - `scripts/`: sample data generators, the tests below, and the driver scripts.
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
@@ -117,6 +126,7 @@ node --experimental-strip-types scripts/test-sunburst-sankey.mts   # sunburst an
 node --experimental-strip-types scripts/test-kpi-radar.mts     # KPI cards and radar queries and options
 node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, parallel coordinates, scatter matrix
 node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
+node --experimental-strip-types scripts/test-export.mts        # CSV / xlsx export: quoting, filters, formula injection, round trips, Excel's row limit (EXPORT_BIG=1 adds a 1.1M-row run)
 ```
 
 Scripts that drive the built app (`npm run build` first) and save screenshots:
@@ -126,6 +136,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use their own profile and session folder under `<out>`, so your real session is left alone. |
 | `capture-plots.cjs <data> <out> chart,x,y[,agg[,bin]] ...` | Draws the given charts in Explore in light and dark and saves a screenshot of each. Uses its own profile and session. |
 | `capture-wells.cjs <data> <out> "Label[,field...]" ...` | Screenshots extended chart types (planned ones included) with the given fields added to their multi-field wells. See `docs/chart-types-design.md`. |
+| `capture-export.cjs <data> <out>` | The export menu, success, failure and cancelled-dialog messages, and the findings export, with the save dialog answered by a file in `<out>/files`. Uses its own profile. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
@@ -142,6 +153,7 @@ Releases are automated with release-please. Commits to `main` use conventional c
 
 - Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
 - A worksheet's chosen header row is not remembered; a reopened workspace uses the suggested header row.
+- Excel exports stop at Excel's 1,048,576-row sheet limit (CSV has no limit), and an exported chart result is what the chart returns (top categories, sampled points), not the underlying rows; use *Data rows* for those.
 - Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
 - The Windows builds are unsigned, and the portable exe registers no file associations. Each "Open with" starts a new window.
 - Packaging and the release workflow target Windows x64 only.
