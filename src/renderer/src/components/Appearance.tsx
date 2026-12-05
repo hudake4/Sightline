@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useId } from 'react'
+import { rovingKeyDown, useDialog } from '../lib/a11y'
 import { DEFAULT_APPEARANCE, PRESETS, SLOTS, resolveColors, setAppearance, useAppearance, useDark, type Mode } from '../lib/theme'
 import './sheet-picker.css'
 import './appearance.css'
@@ -13,9 +14,9 @@ const MODES: { id: Mode; label: string }[] = [
 export function ThemeSwitch(): React.JSX.Element {
   const { mode } = useAppearance()
   return (
-    <div className="segmented theme-switch" role="radiogroup" aria-label="Theme">
+    <div className="segmented theme-switch" role="radiogroup" aria-label="Theme" onKeyDown={(e) => rovingKeyDown(e, '[role=radio]', true)}>
       {MODES.map((m) => (
-        <button key={m.id} role="radio" aria-checked={mode === m.id} className={mode === m.id ? 'active' : ''} onClick={() => setAppearance({ mode: m.id })}>
+        <button key={m.id} role="radio" aria-checked={mode === m.id} tabIndex={mode === m.id ? 0 : -1} className={mode === m.id ? 'active' : ''} onClick={() => setAppearance({ mode: m.id })}>
           {m.label}
         </button>
       ))}
@@ -30,13 +31,10 @@ export function ChartColorsDialog({ onClose }: { onClose: () => void }): React.J
   const shown = resolveColors(appearance, scheme)
   const custom = appearance.palette === 'custom'
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const dialog = useDialog(onClose)
+  const titleId = useId()
+  // The radio group is one Tab stop: the chosen palette, or the first when a custom one is in use.
+  const tabStop = PRESETS.some((p) => p.id === appearance.palette) ? appearance.palette : PRESETS[0].id
 
   // Editing a swatch of a preset starts a custom palette from the colors on screen.
   const edit = (i: number, color: string): void => {
@@ -46,13 +44,13 @@ export function ChartColorsDialog({ onClose }: { onClose: () => void }): React.J
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal chart-colors" role="dialog" aria-modal="true" aria-label="Chart colors">
-        <h2>Chart colors</h2>
+      <div ref={dialog} className="modal chart-colors" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <h2 id={titleId}>Chart colors</h2>
         <p className="muted">The first color is used for single-series charts; split a chart by a field and the rest follow in order. Changes apply to every chart straight away.</p>
 
-        <div className="palette-list" role="radiogroup" aria-label="Palette">
+        <div className="palette-list" role="radiogroup" aria-label="Palette" onKeyDown={(e) => rovingKeyDown(e, '[role=radio]', true)}>
           {PRESETS.map((p) => (
-            <button key={p.id} role="radio" aria-checked={appearance.palette === p.id} className={`palette-card${appearance.palette === p.id ? ' selected' : ''}`} onClick={() => setAppearance({ palette: p.id })}>
+            <button key={p.id} role="radio" aria-checked={appearance.palette === p.id} tabIndex={p.id === tabStop ? 0 : -1} className={`palette-card${appearance.palette === p.id ? ' selected' : ''}`} onClick={() => setAppearance({ palette: p.id })}>
               <span className="palette-name">{p.name}</span>
               <span className="swatches" aria-hidden>
                 {p[scheme].map((c, i) => (

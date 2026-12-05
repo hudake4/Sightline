@@ -40,6 +40,54 @@ jobs:
       - name: Build
         run: npm run build
 
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Runs every Node-only script in scripts/ (see scripts/run-tests.mjs) and fails if any did.
+      - name: Test
+        run: npm test
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/lint/package-lock.json
+
+      # ESLint is installed separately from the app: typescript-eslint cannot use the
+      # TypeScript 7 native compiler the app builds with (see tools/lint/package.json).
+      - name: Install lint tooling
+        run: npm run lint:install
+
+      - name: Lint
+        run: npm run lint
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest

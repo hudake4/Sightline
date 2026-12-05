@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Agg, ChartSpec, DatasetInfo, DriverResult } from '../../../shared/types'
 import { AGG_LABEL, compact, percent } from '../lib/format'
+import { isSuperseded, useQueryChannel } from '../lib/queryChannel'
 
 interface Props {
   dataset: DatasetInfo
@@ -18,6 +19,7 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
   const [results, setResults] = useState<DriverResult[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
+  const channel = useQueryChannel('drivers')
 
   // Follow the chart's measure when the user changes it there.
   useEffect(() => {
@@ -39,18 +41,19 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
     setResults(null)
     setError(null)
     window.sightline
-      .drivers({ datasetId: dataset.id, measure, agg, filters: spec.filters })
+      .drivers({ datasetId: dataset.id, measure, agg, filters: spec.filters }, channel)
       .then((r) => !cancelled && (setResults(r), setOpen(r[0]?.dimension ?? null)))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => !cancelled && !isSuperseded(e) && setError(e instanceof Error ? e.message : String(e)))
     return () => {
       cancelled = true
+      window.sightline.cancelQueries(channel)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataset.id, dataset.columns, measure, agg, filterKey])
 
   if (numeric.length === 0) {
     return (
-      <aside className="drivers">
+      <aside className="drivers" aria-label="What drives it">
         <h3>What drives it?</h3>
         <p className="muted">This dataset has no numeric field to break down.</p>
       </aside>
@@ -60,7 +63,7 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
   const max = Math.max(0.01, ...(results ?? []).map((r) => r.explained))
 
   return (
-    <aside className="drivers">
+    <aside className="drivers" aria-label="What drives it">
       <h3>What drives it?</h3>
       <p className="muted small-text">
         Ranks each category field by how much of the variation in the measure it explains, within the current filters.
@@ -85,8 +88,16 @@ export function DriversPanel({ dataset, spec, onSplit, onDrill }: Props): React.
           </select>
         </label>
       </div>
-      {error && <div className="notice error">{error}</div>}
-      {!results && !error && <div className="muted pad">Analyzing…</div>}
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+      {!results && !error && (
+        <div className="muted pad" role="status">
+          Analyzing…
+        </div>
+      )}
       {results && results.length === 0 && <div className="muted pad">No category fields with 2–60 distinct values.</div>}
       <ul className="driver-list">
         {results?.map((r) => {

@@ -8,6 +8,9 @@ import type {
   ChartResult,
   ChartRow,
   ChartSpec,
+  DataPageRequest,
+  DataPageResult,
+  DataSort,
   ColumnInfo,
   ColumnKind,
   ColumnProfile,
@@ -27,6 +30,7 @@ import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
 import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
+import { currentLease, outsideLease, withChannel } from './queryChannels.ts'
 
 const MAX_COLOR_SERIES = 7
 const MAX_PROFILE_TOP = 8
@@ -38,13 +42,14 @@ export interface Dataset extends DatasetInfo {
   profile?: DatasetProfile
 }
 
+let instance: DuckDBInstance | null = null
 let connection: DuckDBConnection | null = null
 const datasets = new Map<string, Dataset>()
 let counter = 0
 
 async function conn(): Promise<DuckDBConnection> {
   if (!connection) {
-    const instance = await DuckDBInstance.create(':memory:')
+    instance = await DuckDBInstance.create(':memory:')
     connection = await instance.connect()
   }
   return connection
@@ -52,10 +57,30 @@ async function conn(): Promise<DuckDBConnection> {
 
 type Row = Record<string, unknown>
 
+/** Runs on the shared connection, or on the leased one when called inside `cancellable` (see queryChannels.ts). */
 export async function run(sql: string): Promise<Row[]> {
+  const read = async (c: DuckDBConnection): Promise<Row[]> => (await c.runAndReadAll(sql)).getRowObjectsJson() as Row[]
+  const lease = currentLease()
+  return lease ? lease.exec(read) : read(await conn())
+}
+
+/**
+ * Runs `fn` (a chart, drivers) as the current request of `channel`: a newer call with the same channel interrupts this
+ * one, which then rejects with SupersededError. Its queries run on a connection of their own, so interrupting them
+ * cannot disturb other work.
+ */
+export function cancellable<T>(channel: string, fn: () => Promise<T>): Promise<T> {
+  return withChannel(channel, async () => {
+    await conn()
+    return instance!.connect()
+  }, fn)
+}
+
+/** Rows of a query in batches, so a large result is never held in memory at once (exports). Values come as JSON. */
+export async function* runStream(sql: string): AsyncGenerator<unknown[][]> {
   const c = await conn()
-  const reader = await c.runAndReadAll(sql)
-  return reader.getRowObjectsJson() as Row[]
+  const result = await c.stream(sql)
+  for await (const rows of result.yieldRowsJson()) yield rows as unknown[][]
 }
 
 export const num = (v: unknown): number | null => {
@@ -197,7 +222,7 @@ function binExpr(col: string, bin: TimeBin): string {
   return `strftime(date_trunc('${unit}', ${ident(col)}), '%Y-%m-%d')`
 }
 
-function where(ds: Dataset, filters: Filter[]): string {
+export function where(ds: Dataset, filters: Filter[]): string {
   const parts: string[] = []
   for (const f of filters) {
     const col = column(ds, f.field, 'filter')
@@ -556,6 +581,47 @@ export async function preview(id: string, limit: number): Promise<PreviewRow[]> 
   return (await run(`SELECT *${except} FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
 }
 
+export const DATA_PAGE_DEFAULT = 100
+export const DATA_PAGE_MAX = 500
+export const DATA_SEARCH_MAX = 200
+
+/**
+ * One page of the Data tab: the rows (without the numeric codes of text columns), the number of rows that match the
+ * search, and the sort applied. Column names are checked against the dataset and quoted with `ident`; the search text
+ * is quoted with `lit` and compared with `contains`, so `%`, `_` and `\` in it are plain characters.
+ */
+export async function dataPage(req: DataPageRequest): Promise<DataPageResult> {
+  const ds = get(req.datasetId)
+  const cols = ds.columns.filter((c) => !c.coded)
+  const num0 = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : fallback)
+  const limit = Math.min(Math.max(num0(req.limit, DATA_PAGE_DEFAULT), 1), DATA_PAGE_MAX)
+  const offset = Math.max(num0(req.offset, 0), 0)
+
+  const needle = typeof req.search === 'string' ? req.search.trim().slice(0, DATA_SEARCH_MAX) : ''
+  const where = needle
+    ? `WHERE ${cols.map((c) => `contains(lower(CAST(${ident(c.name)} AS VARCHAR)), lower(${lit(needle)}))`).join(' OR ')}`
+    : ''
+
+  let order = ''
+  let sort: DataSort | null = null
+  if (req.sort) {
+    const col = cols.find((c) => c.name === req.sort?.column)
+    if (!col) throw new Error(`Unknown sort field "${req.sort.column}"`)
+    const dir = req.sort.dir === 'desc' ? 'DESC' : 'ASC'
+    sort = { column: col.name, dir: dir === 'DESC' ? 'desc' : 'asc' }
+    const key = col.kind === 'text' ? `lower(CAST(${ident(col.name)} AS VARCHAR))` : ident(col.name)
+    // Ties are broken by every column, so equal keys always come out in the same order and pages never overlap or skip.
+    const ties = cols.map((c) => `${ident(c.name)} ASC NULLS LAST`)
+    order = `ORDER BY ${key} ${dir} NULLS LAST, ${ties.join(', ')}`
+  }
+
+  const codes = ds.columns.filter((c) => c.coded).map((c) => ident(c.name))
+  const except = codes.length ? ` EXCLUDE (${codes.join(', ')})` : ''
+  const [t] = await run(`SELECT count(*)::DOUBLE n FROM ${ds.table} ${where}`)
+  const rows = (await run(`SELECT *${except} FROM ${ds.table} ${where} ${order} LIMIT ${limit} OFFSET ${offset}`)) as PreviewRow[]
+  return { rows, total: Number(t.n), offset, limit, sort, search: needle }
+}
+
 // ---------------------------------------------------------------------------
 // Profiling
 // ---------------------------------------------------------------------------
@@ -650,7 +716,8 @@ export async function drivers(spec: BreakdownSpec): Promise<DriverResult[]> {
   const sst = num(t.sst) ?? 0
   const grand = num(t.mean) ?? 0
   const results: DriverResult[] = []
-  const prof = await profile(spec.datasetId)
+  // The profile is the same for every request and cached, so it is not cancelled with this one.
+  const prof = await outsideLease(() => profile(spec.datasetId))
 
   for (const col of ds.columns) {
     if (col.kind !== 'text' && col.kind !== 'boolean') continue

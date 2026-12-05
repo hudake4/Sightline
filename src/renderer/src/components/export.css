@@ -1,0 +1,8 @@
+.export-menu { position: relative; }
+.export-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 270px; display: flex; flex-direction: column; padding: 4px; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.export-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; }
+.export-item:hover:not(:disabled), .export-item:focus-visible { background: var(--accent-soft); outline: none; }
+.export-item:disabled { opacity: 0.5; cursor: default; }
+.export-notice, .notice.warn.export-notice { margin: 0; overflow-wrap: anywhere; flex-direction: row; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.export-notice .link { margin-left: auto; }
+.insights-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

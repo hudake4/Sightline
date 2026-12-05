@@ -1,0 +1,14 @@
+﻿{
+    "name":  "@sightline/lint",
+    "version":  "0.0.0",
+    "private":  true,
+    "description":  "ESLint toolchain, installed separately from the app (npm ci --prefix tools/lint). It is its own package because typescript-eslint cannot use the TypeScript 7 native compiler the app builds with, so it needs its own TypeScript 6 for parsing.",
+    "devDependencies":  {
+                            "@eslint/js":  "10.0.1",
+                            "eslint":  "10.16.0",
+                            "eslint-plugin-react-hooks":  "7.1.1",
+                            "globals":  "17.15.0",
+                            "typescript":  "6.0.3",
+                            "typescript-eslint":  "8.74.0"
+                        }
+}

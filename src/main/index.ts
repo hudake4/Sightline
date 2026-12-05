@@ -7,8 +7,11 @@ import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
 import * as joins from './join'
+import { registerExportIpc } from './exportIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
+import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
+import type { DataPageRequest } from '../shared/types'
 
 const FILE_FILTERS = [
   { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
@@ -66,6 +69,7 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 
 function registerIpc(): void {
   registerWorkspaceIpc()
+  registerExportIpc()
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
     return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)
@@ -74,11 +78,18 @@ function registerIpc(): void {
   ipcMain.handle('open-paths', (_e, paths: string[]) => openPaths(paths))
   ipcMain.handle('open-sheets', (_e, path: string, choices: SheetChoice[]) => openSheets(path, choices))
   ipcMain.handle('profile', (_e, id: string) => db.profile(id))
-  ipcMain.handle('chart', (_e, spec: ChartSpec) => db.chart(spec))
+  // A request that names a channel replaces the one still running on it (see queryChannels.ts); without one it just runs.
+  const onChannel = <T>(e: IpcMainInvokeEvent, channel: unknown, fn: () => Promise<T>): Promise<T> =>
+    typeof channel === 'string' && channel ? db.cancellable(`${e.sender.id}:${channel}`, fn) : fn()
+  ipcMain.on('cancel-queries', (e, channel: unknown) => {
+    if (typeof channel === 'string') cancelChannel(`${e.sender.id}:${channel}`)
+  })
+  ipcMain.handle('chart', (e, spec: ChartSpec, channel?: string) => onChannel(e, channel, () => db.chart(spec)))
   ipcMain.handle('distinct-values', (_e, id: string, field: string, limit: number) => db.distinctValues(id, field, limit))
   ipcMain.handle('insights', (_e, id: string) => insights(id))
-  ipcMain.handle('drivers', (_e, spec: BreakdownSpec) => db.drivers(spec))
+  ipcMain.handle('drivers', (e, spec: BreakdownSpec, channel?: string) => onChannel(e, channel, () => db.drivers(spec)))
   ipcMain.handle('preview', (_e, id: string, limit: number) => db.preview(id, limit))
+  ipcMain.handle('data-page', (_e, req: DataPageRequest) => db.dataPage(req))
   ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
   ipcMain.handle('check-calc', (_e, id: string, field: CalcField, editing?: string) => checkCalculatedField(id, field, editing))
   ipcMain.handle('set-calcs', (_e, id: string, fields: CalcField[]) => setCalculatedFields(id, fields))

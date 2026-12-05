@@ -257,6 +257,31 @@ export interface BreakdownSpec {
 
 export type PreviewRow = Record<string, string | number | boolean | null>
 
+export interface DataSort {
+  column: string
+  dir: 'asc' | 'desc'
+}
+
+/** One page of the Data tab. `limit` defaults to 100 and is capped at 500; `search` matches any shown column, ignoring case. */
+export interface DataPageRequest {
+  datasetId: string
+  offset: number
+  limit?: number
+  sort?: DataSort | null
+  search?: string
+}
+
+export interface DataPageResult {
+  rows: PreviewRow[]
+  /** Rows matching the search (all rows without one), not just this page. */
+  total: number
+  offset: number
+  limit: number
+  sort: DataSort | null
+  /** The search as applied (trimmed). */
+  search: string
+}
+
 /** A calculated field definition; plain data so it can be saved with a workspace. */
 export interface CalcField {
   name: string
@@ -279,6 +304,30 @@ export type CalcCheck =
 
 export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error: string; field: string }
 
+/** File formats of the data exports. */
+export type ExportFormat = 'csv' | 'xlsx'
+
+/** A table to export: what the Table view of a chart (or the Insights list) shows. Cells are plain values. */
+export interface ExportTable {
+  columns: { label: string; numeric?: boolean }[]
+  rows: (string | number | boolean | null)[][]
+}
+
+/** How an export ended. The file name always comes from the save dialog; `canceled` means the user closed it. */
+export type ExportResult =
+  | {
+      status: 'saved'
+      file: string
+      /** Data rows written (not counting the header). */
+      rows: number
+      /** Rows the data has in all, when fewer were written (Excel's row limit). */
+      totalRows?: number
+      /** Things the user should know about the file: truncated rows, shortened cells... */
+      notes: string[]
+    }
+  | { status: 'canceled' }
+  | { status: 'failed'; error: string }
+
 export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
@@ -287,11 +336,19 @@ export interface SightlineApi {
   openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string
   profile(datasetId: string): Promise<DatasetProfile>
-  chart(spec: ChartSpec): Promise<ChartResult>
+  /**
+   * With a `channel`, this request replaces the one still running on the same channel: that one is interrupted and
+   * rejects with a message containing SUPERSEDED_MARKER (see shared/queryChannel.ts), which callers should ignore.
+   */
+  chart(spec: ChartSpec, channel?: string): Promise<ChartResult>
+  /** Interrupts the request running on `channel`, e.g. when the view that asked for it goes away. */
+  cancelQueries(channel: string): void
   distinctValues(datasetId: string, field: string, limit: number): Promise<string[]>
   insights(datasetId: string): Promise<InsightReport>
-  drivers(spec: BreakdownSpec): Promise<DriverResult[]>
+  drivers(spec: BreakdownSpec, channel?: string): Promise<DriverResult[]>
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
+  /** A sorted, searched page of rows for the Data tab, with the total number of matching rows. */
+  dataPage(req: DataPageRequest): Promise<DataPageResult>
   exportPdf(defaultName: string): Promise<string | null>
   closeDataset(datasetId: string): Promise<void>
   /** Opens a workspace file, or asks for one when `file` is omitted. Loads its datasets. */
@@ -309,5 +366,9 @@ export interface SightlineApi {
   setCalculatedFields(datasetId: string, fields: CalcField[]): Promise<CalcResult>
   joinPreview(def: JoinDef): Promise<JoinPreview>
   createJoin(def: JoinDef): Promise<DatasetInfo>
+  /** Saves a table (a chart's Table view, the findings list) after asking where; `defaultName` has no extension. */
+  exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
+  /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */
+  exportDataset(datasetId: string, filters: Filter[], format: ExportFormat, defaultName: string): Promise<ExportResult>
 }
 
