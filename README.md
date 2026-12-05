@@ -26,6 +26,8 @@ npm run dist       # build the Windows installer and portable exe into release/
 
 Open a file from the app, drop one onto the window, or pass it on the command line (`npm run dev -- path\to\data.csv`). Try `sample-data/retail-orders.csv` (regenerate with `node scripts/make-sample-data.mjs`) and `sample-data/products.csv` (regenerate with `node scripts/make-join-sample.mjs`), which joins to it on `product`.
 
+For a larger real-world file, try the Chicago crimes export from the City of Chicago data portal (about 211k rows, 22 columns). It is too big to commit, so keep it outside the repo. `node scripts/smoke-crimes.mts <path>` (or set `SIGHTLINE_EXAMPLE_CSV`) imports, profiles and charts it as a quick check, and the capture scripts take any file as their `<data-file>` argument.
+
 If the app exits immediately with `Cannot read properties of undefined (reading 'whenReady')`, your shell has `ELECTRON_RUN_AS_NODE` set; clear it with `Remove-Item Env:ELECTRON_RUN_AS_NODE`.
 
 ## What it does
