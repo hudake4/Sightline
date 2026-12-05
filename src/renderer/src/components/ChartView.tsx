@@ -136,8 +136,16 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   useEffect(() => {
     if (view !== 'chart' || !chart.current || !result) return
-    const option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
-    chart.current.setOption(paper ? { ...option, animation: false } : option, true)
+    // A renderer or ECharts that throws is reported like a failed query, so the rest of the card stays usable.
+    try {
+      const option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
+      chart.current.setOption(paper ? { ...option, animation: false } : option, true)
+      setError(null)
+    } catch (e) {
+      console.error('Could not draw the chart', e)
+      chart.current.clear()
+      setError(`This chart couldn’t be drawn: ${cleanError(e)}`)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
 

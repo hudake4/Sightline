@@ -10,6 +10,7 @@ import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
+import { ErrorBoundary } from './ErrorBoundary'
 import { FilterBar } from './FilterBar'
 
 interface Props {
@@ -325,7 +326,9 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
               Pin to dashboard
             </button>
           </header>
-          <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), dataset.id, dataset.columns, view]}>
+            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+          </ErrorBoundary>
           {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
           {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}
           {def?.hint && def.status === 'ready' && <p className="hint">{def.hint}</p>}

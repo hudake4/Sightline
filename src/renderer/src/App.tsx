@@ -4,6 +4,7 @@ import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { ExploreView } from './components/ExploreView'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
@@ -416,44 +417,46 @@ export function App(): React.JSX.Element {
         )}
 
         <div className="content">
-          {tab === 'dashboard' ? (
-            <DashboardView
-              pins={pins}
-              datasets={datasets}
-              onChange={setPins}
-              sharedFilters={sharedFilters}
-              onSharedFilters={setSharedFilters}
-              onOpenFiles={() => void openDialog()}
-              onRecreateJoin={(def) => void recreateJoin(def)}
-            />
-          ) : !active ? (
-            <Welcome onOpen={() => void openDialog()} />
-          ) : tab === 'data' ? (
-            <DataView dataset={active} />
-          ) : tab === 'profile' ? (
-            <ProfileView
-              dataset={active}
-              onExplore={(c) => {
-                setSpec({
-                  ...defaultSpec(active),
-                  ...(c.kind === 'numeric' ? { chart: 'histogram', x: c.name, y: undefined } : { chart: 'bar', x: c.name, y: undefined, agg: 'count' }),
-                  datasetId: active.id
-                })
-                setTab('explore')
-              }}
-            />
-          ) : tab === 'explore' && specs[active.id] ? (
-            <ExploreView
-              dataset={active}
-              spec={specs[active.id]}
-              setSpec={setSpec}
-              onPin={pin}
-              calcs={calcs[active.id] ?? []}
-              onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
-            />
-          ) : (
-            <InsightsView dataset={active} onOpen={openInsight} />
-          )}
+          <ErrorBoundary title="This tab couldn’t be shown" resetKey={[tab, activeId]}>
+            {tab === 'dashboard' ? (
+              <DashboardView
+                pins={pins}
+                datasets={datasets}
+                onChange={setPins}
+                sharedFilters={sharedFilters}
+                onSharedFilters={setSharedFilters}
+                onOpenFiles={() => void openDialog()}
+                onRecreateJoin={(def) => void recreateJoin(def)}
+              />
+            ) : !active ? (
+              <Welcome onOpen={() => void openDialog()} />
+            ) : tab === 'data' ? (
+              <DataView dataset={active} />
+            ) : tab === 'profile' ? (
+              <ProfileView
+                dataset={active}
+                onExplore={(c) => {
+                  setSpec({
+                    ...defaultSpec(active),
+                    ...(c.kind === 'numeric' ? { chart: 'histogram', x: c.name, y: undefined } : { chart: 'bar', x: c.name, y: undefined, agg: 'count' }),
+                    datasetId: active.id
+                  })
+                  setTab('explore')
+                }}
+              />
+            ) : tab === 'explore' && specs[active.id] ? (
+              <ExploreView
+                dataset={active}
+                spec={specs[active.id]}
+                setSpec={setSpec}
+                onPin={pin}
+                calcs={calcs[active.id] ?? []}
+                onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
+              />
+            ) : (
+              <InsightsView dataset={active} onOpen={openInsight} />
+            )}
+          </ErrorBoundary>
         </div>
       </main>
 
