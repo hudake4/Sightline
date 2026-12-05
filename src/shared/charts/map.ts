@@ -22,7 +22,7 @@ export const map: ChartDef = {
   timeBin: false,
   drill: true,
   prompt: 'Choose a country or state field, or a latitude and longitude pair.',
-  hint: 'Regions match by name or ISO / postal code; values that match no region are counted under the map and listed in the Table view. Scroll to zoom, drag to pan.',
+  hint: 'Regions match by name or ISO / postal code (US states, DC and territories included); values that match no region are counted under the map and listed in the Table view. Latitude / longitude points are placed anywhere in the world, with US state borders drawn. Scroll to zoom, drag to pan.',
   truncatedNote: ' · largest 5,000 locations shown',
   title: (spec) => {
     const value = !spec.y || spec.agg === 'count' ? 'Count of records' : `${AGG_TITLE[spec.agg]} of ${spec.y}`

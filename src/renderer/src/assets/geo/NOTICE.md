@@ -5,6 +5,7 @@
 
 - `ne_50m_admin_0_countries`: countries and territories (Antarctica is left out)
 - `ne_50m_admin_1_states_provinces_lakes`: the 50 US states and the District of Columbia
+- the five inhabited US territories (Puerto Rico, US Virgin Islands, Guam, Northern Mariana Islands, American Samoa) come from the countries file and are added to `us-states.json`
 
 Source: <https://www.naturalearthdata.com/>, files taken from <https://github.com/nvkelso/natural-earth-vector>
 (tag `v5.1.2`, `geojson/`).

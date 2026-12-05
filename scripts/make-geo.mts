@@ -7,7 +7,7 @@
 // data: this script only reads properties and coordinates from them.
 // Writes:
 //   src/renderer/src/assets/geo/world.json      countries (Antarctica left out), simplified, coordinates rounded
-//   src/renderer/src/assets/geo/us-states.json  the 50 states and DC, simplified
+//   src/renderer/src/assets/geo/us-states.json  the 50 states, DC and the 5 inhabited territories, simplified
 //   src/shared/geo/regions.ts                    each feature's name and the other names and codes that mean it
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -247,7 +247,7 @@ const STATE_EXTRA: Record<string, string[]> = {
 }
 const states = (JSON.parse(readFileSync(statesPath, 'utf8')) as { features: Feature[] }).features.filter((f) => f.properties.iso_a2 === 'US')
 if (states.length !== 51) throw new Error(`expected 50 states and DC, got ${states.length}`)
-const usEntries: Entry[] = states.map((f) => {
+const stateEntries: Entry[] = states.map((f) => {
   const p = f.properties
   const postal = String(p.postal)
   return {
@@ -261,12 +261,24 @@ const usEntries: Entry[] = states.map((f) => {
     ]
   }
 })
+// The inhabited US territories join the states on the US map (Natural Earth draws them as countries, so they come from
+// the countries file, under the same names as on the world map). The renderer insets them below the lower 48.
+const TERRITORIES = ['PRI', 'VIR', 'GUM', 'MNP', 'ASM']
+const territoryIdx = TERRITORIES.map((a3) => {
+  const at = countries.findIndex((f) => f.properties.ADM0_A3 === a3)
+  if (at < 0) throw new Error(`US territory ${a3} is not a feature`)
+  return at
+})
+const usEntries: Entry[] = [...stateEntries, ...territoryIdx.map((i) => worldEntries[i])]
 const US_TOL = 0.02
-const us = states.map((f, i) => ({
-  type: 'Feature',
-  properties: { name: usEntries[i].name },
-  geometry: simplifyGeometry(f.properties.postal === 'AK' ? shiftEast(f.geometry) : f.geometry, US_TOL, 2)
-}))
+const us = [
+  ...states.map((f, i) => ({
+    type: 'Feature',
+    properties: { name: stateEntries[i].name },
+    geometry: simplifyGeometry(f.properties.postal === 'AK' ? shiftEast(f.geometry) : f.geometry, US_TOL, 2)
+  })),
+  ...territoryIdx.map((i) => ({ type: 'Feature', properties: { name: worldEntries[i].name }, geometry: simplifyGeometry(countries[i].geometry, US_TOL, 3) }))
+]
 
 // --- Write -------------------------------------------------------------------------------------------------------------
 
@@ -287,7 +299,7 @@ export const WORLD_REGIONS: readonly (readonly string[])[] = [
 ${table(resolve(worldEntries, 'world'))}
 ]
 
-/** The 50 US states and the District of Columbia. */
+/** The 50 US states, the District of Columbia and the inhabited territories (Puerto Rico, US Virgin Islands, Guam, Northern Mariana Islands, American Samoa). */
 export const US_STATES: readonly (readonly string[])[] = [
 ${table(resolve(usEntries, 'us'))}
 ]

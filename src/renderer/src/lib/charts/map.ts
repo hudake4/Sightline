@@ -13,21 +13,33 @@ import { compact, full, measureLabel } from '../format.ts'
 import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
 
-export type MapScope = 'world' | 'us'
+/** 'world' and 'us' are the bundled boundaries; 'points' is the base map under latitude / longitude points (see `pointsBase`). */
+export type MapScope = 'world' | 'us' | 'points'
+type BundledScope = Exclude<MapScope, 'points'>
 
 /** The names the maps are registered under with ECharts. */
-export const MAP_NAMES: Record<MapScope, string> = { world: 'sightline-world', us: 'sightline-us-states' }
+export const MAP_NAMES: Record<MapScope, string> = { world: 'sightline-world', us: 'sightline-us-states', points: 'sightline-world-with-states' }
 
 /**
  * Alaska (shrunk) and Hawaii (enlarged, so its islands stay visible) as insets below the lower 48, in lon/lat units.
  * `top` is the inset's lower latitude edge (it extends north from there by width / aspect), so both insets must end
  * below the southern edge of Arizona/New Mexico (31.3°N) and clear of Texas' Big Bend: Alaska spans ~25–31°N,
  * Hawaii ~25–29.6°N over -113…-105.5°E.
+ * The territories sit in a row below them (19–25°N, west of the Gulf coast, over empty Mexico), each enlarged so it
+ * stays visible: American Samoa, Guam, the Northern Mariana Islands, the US Virgin Islands, Puerto Rico.
  */
 const US_INSETS = {
   Alaska: { left: -131, top: 25, width: 15 },
-  Hawaii: { left: -113, top: 25, width: 7.5 }
+  Hawaii: { left: -113, top: 25, width: 7.5 },
+  'American Samoa': { left: -112, top: 19, width: 2.4 },
+  Guam: { left: -108, top: 19, width: 1.6 },
+  'Northern Mariana Islands': { left: -104.5, top: 19, width: 0.9 },
+  'United States Virgin Islands': { left: -101.5, top: 19, width: 1.5 },
+  'Puerto Rico': { left: -98, top: 19, width: 6 }
 }
+
+/** The US map's territories: the world map already draws them as countries, so the points' base map takes them from there. */
+const US_TERRITORIES = new Set(['American Samoa', 'Guam', 'Northern Mariana Islands', 'United States Virgin Islands', 'Puerto Rico'])
 
 /** Notes under the map leave this much room at the bottom. */
 const NOTE_LINE = 16
@@ -37,19 +49,59 @@ const NOTE_LINE = 16
 const registered = new Set<MapScope>()
 const loading = new Map<MapScope, Promise<void>>()
 
+interface GeoFeature {
+  properties: { name: string }
+  geometry: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] }
+}
+interface GeoCollection {
+  type: 'FeatureCollection'
+  features: GeoFeature[]
+}
+const sources: Partial<Record<BundledScope, GeoCollection>> = {}
+
+/**
+ * The base map under latitude / longitude points: the world's countries with the United States drawn as its 50 states
+ * and DC (so US cities sit among their states), in true positions (no insets). Territories are already countries on the
+ * world map. Alaska's western Aleutians are stored east of the date line as longitudes below -180 (so the state draws
+ * in one piece on the choropleth); here they go back to their real side.
+ */
+function pointsBase(world: GeoCollection, us: GeoCollection): GeoCollection {
+  const home = (ring: number[][]): number[][] => (ring.some(([x]) => x < -180) ? ring.map(([x, y]) => [x + 360, y]) : ring)
+  const states = us.features
+    .filter((f) => !US_TERRITORIES.has(f.properties.name))
+    .map((f): GeoFeature => ({
+      // 'Georgia' is a state and a country: the prefix keeps every name unique.
+      properties: { name: `US: ${f.properties.name}` },
+      geometry:
+        f.geometry.type === 'Polygon'
+          ? { type: 'Polygon', coordinates: f.geometry.coordinates.map(home) }
+          : { type: 'MultiPolygon', coordinates: f.geometry.coordinates.map((poly) => poly.map(home)) }
+    }))
+  return { type: 'FeatureCollection', features: [...world.features.filter((f) => f.properties.name !== 'United States'), ...states] }
+}
+
 /** Registers a map's GeoJSON with ECharts (done by `loadMap`; tests call it with the file's contents). */
-export function registerGeo(scope: MapScope, geoJson: object): void {
-  // Insets are only for the choropleth's own map; points use the world map, so they land where they belong.
+export function registerGeo(scope: BundledScope, geoJson: object): void {
+  // Insets are only for the choropleth's own map; points use their own base map, so they land where they belong.
   echarts.registerMap(MAP_NAMES[scope], geoJson as never, scope === 'us' ? US_INSETS : undefined)
   registered.add(scope)
+  sources[scope] = geoJson as GeoCollection
+  if (sources.world && sources.us) {
+    echarts.registerMap(MAP_NAMES.points, pointsBase(sources.world, sources.us) as never)
+    registered.add('points')
+  }
 }
 
 /** Loads and registers a map's boundaries once; later calls share the same promise. */
 export function loadMap(scope: MapScope): Promise<void> {
   let p = loading.get(scope)
   if (!p) {
-    const raw = scope === 'us' ? import('../../assets/geo/us-states.json?raw') : import('../../assets/geo/world.json?raw')
-    p = raw.then((m) => registerGeo(scope, JSON.parse(m.default) as object))
+    // The points' base map is built from both boundary files, as the second of them registers.
+    if (scope === 'points') p = Promise.all([loadMap('world'), loadMap('us')]).then(() => undefined)
+    else {
+      const raw = scope === 'us' ? import('../../assets/geo/us-states.json?raw') : import('../../assets/geo/world.json?raw')
+      p = raw.then((m) => registerGeo(scope, JSON.parse(m.default) as object))
+    }
     // A failed load (it should not happen: the file is bundled) can be retried by the next draw.
     p.catch(() => loading.delete(scope))
     loading.set(scope, p)
@@ -221,7 +273,7 @@ export function pointBounds(rows: ChartRow[]): [[number, number], [number, numbe
 }
 
 function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
-  if (!registered.has('world')) return waitFor('world', spec, res, ctx)
+  if (!registered.has('points')) return waitFor('points', spec, res, ctx)
   const theme = ctx.dark ? 'dark' : 'light'
   const c = CHROME[theme]
   const rows = res.rows.filter((r) => r.v && r.v[0] !== null && r.v[1] !== null)
@@ -247,7 +299,7 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
       }
     },
     geo: {
-      map: MAP_NAMES.world,
+      map: MAP_NAMES.points,
       roam: true,
       scaleLimit: { min: 0.5, max: 80 },
       boundingCoords: pointBounds(rows),
