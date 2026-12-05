@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import * as db from './db'
 import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
+import { insights } from './insights'
 import * as joins from './join'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
@@ -75,7 +76,7 @@ function registerIpc(): void {
   ipcMain.handle('profile', (_e, id: string) => db.profile(id))
   ipcMain.handle('chart', (_e, spec: ChartSpec) => db.chart(spec))
   ipcMain.handle('distinct-values', (_e, id: string, field: string, limit: number) => db.distinctValues(id, field, limit))
-  ipcMain.handle('insights', (_e, id: string) => db.insights(id))
+  ipcMain.handle('insights', (_e, id: string) => insights(id))
   ipcMain.handle('drivers', (_e, spec: BreakdownSpec) => db.drivers(spec))
   ipcMain.handle('preview', (_e, id: string, limit: number) => db.preview(id, limit))
   ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
