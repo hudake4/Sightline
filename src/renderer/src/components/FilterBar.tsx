@@ -63,7 +63,7 @@ export function FilterBar({ dataset, filters, onChange }: Props): React.JSX.Elem
   )
 }
 
-/** onClose(true) when the editor was dismissed from the keyboard or its own buttons (focus goes back to the button that opened it); alse when the user clicked elsewhere. */
+/** onClose(true) when the editor was dismissed from the keyboard or its own buttons (focus goes back to the button that opened it); false when the user clicked elsewhere. */
 function FilterEditor({ dataset, onApply, onClose }: { dataset: DatasetInfo; onApply: (f: Filter) => void; onClose: (refocus: boolean) => void }): React.JSX.Element {
   const [field, setField] = useState(dataset.columns[0]?.name ?? '')
   const col = dataset.columns.find((c) => c.name === field)

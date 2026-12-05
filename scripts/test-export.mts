@@ -209,6 +209,8 @@ await test('table CSV: quoting, nulls, empty strings, formulas and a short row',
 })
 
 await test('table: binary rounding noise from sums is trimmed to 15 significant digits', async () => {
+  // The over-precise literal is the point: it checks that the export trims to 15 significant digits.
+  // eslint-disable-next-line no-loss-of-precision
   await ex.exportTableFile(out('noise.csv'), 'csv', { columns: [{ label: 'v' }], rows: [[113023.03999999992], [0.1 + 0.2], [123456789.123456789], [-1e-7]] })
   assert.deepEqual((await readCsv(out('noise.csv'))).map((r) => r.v), ['113023.04', '0.3', '123456789.123457', '-1e-7'])
 })
