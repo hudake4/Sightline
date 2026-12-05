@@ -9,6 +9,7 @@ import { insights } from './insights'
 import * as joins from './join'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
+import type { DataPageRequest } from '../shared/types'
 
 const FILE_FILTERS = [
   { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
@@ -79,6 +80,7 @@ function registerIpc(): void {
   ipcMain.handle('insights', (_e, id: string) => insights(id))
   ipcMain.handle('drivers', (_e, spec: BreakdownSpec) => db.drivers(spec))
   ipcMain.handle('preview', (_e, id: string, limit: number) => db.preview(id, limit))
+  ipcMain.handle('data-page', (_e, req: DataPageRequest) => db.dataPage(req))
   ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
   ipcMain.handle('check-calc', (_e, id: string, field: CalcField, editing?: string) => checkCalculatedField(id, field, editing))
   ipcMain.handle('set-calcs', (_e, id: string, fields: CalcField[]) => setCalculatedFields(id, fields))

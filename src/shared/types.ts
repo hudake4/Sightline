@@ -257,6 +257,31 @@ export interface BreakdownSpec {
 
 export type PreviewRow = Record<string, string | number | boolean | null>
 
+export interface DataSort {
+  column: string
+  dir: 'asc' | 'desc'
+}
+
+/** One page of the Data tab. `limit` defaults to 100 and is capped at 500; `search` matches any shown column, ignoring case. */
+export interface DataPageRequest {
+  datasetId: string
+  offset: number
+  limit?: number
+  sort?: DataSort | null
+  search?: string
+}
+
+export interface DataPageResult {
+  rows: PreviewRow[]
+  /** Rows matching the search (all rows without one), not just this page. */
+  total: number
+  offset: number
+  limit: number
+  sort: DataSort | null
+  /** The search as applied (trimmed). */
+  search: string
+}
+
 /** A calculated field definition; plain data so it can be saved with a workspace. */
 export interface CalcField {
   name: string
@@ -292,6 +317,8 @@ export interface SightlineApi {
   insights(datasetId: string): Promise<InsightReport>
   drivers(spec: BreakdownSpec): Promise<DriverResult[]>
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
+  /** A sorted, searched page of rows for the Data tab, with the total number of matching rows. */
+  dataPage(req: DataPageRequest): Promise<DataPageResult>
   exportPdf(defaultName: string): Promise<string | null>
   closeDataset(datasetId: string): Promise<void>
   /** Opens a workspace file, or asks for one when `file` is omitted. Loads its datasets. */

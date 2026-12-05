@@ -8,6 +8,9 @@ import type {
   ChartResult,
   ChartRow,
   ChartSpec,
+  DataPageRequest,
+  DataPageResult,
+  DataSort,
   ColumnInfo,
   ColumnKind,
   ColumnProfile,
@@ -554,6 +557,47 @@ export async function preview(id: string, limit: number): Promise<PreviewRow[]> 
   const codes = ds.columns.filter((c) => c.coded).map((c) => ident(c.name))
   const except = codes.length ? ` EXCLUDE (${codes.join(', ')})` : ''
   return (await run(`SELECT *${except} FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
+}
+
+export const DATA_PAGE_DEFAULT = 100
+export const DATA_PAGE_MAX = 500
+export const DATA_SEARCH_MAX = 200
+
+/**
+ * One page of the Data tab: the rows (without the numeric codes of text columns), the number of rows that match the
+ * search, and the sort applied. Column names are checked against the dataset and quoted with `ident`; the search text
+ * is quoted with `lit` and compared with `contains`, so `%`, `_` and `\` in it are plain characters.
+ */
+export async function dataPage(req: DataPageRequest): Promise<DataPageResult> {
+  const ds = get(req.datasetId)
+  const cols = ds.columns.filter((c) => !c.coded)
+  const num0 = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : fallback)
+  const limit = Math.min(Math.max(num0(req.limit, DATA_PAGE_DEFAULT), 1), DATA_PAGE_MAX)
+  const offset = Math.max(num0(req.offset, 0), 0)
+
+  const needle = typeof req.search === 'string' ? req.search.trim().slice(0, DATA_SEARCH_MAX) : ''
+  const where = needle
+    ? `WHERE ${cols.map((c) => `contains(lower(CAST(${ident(c.name)} AS VARCHAR)), lower(${lit(needle)}))`).join(' OR ')}`
+    : ''
+
+  let order = ''
+  let sort: DataSort | null = null
+  if (req.sort) {
+    const col = cols.find((c) => c.name === req.sort?.column)
+    if (!col) throw new Error(`Unknown sort field "${req.sort.column}"`)
+    const dir = req.sort.dir === 'desc' ? 'DESC' : 'ASC'
+    sort = { column: col.name, dir: dir === 'DESC' ? 'desc' : 'asc' }
+    const key = col.kind === 'text' ? `lower(CAST(${ident(col.name)} AS VARCHAR))` : ident(col.name)
+    // Ties are broken by every column, so equal keys always come out in the same order and pages never overlap or skip.
+    const ties = cols.map((c) => `${ident(c.name)} ASC NULLS LAST`)
+    order = `ORDER BY ${key} ${dir} NULLS LAST, ${ties.join(', ')}`
+  }
+
+  const codes = ds.columns.filter((c) => c.coded).map((c) => ident(c.name))
+  const except = codes.length ? ` EXCLUDE (${codes.join(', ')})` : ''
+  const [t] = await run(`SELECT count(*)::DOUBLE n FROM ${ds.table} ${where}`)
+  const rows = (await run(`SELECT *${except} FROM ${ds.table} ${where} ${order} LIMIT ${limit} OFFSET ${offset}`)) as PreviewRow[]
+  return { rows, total: Number(t.n), offset, limit, sort, search: needle }
 }
 
 // ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ const api: SightlineApi = {
   insights: (id) => ipcRenderer.invoke('insights', id),
   drivers: (spec) => ipcRenderer.invoke('drivers', spec),
   preview: (id, limit) => ipcRenderer.invoke('preview', id, limit),
+  dataPage: (req) => ipcRenderer.invoke('data-page', req),
   exportPdf: (name) => ipcRenderer.invoke('export-pdf', name),
   closeDataset: (id) => ipcRenderer.invoke('close-dataset', id),
   workspaceOpen: (file) => ipcRenderer.invoke('workspace-open', file),
