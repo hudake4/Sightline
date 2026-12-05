@@ -2,7 +2,7 @@
 // tree, sums the parents and draws ECharts' 'sunburst' series.
 import type { EChartsOption } from 'echarts'
 import type { ChartRow } from '../../../../shared/types.ts'
-import { escapeHtml, messageOption, rampColor } from '../chartKit.ts'
+import { countLeftOut, escapeHtml, leftOutNote, messageOption, rampColor } from '../chartKit.ts'
 import { full, measureLabel, percent } from '../format.ts'
 import { CATEGORICAL, CHROME } from '../theme.ts'
 import type { ChartRenderer } from './types.ts'
@@ -89,6 +89,7 @@ export const renderer: ChartRenderer = {
 
     const unit = measureLabel(spec)
     return {
+      graphic: leftOutNote(countLeftOut(res.rows), chrome.muted),
       animationDuration: 250,
       textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: chrome.ink2 },
       tooltip: {

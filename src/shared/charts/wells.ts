@@ -11,7 +11,8 @@ export function wellFields(spec: Pick<ChartSpec, TopLevelWell | 'wells'>, id: st
     const v = spec[id]
     return v ? [v] : []
   }
-  return spec.wells?.[id] ?? []
+  // Own keys only: 'toString' or 'constructor' from a saved file must not resolve to something inherited.
+  return spec.wells && Object.prototype.hasOwnProperty.call(spec.wells, id) ? spec.wells[id] : []
 }
 
 /** A copy of `spec` with a well's fields replaced; an empty list clears the well. */
@@ -90,6 +91,7 @@ export function mapWells(wells: ChartSpec['wells'], fn: (field: string) => strin
   if (!wells) return undefined
   const out: Record<string, string[]> = {}
   for (const [id, fields] of Object.entries(wells)) {
+    if (id === '__proto__') continue // from a hostile saved file: assigning it would swap the object's prototype
     const mapped = fields.map(fn).filter((f): f is string => f !== undefined)
     if (mapped.length > 0) out[id] = mapped
   }

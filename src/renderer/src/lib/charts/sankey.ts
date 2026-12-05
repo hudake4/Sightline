@@ -2,7 +2,7 @@
 // pair of path values is a link, and links between the same two nodes add up. ECharts' 'sankey' series draws it.
 import type { EChartsOption } from 'echarts'
 import type { ChartRow } from '../../../../shared/types.ts'
-import { escapeHtml, messageOption } from '../chartKit.ts'
+import { countLeftOut, escapeHtml, leftOutNote, messageOption } from '../chartKit.ts'
 import { full, measureLabel, percent } from '../format.ts'
 import { CATEGORICAL, CHROME } from '../theme.ts'
 import type { ChartRenderer } from './types.ts'
@@ -77,6 +77,7 @@ export const renderer: ChartRenderer = {
     }
 
     return {
+      graphic: leftOutNote(countLeftOut(res.rows), chrome.muted),
       animationDuration: 250,
       textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: chrome.ink2 },
       tooltip: {

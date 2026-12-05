@@ -61,19 +61,22 @@ export interface ScopeChoice {
  * 'GA'...) and 'Georgia' resolve by what the rest of the column looks like.
  */
 export function chooseScope(values: { value: string; n: number }[]): ScopeChoice {
-  const choices = GEO_SCOPES.map((scope) => {
-    const matches = new Map<string, string>()
-    let matchedRows = 0
-    let unmatchedRows = 0
-    for (const { value, n } of values) {
-      const hit = matchRegion(value, scope)
-      if (hit) {
-        matches.set(value, hit)
-        matchedRows += n
-      } else unmatchedRows += n
-    }
-    return { scope, matches, matchedRows, unmatchedRows }
-  })
+  const choices = GEO_SCOPES.map((scope) => matchOn(values, scope))
   return choices.reduce((best, c) => (c.matchedRows > best.matchedRows ? c : best))
+}
+
+/** Matches a field's values against one given map. Used to keep the map chosen from the whole column when a filter narrows the rows. */
+export function matchOn(values: { value: string; n: number }[], scope: GeoScope): ScopeChoice {
+  const matches = new Map<string, string>()
+  let matchedRows = 0
+  let unmatchedRows = 0
+  for (const { value, n } of values) {
+    const hit = matchRegion(value, scope)
+    if (hit) {
+      matches.set(value, hit)
+      matchedRows += n
+    } else unmatchedRows += n
+  }
+  return { scope, matches, matchedRows, unmatchedRows }
 }
 

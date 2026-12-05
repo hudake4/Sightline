@@ -8,7 +8,7 @@
 // Points: one row per distinct location { x: null, y, v: [lat, lon] }, largest first, up to MAX_POINTS.
 // `stats` says what was left out (see MapStats), so the chart can report it instead of dropping data silently.
 import type { ChartResult, ChartRow, ColumnInfo } from '../../shared/types.ts'
-import { chooseScope } from '../../shared/geo/match.ts'
+import { chooseScope, matchOn } from '../../shared/geo/match.ts'
 import type { ChartQuery, QueryContext } from './types.ts'
 
 /** Most distinct region values matched; a field with more is not a list of regions (the rest count as unmatched). */
@@ -53,7 +53,12 @@ async function choropleth(ctx: QueryContext, col: ColumnInfo): Promise<ChartResu
     `SELECT ${text} v, count(*)::DOUBLE n FROM ${ctx.ds.table} ${and(ctx.where, `NOT ${blank}`)} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${MAX_REGION_VALUES}`
   )
   const values = distinct.map((r) => ({ value: String(r.v), n: Number(r.n) }))
-  const choice = chooseScope(values)
+  // The map is chosen from the whole column, not the filtered rows: a filter (or a click that drills into 'CA') must
+  // never swap the US map for the world one because the codes that are left are shared by both.
+  const everyValue = ctx.where
+    ? (await run(`SELECT ${text} v, count(*)::DOUBLE n FROM ${ctx.ds.table} WHERE NOT ${blank} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${MAX_REGION_VALUES}`)).map((r) => ({ value: String(r.v), n: Number(r.n) }))
+    : values
+  const choice = matchOn(values, chooseScope(everyValue).scope)
   const stats: MapStats = { scope: choice.scope === 'us' ? 1 : 0, regions: 0, unmatchedValues: 0, unmatchedRows: 0, blankRows: Number(counts.blank), coded: col.coded ? 1 : 0 }
   if (values.length === 0) throw new Error(`"${col.name}" is empty in every row${ctx.where ? ' that passes the filters' : ''}`)
   if (choice.matches.size === 0) {

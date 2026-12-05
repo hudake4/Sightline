@@ -15,7 +15,8 @@ export function normalizeRegion(value: string): string {
     .trim()
   s = s.replace(/^the /, '')
   // Abbreviations Natural Earth and common data sets use for the same words.
-  s = s.replace(/\bsaint\b/g, 'st').replace(/\bislands\b/g, 'is').replace(/\bisland\b/g, 'is')
+  // Only inside a longer name: a lone 'Islands' or 'Saint' must not turn into 'is' / 'st', which are country codes.
+  if (s.includes(' ')) s = s.replace(/\bsaint\b/g, 'st').replace(/\bislands\b/g, 'is').replace(/\bisland\b/g, 'is')
   return s
 }
 

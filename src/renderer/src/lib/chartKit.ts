@@ -135,6 +135,18 @@ export function rampColor(ramp: string[], pos: number): string {
   return `#${a.map((v, k) => Math.round(v + (b[k] - v) * t).toString(16).padStart(2, '0')).join('')}`
 }
 
+/** How many path rows a sized-by-value chart cannot draw (null, non-finite, zero or negative sizes). */
+export function countLeftOut(rows: ChartRow[]): number {
+  return rows.filter((r) => !!r.path && (r.y === null || !Number.isFinite(r.y) || r.y <= 0)).length
+}
+
+/** A small muted note at the bottom-left saying some rows could not be drawn; undefined when none were left out. */
+export function leftOutNote(count: number, fill: string): Record<string, unknown> | undefined {
+  if (count <= 0) return undefined
+  const text = `${count.toLocaleString('en-US')} ${count === 1 ? 'path has' : 'paths have'} a zero or negative value and ${count === 1 ? 'is' : 'are'} not drawn, so totals here exclude ${count === 1 ? 'it' : 'them'}.`
+  return { type: 'text', left: 8, bottom: 2, silent: true, style: { text, fill, fontSize: 11 } }
+}
+
 /** A centred line of muted text in place of a chart (e.g. a chart type that is not built yet). */
 export function messageOption(ctx: ChartContext, text: string): EChartsOption {
   const c = CHROME[ctx.dark ? 'dark' : 'light']

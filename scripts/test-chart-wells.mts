@@ -119,6 +119,12 @@ assert.deepEqual(saved?.options, { period: 'year', n: 3, on: true }, 'options ke
 assert.equal(sanitizeSpec({ ...legacy, wells: 'junk', options: [1] })?.wells, undefined)
 assert.equal(sanitizeSpec({ ...legacy, wells: 'junk', options: [1] })?.options, undefined)
 for (const t of EXPECTED) assert.equal(sanitizeSpec({ chart: t, filters: [] })?.chart, t, `${t} specs load`)
+// A hostile saved file: '__proto__' / inherited names as well ids must not reach the sanitised spec's prototype or resolve to inherited values.
+const hostile = sanitizeSpec(JSON.parse('{"chart":"sunburst","filters":[],"wells":{"__proto__":["a"],"constructor":["b"],"levels":["region"]}}'))
+assert.ok(hostile, 'a spec with hostile well ids still loads')
+assert.equal(Object.getPrototypeOf(hostile.wells ?? {}), Object.prototype, "'__proto__' does not become the wells' prototype")
+assert.deepEqual(wellFields({ wells: { levels: ['region'] } }, 'toString'), [], 'inherited names are not wells')
+assert.deepEqual(wellFields(hostile, 'levels'), ['region'])
 const rec = reconcileSpec({ ...legacy, chart: 'radar', wells: { measures: ['sales', 'gone', 'profit'], other: ['gone'] } } as never, [{ name: 'region' }, { name: 'sales' }, { name: 'profit' }])
 assert.deepEqual([(rec.spec as ChartSpec).wells, rec.dropped], [{ measures: ['sales', 'profit'] }, ['gone']])
 const ds = { id: 'ds', name: 'd', path: 'd.csv', rowCount: 0, columns: [...cols, { name: 'margin', type: 'DOUBLE', kind: 'numeric' as const }] }

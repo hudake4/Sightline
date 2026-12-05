@@ -128,6 +128,13 @@ for (const dark of [false, true]) {
 const light = sunburst.option(spec('sunburst', ['region', 'segment']), sres, { dark: false })
 const dark = sunburst.option(spec('sunburst', ['region', 'segment']), sres, { dark: true })
 assert.notDeepEqual(light, dark, 'light and dark differ')
+// Rows that cannot be drawn (zero or negative sizes) are counted in a note instead of vanishing silently.
+const withNegatives = { ...sres, rows: [...sres.rows, { x: null, path: ['West', 'Loss'], y: -5 }, { x: null, path: ['East', 'Loss'], y: 0 }] }
+for (const r of [sunburst, sankey]) {
+  const noteOf = (res: typeof sres) => (r.option(spec(r === sunburst ? 'sunburst' : 'sankey', ['region', 'segment']), res, { dark: false }) as { graphic?: { style: { text: string } } }).graphic
+  assert.equal(noteOf(sres), undefined, 'no note when every row is drawn')
+  assert.match(noteOf(withNegatives)!.style.text, /^2 paths have a zero or negative value/)
+}
 // Folded Other is muted in the theme's own grey.
 const folded = await db.chart(spec('sunburst', ['product', 'category'], { limit: 3 }))
 const foldedOpt = sunburst.option(spec('sunburst', ['product', 'category']), folded, { dark: false }) as { series: { data: { name: string; itemStyle: { color: string } }[] }[] }
