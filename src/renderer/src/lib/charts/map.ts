@@ -18,10 +18,15 @@ export type MapScope = 'world' | 'us'
 /** The names the maps are registered under with ECharts. */
 export const MAP_NAMES: Record<MapScope, string> = { world: 'sightline-world', us: 'sightline-us-states' }
 
-/** Alaska (shrunk) and Hawaii (enlarged, so its islands stay visible) as insets below the lower 48, in lon/lat units. */
+/**
+ * Alaska (shrunk) and Hawaii (enlarged, so its islands stay visible) as insets below the lower 48, in lon/lat units.
+ * `top` is the inset's lower latitude edge (it extends north from there by width / aspect), so both insets must end
+ * below the southern edge of Arizona/New Mexico (31.3°N) and clear of Texas' Big Bend: Alaska spans ~25–31°N,
+ * Hawaii ~25–29.6°N over -113…-105.5°E.
+ */
 const US_INSETS = {
   Alaska: { left: -131, top: 25, width: 15 },
-  Hawaii: { left: -112, top: 27.5, width: 8 }
+  Hawaii: { left: -113, top: 25, width: 7.5 }
 }
 
 /** Notes under the map leave this much room at the bottom. */
@@ -173,6 +178,11 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
         type: 'map',
         map: MAP_NAMES[scope],
         roam: true,
+        // With all four edges set, ECharts stretches the map to fill the box (squashing it on a wide chart) unless told to
+        // keep its proportions. The boundaries are plain lon/lat, where a degree of longitude is cos(lat) ≈ 0.8 as long as
+        // a degree of latitude across the lower 48, hence the aspect scale (ECharts' default is 0.75).
+        preserveAspect: 'contain',
+        ...(scope === 'us' ? { aspectScale: 0.8 } : {}),
         scaleLimit: { min: 0.8, max: 40 },
         top: 12,
         bottom: 40 + lines.length * NOTE_LINE,
