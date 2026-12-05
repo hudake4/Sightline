@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { codeOf } from '../../../shared/codes'
 import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
 import { BUBBLE_OPACITY } from '../lib/chartOption'
+import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
@@ -29,7 +30,8 @@ const CHARTS: { type: ChartType; label: string }[] = [
   { type: 'pie', label: 'Pie' },
   { type: 'heatmap', label: 'Heatmap' },
   { type: 'waterfall', label: 'Waterfall' },
-  { type: 'funnel', label: 'Funnel' }
+  { type: 'funnel', label: 'Funnel' },
+  { type: 'calendar', label: 'Calendar' }
 ]
 
 const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string; size?: string }> = {
@@ -43,7 +45,8 @@ const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string; s
   pie: { x: 'Slices', y: 'Size · measure' },
   heatmap: { x: 'Columns', y: 'Cell value', color: 'Rows' },
   waterfall: { x: 'Steps · category or time', y: 'Change · measure' },
-  funnel: { x: 'Stages', y: 'Size · measure' }
+  funnel: { x: 'Stages', y: 'Size · measure' },
+  calendar: { x: 'Days · date', y: 'Day value · measure' }
 }
 
 const BINS: TimeBin[] = ['year', 'quarter', 'month', 'week', 'day']
@@ -69,8 +72,18 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   }
   if (next.chart === 'pie') next.color = undefined
   if (next.chart === 'waterfall' || next.chart === 'funnel') next.color = undefined
+  if (next.chart === 'calendar') {
+    if (kind(next.x) !== 'temporal') next.x = undefined
+    next.color = undefined
+  }
   if (kind(next.y) !== 'numeric' && next.agg !== 'count' && next.agg !== 'countd') next.y = undefined
   return next
+}
+
+/** Choosing the calendar picks the first date field for X when the current one is not a date. */
+function calendarDate(chart: ChartType, spec: ChartSpec, ds: DatasetInfo): Partial<ChartSpec> {
+  if (chart !== 'calendar' || ds.columns.some((c) => c.name === spec.x && c.kind === 'temporal')) return {}
+  return { x: ds.columns.find((c) => c.kind === 'temporal')?.name }
 }
 
 export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onCalcs }: Props): React.JSX.Element {
@@ -86,7 +99,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const xCol = dataset.columns.find((c) => c.name === spec.x)
   const numericAgg = spec.y ? spec.agg : 'count'
   const showAgg = !['scatter', 'bubble', 'histogram', 'density'].includes(spec.chart)
-  const showBin = xCol?.kind === 'temporal' && showAgg
+  // A calendar is always daily, so it has no time bin to choose.
+  const showBin = xCol?.kind === 'temporal' && showAgg && spec.chart !== 'calendar'
   const labels = SHELF_LABELS[spec.chart]
 
   const addFilter = (f: Filter): void => update({ filters: [...spec.filters.filter((x) => !(x.field === f.field && x.op === f.op)), f] })
@@ -99,7 +113,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
     if (spec.chart === 'histogram' && typeof p.x === 'number' && spec.x) {
       fresh.push({ field: spec.x, op: 'range', min: p.x, max: p.x2 })
     } else if (spec.x && xCol) {
-      const bin = xCol.kind === 'temporal' ? (spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
+      // A calendar cell is always one day, whatever the time bin says.
+      const bin = xCol.kind === 'temporal' ? (spec.chart === 'calendar' ? 'day' : spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
       const value = asFilterValue(xCol, String(p.x))
       if (value !== null) fresh.push({ field: spec.x, op: 'in', values: [value], bin })
     }
@@ -124,7 +139,13 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const codes = useMemo(() => dataset.columns.filter((c) => c.coded), [dataset])
 
   const xAllowed = (c: ColumnInfo): boolean =>
-    ['scatter', 'bubble'].includes(spec.chart) ? c.kind === 'numeric' : ['histogram', 'density'].includes(spec.chart) ? c.kind === 'numeric' && !c.coded : true
+    ['scatter', 'bubble'].includes(spec.chart)
+      ? c.kind === 'numeric'
+      : ['histogram', 'density'].includes(spec.chart)
+        ? c.kind === 'numeric' && !c.coded
+        : spec.chart === 'calendar'
+          ? c.kind === 'temporal'
+          : true
   const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
   const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric' || !!c.coded
 
@@ -174,7 +195,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
       <section className="canvas">
         <div className="chart-types" role="tablist" aria-label="Chart type">
           {CHARTS.map((c) => (
-            <button key={c.type} role="tab" aria-selected={spec.chart === c.type} className={spec.chart === c.type ? 'active' : ''} onClick={() => update({ chart: c.type })}>
+            <button key={c.type} role="tab" aria-selected={spec.chart === c.type} className={spec.chart === c.type ? 'active' : ''} onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset) })}>
               {c.label}
             </button>
           ))}
@@ -234,7 +255,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             {result && (
               <span className="muted small-text" aria-live="polite">
                 {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
-                {result.truncated && (spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
+                {result.truncated && (spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'calendar' ? ` · latest ${CALENDAR_MAX_YEARS} years shown` : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
@@ -266,7 +287,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
         <DriversPanel
           dataset={dataset}
           spec={spec}
-          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' || spec.chart === 'waterfall' || spec.chart === 'funnel' ? { chart: 'bar' as const } : {}) })}
+          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' || spec.chart === 'waterfall' || spec.chart === 'funnel' || spec.chart === 'calendar' ? { chart: 'bar' as const } : {}) })}
           onDrill={(field, value) => addFilter({ field, op: 'in', values: [value] })}
         />
       )}

@@ -70,7 +70,8 @@ export function pickFilters(spec: Pick<ChartSpec, 'chart' | 'x' | 'color' | 'tim
   if (spec.chart === 'histogram' && typeof pick.x === 'number' && spec.x) {
     out.push({ field: spec.x, op: 'range', min: pick.x, max: pick.x2 })
   } else if (spec.x && xCol) {
-    const bin = xCol.kind === 'temporal' ? (spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
+    // A calendar cell is always one day, whatever the time bin says.
+    const bin = xCol.kind === 'temporal' ? (spec.chart === 'calendar' ? 'day' : spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
     const v = value(xCol, String(pick.x))
     if (v !== null) out.push({ field: spec.x, op: 'in', values: [v], bin })
   }

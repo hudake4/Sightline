@@ -1,6 +1,7 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec, ColumnKind } from '../../../shared/types'
 import { codeText } from '../../../shared/codes'
+import { calendarSlots, dayYear, formatDay } from '../../../shared/calendar'
 import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
 import { compact, density, full, measureLabel, percent } from './format'
 import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
@@ -515,6 +516,57 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           data: res.rows.map((r) => [xs.indexOf(key(r.x)), ys.indexOf(key(r.c)), r.y ?? 0]),
           itemStyle: { borderColor: chrome.surface, borderWidth: 2, borderRadius: 3 }
         }]
+      }
+    }
+
+    case 'calendar': {
+      // One calendar per year, stacked, all shaded on the same scale so years can be compared.
+      const days = res.rows.filter((r) => r.y !== null && dayYear(r.x) !== null)
+      const years = [...new Set(days.map((r) => dayYear(r.x) as number))].sort((a, b) => a - b)
+      const slots = calendarSlots(years.length)
+      const values = days.map((r) => r.y as number)
+      return {
+        ...opt,
+        legend: { show: false },
+        tooltip: { ...opt.tooltip, trigger: 'item', formatter: (p: unknown) => {
+          const { value } = p as { value: [string, number] }
+          return `${formatDay(value[0])}<br/><b>${full(value[1])}</b>`
+        } },
+        visualMap: {
+          min: Math.min(0, ...values),
+          max: Math.max(1, ...values),
+          orient: 'horizontal',
+          left: 'center',
+          bottom: 4,
+          calculable: false,
+          itemWidth: 12,
+          itemHeight: 160,
+          text: [compact(Math.max(...values, 0)), compact(Math.min(0, ...values))],
+          textStyle: { color: chrome.muted },
+          inRange: { color: SEQUENTIAL[ctx.dark ? 'dark' : 'light'] }
+        },
+        calendar: years.map((year, i) => ({
+          range: String(year),
+          left: 62,
+          right: 16,
+          top: `${slots[i].top}%`,
+          height: `${slots[i].height}%`,
+          cellSize: ['auto', 'auto'],
+          orient: 'horizontal',
+          itemStyle: { color: chrome.grid, borderColor: chrome.surface, borderWidth: 2 },
+          splitLine: { lineStyle: { color: chrome.axis, width: 1 } },
+          yearLabel: { show: true, position: 'left', margin: 38, fontSize: 13, color: chrome.ink2, fontWeight: 600 },
+          monthLabel: { color: chrome.muted, nameMap: 'en', margin: 6 },
+          dayLabel: { color: chrome.muted, firstDay: 0, nameMap: ['', 'Mon', '', 'Wed', '', 'Fri', ''], margin: 8, fontSize: 10 }
+        })),
+        series: years.map((year, i) => ({
+          type: 'heatmap' as const,
+          name: yName,
+          coordinateSystem: 'calendar',
+          calendarIndex: i,
+          data: days.filter((r) => dayYear(r.x) === year).map((r) => [r.x, r.y]),
+          itemStyle: { borderRadius: 2 }
+        }))
       }
     }
   }

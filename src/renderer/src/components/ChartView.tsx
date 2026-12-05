@@ -102,6 +102,11 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
         if (d.seriesName === 'Total' && spec.chart === 'waterfall') return
         if (d.name === 'Other' && resultRef.current?.truncated) return
       }
+      if (spec.chart === 'calendar') {
+        const v = d.value as [string, number]
+        pick.current?.({ x: v[0] })
+        return
+      }
       if (d.name !== undefined) pick.current?.({ x: d.name, series })
     })
     const ro = new ResizeObserver(() => inst.resize())
@@ -204,6 +209,8 @@ function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
     case 'waterfall':
     case 'funnel':
       return has(spec.x)
+    case 'calendar':
+      return ds.columns.some((c) => c.name === spec.x && c.kind === 'temporal')
     default:
       return true
   }
@@ -225,6 +232,8 @@ function prompt(spec: ChartSpec): string {
       return 'Choose a category or date field for the steps.'
     case 'funnel':
       return 'Choose a field for the stages.'
+    case 'calendar':
+      return 'Choose a date field for X to see its days.'
     default:
       return ''
   }
