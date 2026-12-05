@@ -1,3 +1,4 @@
+import { codeOf } from '../../../shared/codes.ts'
 import type { ChartSpec, ColumnInfo, DatasetInfo, Filter } from '../../../shared/types'
 
 /** Dashboard-level filters, keyed by `sharedKey` (like pins, so they outlive the in-memory dataset id). */
@@ -57,20 +58,30 @@ export interface MarkPick {
   x?: string | number
   x2?: number
   series?: string
+  /** Filters the chart worked out itself (an extended chart's `pick`, e.g. a Sankey link); used as they are. */
+  filters?: Filter[]
 }
 
 /** Filters that selecting a mark implies, the same ones Explore's click-to-drill creates. */
 export function pickFilters(spec: Pick<ChartSpec, 'chart' | 'x' | 'color' | 'timeBin'>, columns: ColumnInfo[], pick: MarkPick): Filter[] {
-  if (spec.chart === 'scatter' || pick.x === undefined) return []
+  if (pick.filters) return pick.filters
+  if (spec.chart === 'scatter' || spec.chart === 'bubble' || spec.chart === 'density' || pick.x === undefined) return []
   const out: Filter[] = []
   const xCol = columns.find((c) => c.name === spec.x)
+  // Charts name a code by its label; a filter on the code field carries the code itself.
+  const value = (col: ColumnInfo | undefined, label: string): string | null => (col?.coded ? codeOf(col.coded.labels, label) : label)
   if (spec.chart === 'histogram' && typeof pick.x === 'number' && spec.x) {
     out.push({ field: spec.x, op: 'range', min: pick.x, max: pick.x2 })
   } else if (spec.x && xCol) {
-    const bin = xCol.kind === 'temporal' ? (spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
-    out.push({ field: spec.x, op: 'in', values: [String(pick.x)], bin })
+    // A calendar cell is always one day, whatever the time bin says.
+    const bin = xCol.kind === 'temporal' ? (spec.chart === 'calendar' ? 'day' : spec.timeBin === 'none' ? 'month' : spec.timeBin) : undefined
+    const v = value(xCol, String(pick.x))
+    if (v !== null) out.push({ field: spec.x, op: 'in', values: [v], bin })
   }
-  if (spec.color && pick.series && pick.series !== 'Other') out.push({ field: spec.color, op: 'in', values: [pick.series] })
+  if (spec.color && pick.series && pick.series !== 'Other') {
+    const v = value(columns.find((c) => c.name === spec.color), pick.series)
+    if (v !== null) out.push({ field: spec.color, op: 'in', values: [v] })
+  }
   return out
 }
 

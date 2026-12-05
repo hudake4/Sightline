@@ -68,7 +68,7 @@ await ok('drops broken entries with warnings but keeps the rest', () => {
       { id: 'd1', source: { kind: 'file', path: 'dup.csv' } }, // duplicate id
       { source: { kind: 'file', path: 'x.csv' } }, // no id
       { id: 'd3', source: { kind: 'file' } }, // file source without a path
-      { id: 'd4', source: { kind: 'file', path: 'b.csv' }, spec: { chart: 'sunburst' } } // bad chart, entry survives
+      { id: 'd4', source: { kind: 'file', path: 'b.csv' }, spec: { chart: 'treemap' } } // bad chart, entry survives
     ],
     pins: [
       ...good.pins,
@@ -92,6 +92,15 @@ await ok('repairs cosmetic spec problems', () => {
   assert.equal(s.limit, 30)
   assert.equal(s.x, undefined)
   assert.deepEqual(s.filters, [{ field: 'a', op: 'in', values: ['1', '2'] }])
+})
+
+await ok('waterfall and funnel specs are accepted', () => {
+  for (const chart of ['waterfall', 'funnel']) assert.equal(ws.sanitizeSpec({ ...spec, chart })?.chart, chart)
+})
+
+await ok('a calendar spec survives sanitizing unchanged', () => {
+  const cal = { chart: 'calendar', x: 'order_date', y: 'sales', timeBin: 'month', agg: 'sum', filters: [{ field: 'order_date', op: 'in', values: ['2022-03-04'], bin: 'day' }], limit: 30 }
+  assert.deepEqual(ws.sanitizeSpec({ ...cal, datasetId: 'x' }), cal)
 })
 
 await ok('reconcileSpec drops fields and filters for missing columns', () => {

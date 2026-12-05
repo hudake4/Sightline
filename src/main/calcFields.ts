@@ -1,6 +1,7 @@
+import { MAX_CODES, orderLabels } from '../shared/codes.ts'
 import type { CalcCheck, CalcField, CalcResult, ColumnInfo, DatasetInfo } from '../shared/types'
-import { CalcError, checkName, compile } from './calc'
-import { get, ident, kindOf, run, type Dataset } from './db'
+import { CalcError, checkName, compile } from './calc.ts'
+import { get, ident, kindOf, lit, run, type Dataset } from './db.ts'
 
 // Calculated fields are materialised as a view over the imported table:
 //   CREATE VIEW t_1_calc AS SELECT * FROM (SELECT *, <expr2> AS b FROM (SELECT *, <expr1> AS a FROM t_1))
@@ -9,6 +10,9 @@ import { get, ident, kindOf, run, type Dataset } from './db'
 // a field can use the ones defined before it without its SQL being copied into theirs.
 // DuckDB cannot add generated columns with ALTER TABLE, and copying values into a real column would
 // go stale and need rewriting on every edit; a view keeps the imported table untouched.
+//
+// The numeric codes of text columns (encodeText) are the first layers of the same view, so calculated
+// fields can use them too. They are derived from the data on every import, so workspaces do not save them.
 
 const MAX_FIELDS = 100
 const PREVIEW_ROWS = 8
@@ -17,9 +21,16 @@ interface Compiled extends CalcField {
   sql: string
 }
 
+/** A code layer: `name` holds the position (1-based) of the row's `source` value in `labels`. */
+interface Coded extends Compiled {
+  source: string
+  labels: string[]
+}
+
 interface State {
   base: string
   baseColumns: ColumnInfo[]
+  coded: Coded[]
   fields: Compiled[]
 }
 
@@ -28,11 +39,23 @@ const states = new WeakMap<Dataset, State>()
 function state(ds: Dataset): State {
   let st = states.get(ds)
   if (!st) {
-    st = { base: ds.table, baseColumns: ds.columns, fields: [] }
+    st = { base: ds.table, baseColumns: ds.columns, coded: [], fields: [] }
     states.set(ds, st)
   }
   return st
 }
+
+/** Calculated fields of a dataset with the names their expressions read, so analyses can tell derived fields from their inputs. */
+export function calculatedInputs(ds: Dataset): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const f of states.get(ds)?.fields ?? []) {
+    out.set(f.name, [...f.expression.matchAll(/\[([^\]]+)\]|"([^"]+)"/g)].map((m) => m[1] ?? m[2]))
+  }
+  return out
+}
+
+/** Names a calculated field cannot reuse and may read: imported columns and their codes. */
+const fixedNames = (st: State): string[] => [...st.baseColumns.map((c) => c.name), ...st.coded.map((c) => c.name)]
 
 function layers(base: string, fields: Compiled[]): string {
   let from = base
@@ -81,13 +104,13 @@ export async function checkCalculatedField(id: string, field: CalcField, editing
   let f: CalcField
   try {
     f = plain(field)
-    if (f.name.trim()) checkName(f.name, [...st.baseColumns.map((c) => c.name), ...st.fields.filter((_, i) => i !== at).map((c) => c.name)])
+    if (f.name.trim()) checkName(f.name, [...fixedNames(st), ...st.fields.filter((_, i) => i !== at).map((c) => c.name)])
   } catch (e) {
     return { ok: false, target: 'name', error: friendly(e) }
   }
   try {
-    const { sql, refs } = compile(f.expression, [...st.baseColumns.map((c) => c.name), ...before.map((c) => c.name)])
-    const from = layers(st.base, before)
+    const { sql, refs } = compile(f.expression, [...fixedNames(st), ...before.map((c) => c.name)])
+    const from = layers(st.base, [...st.coded, ...before])
     const { total, nonNull, type } = await evaluate(sql, from)
     const select = [...refs.map((r, i) => `${ident(r)} c${i}`), `${sql} v`].join(', ')
     const rows = await run(`SELECT ${select} FROM ${from} LIMIT ${PREVIEW_ROWS}`)
@@ -117,19 +140,26 @@ export async function setCalculatedFields(id: string, fields: CalcField[]): Prom
     const label = typeof raw?.name === 'string' ? raw.name : ''
     try {
       const f = plain(raw)
-      const available = [...st.baseColumns.map((c) => c.name), ...compiled.map((c) => c.name)]
+      const available = [...fixedNames(st), ...compiled.map((c) => c.name)]
       const name = checkName(f.name, available)
       const { sql } = compile(f.expression, available)
-      await evaluate(sql, layers(st.base, compiled))
+      await evaluate(sql, layers(st.base, [...st.coded, ...compiled]))
       compiled.push({ name, expression: f.expression, sql })
     } catch (e) {
       return { ok: false, field: label, error: friendly(e) }
     }
   }
 
+  await rebuild(ds, st, compiled)
+  return { ok: true, dataset: info(ds) }
+}
+
+/** Points the dataset at a view of its table with the code layers and then `fields`, and refreshes its columns. */
+async function rebuild(ds: Dataset, st: State, fields: Compiled[]): Promise<void> {
   const view = `${st.base}_calc`
-  if (compiled.length) {
-    await run(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${layers(st.base, compiled)}`)
+  const all = [...st.coded, ...fields]
+  if (all.length) {
+    await run(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${layers(st.base, all)}`)
     ds.table = view
     ds.base = st.base
   } else {
@@ -138,14 +168,40 @@ export async function setCalculatedFields(id: string, fields: CalcField[]): Prom
     await run(`DROP VIEW IF EXISTS ${view}`)
   }
   const types = new Map((await run(`DESCRIBE ${ds.table}`)).map((r) => [String(r.column_name), String(r.column_type)]))
+  const typeOf = (name: string): string => types.get(name) ?? 'VARCHAR'
   ds.columns = [
     ...st.baseColumns,
-    ...compiled.map((c) => {
-      const type = types.get(c.name) ?? 'VARCHAR'
-      return { name: c.name, type, kind: kindOf(type), calculated: true }
-    })
+    ...st.coded.map((c) => ({ name: c.name, type: typeOf(c.name), kind: kindOf(typeOf(c.name)), coded: { source: c.source, labels: c.labels } })),
+    ...fields.map((c) => ({ name: c.name, type: typeOf(c.name), kind: kindOf(typeOf(c.name)), calculated: true }))
   ]
   ds.profile = undefined
-  st.fields = compiled
-  return { ok: true, dataset: info(ds) }
+  st.fields = fields
+}
+
+/**
+ * Gives every text column with a few distinct values a numeric twin, "<column> #", whose value is the position
+ * of the row's value in the column's dictionary (A to Z, or the natural order of a known scale such as
+ * Low/Medium/High). That makes categories usable where a number is needed (axes, averages, correlations) while
+ * charts keep showing the original labels. Runs once per dataset, right after it is loaded.
+ */
+export async function encodeText(ds: Dataset): Promise<void> {
+  const st = state(ds)
+  const taken = new Set(st.baseColumns.map((c) => c.name.toLowerCase()))
+  const coded: Coded[] = []
+  for (const col of st.baseColumns) {
+    const name = `${col.name} #`
+    if (col.kind !== 'text' || name.length > 64 || taken.has(name.toLowerCase())) continue
+    const src = ident(col.name)
+    const rows = await run(`SELECT CAST(${src} AS VARCHAR) v, count(*)::DOUBLE n FROM ${st.base} WHERE ${src} IS NOT NULL GROUP BY 1 LIMIT ${MAX_CODES + 1}`)
+    const total = rows.reduce((s, r) => s + Number(r.n), 0)
+    // Needs two or more values, each seen more than once on average; a column of unique values is an identifier.
+    if (rows.length < 2 || rows.length > MAX_CODES || total < rows.length * 2) continue
+    const labels = orderLabels(rows.map((r) => String(r.v)))
+    const whens = labels.map((l, i) => `WHEN ${lit(l)} THEN ${i + 1}`).join(' ')
+    coded.push({ name, expression: '', sql: `CASE CAST(${src} AS VARCHAR) ${whens} END`, source: col.name, labels })
+    taken.add(name.toLowerCase())
+  }
+  if (!coded.length) return
+  st.coded = coded
+  await rebuild(ds, st, [])
 }

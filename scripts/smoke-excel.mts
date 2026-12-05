@@ -70,7 +70,8 @@ try {
   assert.notEqual(dsSales.id, dsCosts.id)
   assert.equal(dsSales.rowCount, 5)
   assert.equal(dsCosts.rowCount, 4)
-  assert.deepEqual(dsCosts.columns.map((c) => c.name), ['day', 'cost_center', 'cost', 'stamp'])
+  // `.coded` columns are numeric codes Sightline derives for text columns, not part of the sheet.
+  assert.deepEqual(dsCosts.columns.filter((c) => !c.coded).map((c) => c.name), ['day', 'cost_center', 'cost', 'stamp'])
   // midnight timestamps narrow to DATE on every sheet; real timestamps stay timestamps
   assert.equal(dsSales.columns.find((c) => c.name === 'order_date')?.type, 'DATE')
   assert.equal(dsCosts.columns.find((c) => c.name === 'day')?.type, 'DATE')
@@ -85,12 +86,12 @@ try {
 
   // explicit header row; a blank header row snaps to the next non-empty row
   const explicit = await db.importFile(multi, { name: 'Costs', headerRow: 4 })
-  assert.deepEqual(explicit.columns.map((c) => c.name), ['day', 'cost_center', 'cost', 'stamp'])
+  assert.deepEqual(explicit.columns.filter((c) => !c.coded).map((c) => c.name), ['day', 'cost_center', 'cost', 'stamp'])
   const snapped = await db.importFile(multi, { name: 'Costs', headerRow: 3 })
   assert.equal(snapped.rowCount, 4)
   assert.ok(snapped.warnings?.some((w) => /Row 3 is blank/.test(w)), String(snapped.warnings))
   const hdr1 = await db.importFile(multi, { name: 'Costs', headerRow: 2 })
-  assert.equal(hdr1.columns.length, 4, 'header row 2 still yields the table width')
+  assert.equal(hdr1.columns.filter((c) => !c.coded).length, 4, 'header row 2 still yields the table width')
   await assert.rejects(db.importFile(multi, { name: 'Costs', headerRow: 99 }), /no data/)
   await assert.rejects(db.importFile(multi, { name: 'Nope' }), /no sheet named/)
   await assert.rejects(db.importFile(multi, { name: 'Empty' }), /no data/)
@@ -122,7 +123,7 @@ try {
   const mDs = await db.importFile(merged)
   assert.deepEqual(mDs.warnings?.slice(0, 3), mBook.sheets[0].warnings, 'import reports what the picker showed')
   assert.ok(mDs.warnings?.some((x) => /Duplicate column names \(Revenue\)/.test(x)))
-  assert.deepEqual(mDs.columns.map((c) => c.name), ['Region', 'Revenue', 'Revenue_1'])
+  assert.deepEqual(mDs.columns.filter((c) => !c.coded).map((c) => c.name), ['Region', 'Revenue', 'Revenue_1'])
   console.log('merged / multi-row header warnings ok:\n  - ' + (mDs.warnings ?? []).join('\n  - '))
 
   // --- single-sheet workbooks behave as before (no picker); title rows above the header are skipped and reported ----
@@ -137,7 +138,7 @@ try {
   assert.equal(excel.needsSheetChoice(sBook), false)
   const sDs = await db.importFile(single)
   assert.equal(sDs.name, 'single.xlsx')
-  assert.deepEqual(sDs.columns.map((c) => `${c.name}:${c.type}`), ['month:DATE', 'units:BIGINT'])
+  assert.deepEqual(sDs.columns.filter((c) => !c.coded).map((c) => `${c.name}:${c.type}`), ['month:DATE', 'units:BIGINT'])
   assert.equal(sDs.rowCount, 3)
   assert.ok(sDs.warnings?.some((w) => /Skipped rows 1–2/.test(w)), String(sDs.warnings))
 
@@ -162,7 +163,7 @@ try {
     ws.addRows([[1, 2, 3], [4, 5, 6]])
   })
   const nDs = await db.importFile(numHdr)
-  assert.deepEqual(nDs.columns.map((c) => c.name), ['2020', '2021', '2022'])
+  assert.deepEqual(nDs.columns.filter((c) => !c.coded).map((c) => c.name), ['2020', '2021', '2022'])
   assert.equal(nDs.rowCount, 2)
   assert.ok(nDs.warnings?.some((w) => /looks like data/.test(w)))
 
@@ -173,7 +174,7 @@ try {
     ws.addRow([null, 1, 2, 3])
   })
   const mgDs = await db.importFile(margin)
-  assert.deepEqual(mgDs.columns.map((c) => c.name), ['a', 'column_2', 'c'])
+  assert.deepEqual(mgDs.columns.filter((c) => !c.coded).map((c) => c.name), ['a', 'column_2', 'c'])
   assert.ok(mgDs.warnings?.some((w) => /1 header cell was blank/.test(w)))
 
   // --- non-Excel files are untouched ---------------------------------------------------------------------------------

@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.5.1](https://github.com/hudake4/Sightline/compare/v0.5.0...v0.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **charts:** stop the US map stretching and keep Hawaii off the lower 48 ([79952de](https://github.com/hudake4/Sightline/commit/79952ded5ad047924b7269275d143d187bf01292))
+* **charts:** stop the US map stretching and keep Hawaii off the lower 48 ([73553fb](https://github.com/hudake4/Sightline/commit/73553fb057b6cf0016bc403bf59260e3fc9dcb1b))
+* **map:** clear a carried-over region field when latitude or longitude is chosen ([f4f1616](https://github.com/hudake4/Sightline/commit/f4f16164d74a4b48221a797d92b76090bb416054))
+* **map:** clear a carried-over region field when latitude or longitude is chosen ([acec25e](https://github.com/hudake4/Sightline/commit/acec25ecc99bd6465cd577f1735a3eb5a9f97bfb))
+
+## [0.5.0](https://github.com/hudake4/Sightline/compare/v0.4.0...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* **charts:** KPI and radar charts ([33e09dc](https://github.com/hudake4/Sightline/commit/33e09dc09bb09637669509b7730c846d4953220f))
+* **explore:** candlestick, parallel coordinates and scatter matrix charts ([94c52c1](https://github.com/hudake4/Sightline/commit/94c52c1e75be152cb5a41c7863ff685a143123f4))
+* **explore:** field-well model and registries for extended chart types ([9e93342](https://github.com/hudake4/Sightline/commit/9e933422895e03da719456edebe1920aa710505d))
+* **explore:** map chart (choropleth and point maps) ([73d98c6](https://github.com/hudake4/Sightline/commit/73d98c69d9378d70e87683628a983f88834bca07))
+* **explore:** show all extended chart types, drop the preview gate, list new tests in README ([660083b](https://github.com/hudake4/Sightline/commit/660083b55b54f854d88848c95e8dc6f763ed1ce9))
+* **explore:** sunburst and sankey charts ([f40be11](https://github.com/hudake4/Sightline/commit/f40be1162b8981132880e1fa701dd5b936ee7bf5))
+
+
+### Bug Fixes
+
+* **charts:** keep the map scope under filters, harden wells and region matching, note undrawn rows ([555adbd](https://github.com/hudake4/Sightline/commit/555adbdb18a45e88c755ce51d152d45e58282245))
+
+## [0.4.0](https://github.com/hudake4/Sightline/compare/v0.3.0...v0.4.0) (2026-12-05)
+
+
+### Features
+
+* **explore:** add bubble and density chart types ([14304a1](https://github.com/hudake4/Sightline/commit/14304a129bf8a7536775bf98e0f0af760201635d))
+* **explore:** add bubble and density chart types ([69568c8](https://github.com/hudake4/Sightline/commit/69568c8fe1caaac1d4c051e6a2e448f43f7dfe40))
+* **explore:** add calendar heatmap chart ([1a6f6e6](https://github.com/hudake4/Sightline/commit/1a6f6e6be38048485a039c52860b9853b0d720dc))
+* **explore:** add calendar heatmap chart ([53bd875](https://github.com/hudake4/Sightline/commit/53bd875ca3286e0f77c5dccd4875df540a9d3573))
+* **explore:** add waterfall and funnel chart types ([c492054](https://github.com/hudake4/Sightline/commit/c49205453935b095363456b85bba651f531a28a3))
+* **explore:** add waterfall and funnel chart types ([fdb2eca](https://github.com/hudake4/Sightline/commit/fdb2eca87831b47786b3cf0d0f582872875aa68f))
+* more robust, more detailed Insights tab ([be8adca](https://github.com/hudake4/Sightline/commit/be8adcacd09661737071ea1cf7389f5eec89c8ee))
+
+## [0.3.0](https://github.com/hudake4/Sightline/compare/v0.2.1...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* automatic numeric codes for text columns ([224b3c4](https://github.com/hudake4/Sightline/commit/224b3c48118abb97953f0dc3e69a2d0d6aa095eb))
+* automatic numeric codes for text columns ([d387120](https://github.com/hudake4/Sightline/commit/d387120cbdbe7ef255100a584fa669ffef7a2226))
+
+
+### Bug Fixes
+
+* readable dropdown lists in dark mode ([256943b](https://github.com/hudake4/Sightline/commit/256943b7bb43822fbdf22039ed6a6571854a636f))
+
+## [0.2.1](https://github.com/hudake4/Sightline/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* isolate capture scripts from the real profile ([591ab1b](https://github.com/hudake4/Sightline/commit/591ab1b6a996507ee7bff538640ed581164d18b1)), closes [#20](https://github.com/hudake4/Sightline/issues/20)
+
 ## [0.2.0](https://github.com/hudake4/Sightline/compare/v0.1.0...v0.2.0) (2026-12-01)
 
 

@@ -61,6 +61,10 @@ export const PRESETS: Preset[] = [
   preset('ocean', 'Ocean', ['#1f5fa8', '#2a9d9d', '#5b8fd6', '#1b7f6f', '#7a6fd0', '#4aa3c8', '#2b4c8c', '#8ab4a0'])
 ]
 
+/** The default palette by scheme. Charts read the user's palette from their context; this is what they use when it has none. */
+export const CATEGORICAL = { light: PRESETS[0].light, dark: PRESETS[0].dark }
+export const SEQUENTIAL = { light: PRESETS[0].sequential!.light, dark: PRESETS[0].sequential!.dark }
+
 export const DEFAULT_APPEARANCE: Appearance = { mode: 'system', palette: 'default', custom: PRESETS[0].light }
 
 /** Five steps for heatmaps, built from one color: light to strong on a light surface, the reverse on a dark one. */

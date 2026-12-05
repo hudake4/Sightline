@@ -16,12 +16,16 @@ import type {
   DriverResult,
   Filter,
   Histogram,
-  Insight,
   JoinDef,
   PreviewRow,
   SheetChoice,
   TimeBin
 } from '../shared/types'
+import { encodeText } from './calcFields.ts'
+import { latestYears } from '../shared/calendar.ts'
+import { isExtendedChart } from '../shared/charts/index.ts'
+import { wellFields } from '../shared/charts/wells.ts'
+import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 
 const MAX_COLOR_SERIES = 7
@@ -54,14 +58,14 @@ export async function run(sql: string): Promise<Row[]> {
   return reader.getRowObjectsJson() as Row[]
 }
 
-const num = (v: unknown): number | null => {
+export const num = (v: unknown): number | null => {
   if (v === null || v === undefined) return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
 }
 
 export const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`
-const lit = (value: string): string => `'${value.replace(/'/g, "''")}'`
+export const lit = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
 export function kindOf(type: string): ColumnKind {
   const t = type.toUpperCase()
@@ -134,7 +138,8 @@ export async function importFile(path: string, sheet?: SheetChoice): Promise<Dat
     if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
   }
   datasets.set(id, ds)
-  const { table: _t, profile: _p, ...info } = ds
+  await encodeText(ds)
+  const { table: _t, base: _b, profile: _p, ...info } = ds
   return info
 }
 
@@ -175,7 +180,8 @@ export async function materialize(select: string, name: string, path: string, jo
   const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
   const ds: Dataset = { id, table, name, path, rowCount: Number(n), columns, ...(join ? { join } : {}) }
   datasets.set(id, ds)
-  const { table: _t, profile: _p, ...info } = ds
+  await encodeText(ds)
+  const { table: _t, base: _b, profile: _p, ...info } = ds
   return info
 }
 
@@ -248,8 +254,15 @@ function aggExpr(agg: Agg, col: ColumnInfo | undefined): string {
   }
 }
 
+/** A code column read as its dictionary label, so charts group and name it like the text it came from. */
+function labelExpr(col: ColumnInfo): string {
+  const whens = (col.coded?.labels ?? []).map((l, i) => `WHEN ${i + 1} THEN ${lit(l)}`).join(' ')
+  return `COALESCE(CASE CAST(${ident(col.name)} AS INTEGER) ${whens} END, '(null)')`
+}
+
 function dimExpr(col: ColumnInfo, bin: TimeBin): string {
   const c = ident(col.name)
+  if (col.coded) return labelExpr(col)
   if (col.kind === 'temporal') return binExpr(col.name, bin === 'none' ? 'month' : bin)
   if (col.kind === 'numeric') return `CAST(${c} AS DOUBLE)`
   return `COALESCE(CAST(${c} AS VARCHAR), '(null)')`
@@ -257,7 +270,7 @@ function dimExpr(col: ColumnInfo, bin: TimeBin): string {
 
 /** Group expression for a color dimension: the top series keep their names, the rest fold into "Other". */
 async function colorExpr(ds: Dataset, col: ColumnInfo, filters: string, yAgg: string, fold: boolean): Promise<string> {
-  const base = col.kind === 'temporal' ? binExpr(col.name, 'month') : `COALESCE(CAST(${ident(col.name)} AS VARCHAR), '(null)')`
+  const base = col.coded ? labelExpr(col) : col.kind === 'temporal' ? binExpr(col.name, 'month') : `COALESCE(CAST(${ident(col.name)} AS VARCHAR), '(null)')`
   if (!fold) return base
   const top = await run(
     `SELECT ${base} v FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${yAgg} DESC, 1 LIMIT ${MAX_COLOR_SERIES + 1}`
@@ -307,7 +320,129 @@ async function histogramRows(
   }
 }
 
+/**
+ * Waterfall and funnel rows: one aggregate per X value. Dates and numbers stay in X order (capped like a bar chart);
+ * categories are ranked by size and everything past `limit` folds into "Other", so the waterfall total and the
+ * funnel's first stage stay true to the data. A waterfall ranks by magnitude so large decreases survive the cut.
+ */
+async function flowRows(
+  ds: Dataset,
+  xCol: ColumnInfo,
+  bin: TimeBin,
+  filters: string,
+  yAgg: string,
+  limit: number,
+  byMagnitude: boolean,
+  matched: number
+): Promise<ChartResult> {
+  const xe = dimExpr(xCol, bin)
+  const ordered = xCol.kind !== 'text' && xCol.kind !== 'boolean'
+  if (ordered) {
+    const cap = 500
+    const rows = await run(`SELECT ${xe} x, ${yAgg} y FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY 1 LIMIT ${cap + 1}`)
+    return { matched, truncated: rows.length > cap, rows: rows.slice(0, cap).map((r) => ({ x: r.x as string | number | null, y: num(r.y) })) }
+  }
+  const rank = byMagnitude ? `abs(${yAgg})` : yAgg
+  const top = await run(`SELECT ${xe} v FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${rank} DESC, 1 LIMIT ${limit + 1}`)
+  const fold = top.length > limit
+  const group = fold ? `CASE WHEN ${xe} IN (${top.slice(0, limit).map((r) => lit(String(r.v))).join(',')}) THEN ${xe} ELSE 'Other' END` : xe
+  const rows = await run(`SELECT ${group} x, ${yAgg} y FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${byMagnitude ? 'abs(y)' : 'y'} DESC, 1`)
+  return { matched, truncated: fold, rows: rows.map((r) => ({ x: r.x as string | number | null, y: num(r.y) })) }
+}
+
+const DENSITY_POINTS = 128
+const DENSITY_BINS = 4096
+
+/**
+ * Gaussian kernel density estimate of a numeric field on a fixed grid, one curve per color series. Every curve
+ * integrates to 1, so groups of different sizes compare by shape. The bandwidth is Silverman's rule of thumb per series,
+ * never narrower than a grid cell; rows are pre-binned finely so the cost does not grow with the row count.
+ */
+async function densityRows(
+  ds: Dataset,
+  col: ColumnInfo,
+  filters: string,
+  colorSql?: string
+): Promise<ChartRow[]> {
+  const v = `CAST(${ident(col.name)} AS DOUBLE)`
+  const nonNull = and(filters, `${ident(col.name)} IS NOT NULL AND isfinite(${v})`)
+  const c = colorSql ?? `''`
+  const stats = await run(
+    `SELECT ${c} c, count(*)::DOUBLE n, stddev_samp(${v}) sd, quantile_cont(${v}, 0.75) - quantile_cont(${v}, 0.25) iqr,
+            min(${v}) lo, max(${v}) hi
+     FROM ${ds.table} ${nonNull} GROUP BY 1`
+  )
+  if (stats.length === 0) return []
+  const lo = Math.min(...stats.map((s) => Number(s.lo)))
+  const hi = Math.max(...stats.map((s) => Number(s.hi)))
+  const cell = hi > lo ? (hi - lo) / (DENSITY_POINTS - 1) : 1
+  const series = stats.map((s) => {
+    const n = Number(s.n)
+    const sd = num(s.sd) ?? 0
+    const iqr = num(s.iqr) ?? 0
+    let spread = Math.min(sd, iqr / 1.34)
+    if (!(spread > 0)) spread = sd || cell
+    return { c: String(s.c), n, lo: Number(s.lo), hi: Number(s.hi), h: Math.max(0.9 * spread * Math.pow(n, -0.2), cell) }
+  })
+  const start = Math.min(...series.map((s) => s.lo - 3 * s.h))
+  const end = Math.max(...series.map((s) => s.hi + 3 * s.h))
+  const step = (end - start) / (DENSITY_POINTS - 1)
+  const width = (end - start) / DENSITY_BINS
+  const dbl = (n: number): string => `CAST(${n} AS DOUBLE)`
+  const params = series.map((s) => `(${lit(s.c)}, ${dbl(s.h)}, ${dbl(s.n)})`).join(', ')
+  const rows = await run(
+    `WITH b AS (
+       SELECT ${c} c, LEAST(FLOOR((${v} - ${dbl(start)}) / ${dbl(width)}), ${DENSITY_BINS - 1})::INTEGER i, count(*)::DOUBLE n
+       FROM ${ds.table} ${nonNull} GROUP BY 1, 2
+     ), p(c, h, n) AS (VALUES ${params}), g AS (SELECT ${dbl(start)} + range * ${dbl(step)} x FROM range(${DENSITY_POINTS}))
+     SELECT p.c c, g.x x, sum(b.n * exp(-0.5 * pow((g.x - (${dbl(start)} + (b.i + 0.5) * ${dbl(width)})) / p.h, 2))) / (p.n * p.h * sqrt(2 * pi())) y
+     FROM b JOIN p ON b.c = p.c CROSS JOIN g GROUP BY p.c, g.x, p.h, p.n ORDER BY 1, 2`
+  )
+  return rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(colorSql ? { c: String(r.c) } : {}) }))
+}
+
+/** One row per day (always daily, whatever the time bin) for the latest years of a date field; undated rows are skipped. */
+async function calendarRows(ds: Dataset, col: ColumnInfo, filters: string, yAgg: string): Promise<{ rows: ChartRow[]; truncated: boolean }> {
+  const c = ident(col.name)
+  const day = `CAST(${c} AS DATE)`
+  const dated = and(filters, `${c} IS NOT NULL AND isfinite(${c})`)
+  const found = await run(`SELECT DISTINCT year(${day})::INTEGER y FROM ${ds.table} ${dated}`)
+  const { years, truncated } = latestYears(found.map((r) => Number(r.y)))
+  if (years.length === 0) return { rows: [], truncated: false }
+  const rows = await run(
+    `SELECT strftime(${day}, '%Y-%m-%d') x, ${yAgg} y FROM ${ds.table} ${and(dated, `year(${day}) >= ${years[0]}`)}
+     GROUP BY 1 ORDER BY 1`
+  )
+  return { rows: rows.map((r) => ({ x: String(r.x), y: num(r.y) })), truncated }
+}
+
+const clampLimit = (limit: number): number => Math.min(Math.max(Math.floor(limit) || 30, 1), 500)
+
+/** What an extended chart type's query module receives (see src/main/charts/types.ts). Exported for tests. */
+export async function chartContext(spec: ChartSpec): Promise<QueryContext> {
+  const ds = get(spec.datasetId)
+  const filters = where(ds, spec.filters)
+  const matched = await matchedRows(ds, filters)
+  const yCol = spec.y ? column(ds, spec.y, 'Y') : undefined
+  const agg: Agg = yCol ? spec.agg : 'count'
+  return {
+    spec,
+    ds,
+    where: filters,
+    matched,
+    limit: clampLimit(spec.limit),
+    agg,
+    yAgg: aggExpr(agg, yCol),
+    well: (id) => wellFields(spec, id).map((f) => column(ds, f, id)),
+    sql: { run, ident, lit, num, and, aggExpr, dimExpr, colorExpr: (col, w, yAgg, fold) => colorExpr(ds, col, w, yAgg, fold) }
+  }
+}
+
 export async function chart(spec: ChartSpec): Promise<ChartResult> {
+  if (isExtendedChart(spec.chart)) {
+    const query = CHART_QUERIES[spec.chart]
+    return query(await chartContext(spec))
+  }
   const ds = get(spec.datasetId)
   const filters = where(ds, spec.filters)
   const matched = await matchedRows(ds, filters)
@@ -316,7 +451,7 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   const cCol = spec.color ? column(ds, spec.color, 'color') : undefined
   const agg: Agg = yCol ? spec.agg : 'count'
   const yAgg = aggExpr(agg, yCol)
-  const limit = Math.min(Math.max(Math.floor(spec.limit) || 30, 1), 500)
+  const limit = clampLimit(spec.limit)
 
   if (spec.chart === 'histogram') {
     if (!xCol || xCol.kind !== 'numeric') throw new Error('A histogram needs a numeric X field')
@@ -325,26 +460,45 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
     return { rows: h.rows, truncated: false, matched }
   }
 
-  if (spec.chart === 'scatter') {
-    if (!xCol || !yCol || xCol.kind !== 'numeric' || yCol.kind !== 'numeric') {
-      throw new Error('A scatter plot needs numeric X and Y fields')
-    }
+  if (spec.chart === 'density') {
+    if (!xCol || xCol.kind !== 'numeric') throw new Error('A density plot needs a numeric X field')
     const cs = cCol ? await colorExpr(ds, cCol, filters, 'count(*)', true) : undefined
-    const w = and(filters, `${ident(xCol.name)} IS NOT NULL AND ${ident(yCol.name)} IS NOT NULL`)
+    return { rows: await densityRows(ds, xCol, filters, cs), truncated: false, matched }
+  }
+
+  if (spec.chart === 'scatter' || spec.chart === 'bubble') {
+    const bubble = spec.chart === 'bubble'
+    const sCol = bubble && spec.size ? column(ds, spec.size, 'size') : undefined
+    if (!xCol || !yCol || xCol.kind !== 'numeric' || yCol.kind !== 'numeric') {
+      throw new Error(`A ${bubble ? 'bubble chart' : 'scatter plot'} needs numeric X and Y fields`)
+    }
+    if (bubble && sCol?.kind !== 'numeric') throw new Error('A bubble chart needs a numeric Size field')
+    const cs = cCol ? await colorExpr(ds, cCol, filters, 'count(*)', true) : undefined
+    const w = and(filters, [xCol, yCol, sCol].flatMap((f) => (f ? [`${ident(f.name)} IS NOT NULL`] : [])).join(' AND '))
     const sample = 5000
     const rows = await run(
-      `SELECT CAST(${ident(xCol.name)} AS DOUBLE) x, CAST(${ident(yCol.name)} AS DOUBLE) y${cs ? `, ${cs} c` : ''}
+      `SELECT CAST(${ident(xCol.name)} AS DOUBLE) x, CAST(${ident(yCol.name)} AS DOUBLE) y${sCol ? `, CAST(${ident(sCol.name)} AS DOUBLE) s` : ''}${cs ? `, ${cs} c` : ''}
        FROM (SELECT * FROM ${ds.table} ${w}) USING SAMPLE ${sample} ROWS`
     )
     return {
-      rows: rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(cs ? { c: String(r.c) } : {}) })),
+      rows: rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(sCol ? { s: Number(r.s) } : {}), ...(cs ? { c: String(r.c) } : {}) })),
       truncated: matched > sample,
       matched
     }
   }
 
+  if (spec.chart === 'waterfall' || spec.chart === 'funnel') {
+    if (!xCol) throw new Error(`A ${spec.chart} chart needs an X field`)
+    return flowRows(ds, xCol, spec.timeBin, filters, yAgg, limit, spec.chart === 'waterfall', matched)
+  }
+
+  if (spec.chart === 'calendar') {
+    if (!xCol || xCol.kind !== 'temporal') throw new Error('A calendar heatmap needs a date X field')
+    return { ...(await calendarRows(ds, xCol, filters, yAgg)), matched }
+  }
+
   // Aggregated charts: bar, line, area, pie, heatmap.
-  const xe = xCol ? dimExpr(xCol, spec.timeBin) : lit('All')
+  const xe =xCol ? dimExpr(xCol, spec.timeBin) : lit('All')
   const ordered = !xCol || xCol.kind !== 'text' && xCol.kind !== 'boolean'
   const isHeat = spec.chart === 'heatmap'
   if (isHeat && (!xCol || !cCol)) throw new Error('A heatmap needs an X field and a Color field')
@@ -360,7 +514,9 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   }
   // Position of the measure in the select list: x, [c], y
   const group = ce ? '1, 2' : '1'
-  const order = ordered || ce ? group : '2 DESC, 1'
+  // Code labels sort by their code (Low, Medium, High), not alphabetically.
+  const rank = xCol?.coded ? `min(CAST(${ident(xCol.name)} AS INTEGER))` : null
+  const order = rank ? (ce ? `${rank}, 2` : rank) : ordered || ce ? group : '2 DESC, 1'
   const cap = ce ? 2000 : ordered ? 500 : limit
   const rows = await run(
     `SELECT ${xe} x, ${ce ? `${ce} c,` : ''} ${yAgg} y FROM ${ds.table} ${w}
@@ -394,7 +550,10 @@ export async function distinctValues(id: string, field: string, limit: number): 
 
 export async function preview(id: string, limit: number): Promise<PreviewRow[]> {
   const ds = get(id)
-  return (await run(`SELECT * FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
+  // The data as imported plus calculated fields; the numeric codes are chart helpers, not data.
+  const codes = ds.columns.filter((c) => c.coded).map((c) => ident(c.name))
+  const except = codes.length ? ` EXCLUDE (${codes.join(', ')})` : ''
+  return (await run(`SELECT *${except} FROM ${ds.table} LIMIT ${Math.min(Math.max(limit, 1), 1000)}`)) as PreviewRow[]
 }
 
 // ---------------------------------------------------------------------------
@@ -470,168 +629,10 @@ export async function profile(id: string): Promise<DatasetProfile> {
   if (ds.profile) return ds.profile
   const [d] = await run(`SELECT count(*)::DOUBLE n FROM (SELECT DISTINCT * FROM ${ds.table})`)
   const columns: ColumnProfile[] = []
-  for (const col of ds.columns) columns.push(await profileColumn(ds, col))
+  // Codes repeat their text column; profiling them would only add noise (and correlations between categories).
+  for (const col of ds.columns) if (!col.coded) columns.push(await profileColumn(ds, col))
   ds.profile = { rowCount: ds.rowCount, duplicateRows: ds.rowCount - Number(d.n), columns }
   return ds.profile
-}
-
-// ---------------------------------------------------------------------------
-// Insights
-// ---------------------------------------------------------------------------
-
-const pct = (n: number): string => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`
-const fmt = (n: number): string => (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 0 }) : String(+n.toFixed(2)))
-
-export async function insights(id: string): Promise<Insight[]> {
-  const ds = get(id)
-  const p = await profile(id)
-  const out: Insight[] = []
-
-  // Data quality
-  if (p.duplicateRows > 0) {
-    out.push({
-      id: 'dupes',
-      severity: p.duplicateRows / p.rowCount > 0.05 ? 'warning' : 'info',
-      category: 'quality',
-      title: `${fmt(p.duplicateRows)} duplicate rows`,
-      detail: `${pct(p.duplicateRows / p.rowCount)} of rows are exact copies of another row. Aggregates like sums and counts will be inflated unless that is intended.`
-    })
-  }
-  for (const col of p.columns) {
-    const total = col.count + col.nulls
-    if (total === 0) continue
-    const missing = col.nulls / total
-    if (missing >= 0.05) {
-      out.push({
-        id: `missing-${col.name}`,
-        severity: missing >= 0.3 ? 'warning' : 'notable',
-        category: 'quality',
-        title: `${col.name} is ${pct(missing)} empty`,
-        detail: `${fmt(col.nulls)} of ${fmt(total)} rows have no value. Charts that use this field silently skip those rows.`
-      })
-    }
-    if (col.count > 0 && col.distinct === 1) {
-      out.push({
-        id: `constant-${col.name}`,
-        severity: 'info',
-        category: 'quality',
-        title: `${col.name} never changes`,
-        detail: `Every non-empty row has the same value, so it cannot explain differences in anything else.`
-      })
-    }
-    if (col.kind === 'text' && col.count > 20 && col.distinct === col.count) {
-      out.push({
-        id: `unique-${col.name}`,
-        severity: 'info',
-        category: 'quality',
-        title: `${col.name} looks like an identifier`,
-        detail: `Every value is unique, so it is better used to count rows than to group or color a chart.`
-      })
-    }
-  }
-
-  // Distribution: outliers, skew, dominant categories
-  for (const col of p.columns) {
-    if (col.kind === 'numeric' && col.count > 20) {
-      const share = (col.outliers ?? 0) / col.count
-      if (share >= 0.01) {
-        out.push({
-          id: `outliers-${col.name}`,
-          severity: share >= 0.05 ? 'notable' : 'info',
-          category: 'outlier',
-          title: `${col.name} has ${fmt(col.outliers ?? 0)} outliers`,
-          detail: `${pct(share)} of values fall more than 1.5×IQR outside the middle half of the data (${fmt(col.q1 ?? 0)} to ${fmt(col.q3 ?? 0)}). Averages are likely pulled by them; the median is ${fmt(col.median ?? 0)}.`,
-          chart: { chart: 'histogram', x: col.name }
-        })
-      } else if (col.stddev && col.mean !== null && col.median !== null && col.mean !== undefined && col.median !== undefined) {
-        const skew = (col.mean - col.median) / col.stddev
-        if (Math.abs(skew) > 0.5) {
-          out.push({
-            id: `skew-${col.name}`,
-            severity: 'info',
-            category: 'distribution',
-            title: `${col.name} is skewed ${skew > 0 ? 'right' : 'left'}`,
-            detail: `The mean (${fmt(col.mean)}) sits well ${skew > 0 ? 'above' : 'below'} the median (${fmt(col.median)}), so a few ${skew > 0 ? 'large' : 'small'} values dominate the average.`,
-            chart: { chart: 'histogram', x: col.name }
-          })
-        }
-      }
-    }
-    if ((col.kind === 'text' || col.kind === 'boolean') && col.top?.length && col.count > 0 && col.distinct > 1) {
-      const share = col.top[0].count / col.count
-      if (share >= 0.6) {
-        out.push({
-          id: `dominant-${col.name}`,
-          severity: 'info',
-          category: 'distribution',
-          title: `${col.name} is dominated by "${col.top[0].value}"`,
-          detail: `${pct(share)} of rows share that value across ${fmt(col.distinct)} distinct values.`,
-          chart: { chart: 'bar', x: col.name, agg: 'count' }
-        })
-      }
-    }
-  }
-
-  // Correlations
-  const numeric = p.columns.filter((c) => c.kind === 'numeric' && c.distinct > 2 && (c.stddev ?? 0) > 0).slice(0, 25)
-  if (numeric.length >= 2) {
-    const pairs: [string, string][] = []
-    for (let i = 0; i < numeric.length; i++) for (let j = i + 1; j < numeric.length; j++) pairs.push([numeric[i].name, numeric[j].name])
-    const exprs = pairs.map(([a, b], k) => `corr(CAST(${ident(a)} AS DOUBLE), CAST(${ident(b)} AS DOUBLE)) c${k}`)
-    const [r] = await run(`SELECT ${exprs.join(', ')} FROM ${ds.table}`)
-    const found = pairs
-      .map(([a, b], k) => ({ a, b, r: num(r[`c${k}`]) }))
-      .filter((x): x is { a: string; b: string; r: number } => x.r !== null && Math.abs(x.r) >= 0.5)
-      .sort((x, y) => Math.abs(y.r) - Math.abs(x.r))
-      .slice(0, 8)
-    for (const f of found) {
-      const strong = Math.abs(f.r) >= 0.8
-      out.push({
-        id: `corr-${f.a}-${f.b}`,
-        severity: strong ? 'notable' : 'info',
-        category: 'correlation',
-        title: `${f.a} and ${f.b} move ${f.r > 0 ? 'together' : 'in opposite directions'}`,
-        detail: `Correlation of ${f.r.toFixed(2)} (${strong ? 'strong' : 'moderate'}, ${f.r > 0 ? 'positive' : 'negative'}). Correlation alone does not show that one causes the other.`,
-        chart: { chart: 'scatter', x: f.a, y: f.b }
-      })
-    }
-  }
-
-  // Trends over time
-  const time = ds.columns.find((c) => c.kind === 'temporal')
-  if (time) {
-    const t = ident(time.name)
-    const [span] = await run(`SELECT date_diff('day', CAST(min(${t}) AS DATE), CAST(max(${t}) AS DATE))::DOUBLE d FROM ${ds.table}`)
-    const days = num(span.d) ?? 0
-    const bin: TimeBin = days >= 730 ? 'month' : days >= 90 ? 'week' : 'day'
-    const measures = numeric.filter((c) => !/(^|_|\s)id$/i.test(c.name)).slice(0, 6)
-    for (const m of measures) {
-      const mc = `CAST(${ident(m.name)} AS DOUBLE)`
-      const [r] = await run(
-        `WITH b AS (SELECT date_trunc('${bin}', ${t}) b, avg(${mc}) v FROM ${ds.table} WHERE ${t} IS NOT NULL GROUP BY 1),
-              n AS (SELECT row_number() OVER (ORDER BY b) rn, v FROM b)
-         SELECT count(*)::DOUBLE k, corr(rn, v) r, arg_min(v, rn) first, arg_max(v, rn) last FROM n`
-      )
-      const k = num(r.k) ?? 0
-      const rr = num(r.r)
-      const first = num(r.first)
-      const last = num(r.last)
-      if (k >= 6 && rr !== null && Math.abs(rr) >= 0.5 && first !== null && last !== null && first !== 0) {
-        const change = (last - first) / Math.abs(first)
-        out.push({
-          id: `trend-${m.name}`,
-          severity: Math.abs(rr) >= 0.8 ? 'notable' : 'info',
-          category: 'trend',
-          title: `Average ${m.name} is trending ${rr > 0 ? 'up' : 'down'} over ${time.name}`,
-          detail: `Across ${k} ${bin}s the average moved from ${fmt(first)} to ${fmt(last)} (${change > 0 ? '+' : ''}${pct(change)}), trend strength r = ${rr.toFixed(2)}.`,
-          chart: { chart: 'line', x: time.name, timeBin: bin, y: m.name, agg: 'avg' }
-        })
-      }
-    }
-  }
-
-  const rank = { warning: 0, notable: 1, info: 2 } as const
-  return out.sort((a, b) => rank[a.severity] - rank[b.severity])
 }
 
 // ---------------------------------------------------------------------------

@@ -61,7 +61,8 @@ for (const type of ['inner', 'left', 'right', 'full'] as const) {
   assert.ok(p.rows.length > 0 && p.rows.length <= 50)
   const ds = await createJoin(def(type))
   assert.equal(ds.rowCount, p.resultRows, `${type} preview count matches materialised rows`)
-  assert.deepEqual(ds.columns.map((c) => c.name), p.columns.map((c) => c.name), `${type} preview columns match`)
+  // The result derives its own numeric codes for text columns; the preview lists only the joined data.
+  assert.deepEqual(ds.columns.filter((c) => !c.coded).map((c) => c.name), p.columns.map((c) => c.name), `${type} preview columns match`)
   assert.equal(ds.columns.filter((c) => c.name === 'product').length, 1, 'key column appears once')
   joined[type] = ds
   ok(`${type} join: ${ds.rowCount} rows (matched ${p.matched}, left-only ${p.leftOnly}, right-only ${p.rightOnly})`)
@@ -81,7 +82,7 @@ assert.ok(Math.abs(bySupplier.rows.reduce((s, r) => s + (r.y ?? 0), 0) - total) 
 assert.ok(bySupplier.rows.some((r) => r.x === '(null)'), 'unmatched orders show as (null) supplier')
 const prof = await db.profile(joined.left.id)
 assert.equal(prof.rowCount, orders.rowCount)
-assert.ok((await db.insights(joined.left.id)).length > 0)
+assert.ok((await (await import('../src/main/insights.ts')).insights(joined.left.id)).insights.length > 0)
 ok('chart, profile and insights work on the joined dataset')
 
 // --- Name collisions -------------------------------------------------------------------------------------

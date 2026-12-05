@@ -8,6 +8,10 @@ const outDir = process.argv[3]
 mkdirSync(outDir, { recursive: true })
 const steps = (process.argv[4] || 'profile,explore,insights').split(',')
 process.argv.splice(3) // leave only the data file for the app's own launch-path handling
+// Own profile and session folder: the app restores and autosaves the last session, which must not touch the real one.
+app.setPath('userData', join(outDir, 'profile'))
+process.env.SIGHTLINE_SESSION_DIR = join(outDir, 'session')
+mkdirSync(process.env.SIGHTLINE_SESSION_DIR, { recursive: true }) // autosave swallows write errors, so a missing folder would silently disable it
 require('../out/main/index.js')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -28,11 +32,17 @@ app.whenReady().then(async () => {
   await sleep(2500)
   for (const s of steps) {
     const [action, arg] = s.split(':')
-    if (action === 'tab') { console.log(await click(arg)); await shot(`tab-${arg}`) }
+    if (action === 'theme') { require('electron').nativeTheme.themeSource = arg; await shot(`theme-${arg}`) }
+    else if (action === 'tab') { console.log(await click(arg)); await shot(`tab-${arg}`) }
     else if (action === 'select') {
       const [label, value] = arg.split('=')
       console.log(await js(`(() => { const l = [...document.querySelectorAll('label')].find(l => l.textContent.trim().startsWith(${JSON.stringify(label)})); const s = l && l.querySelector('select'); if (!s) return 'missing select'; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return 'ok' })()`))
       await shot(`select-${label.replace(/\W+/g, '_')}`)
+    }
+    else if (action === 'range') {
+      const [label, value] = arg.split('=')
+      console.log(await js(`(() => { const l = [...document.querySelectorAll('label')].find(l => l.textContent.trim().startsWith(${JSON.stringify(label)})); const s = l && l.querySelector('input[type=range]'); if (!s) return 'missing range'; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('input', { bubbles: true })); return 'ok' })()`))
+      await shot(`range-${label.replace(/\W+/g, '_')}`)
     }
     else if (action === 'clickxy') {
       const [, x, y] = s.split(':').map(Number).length ? [0, ...s.split(':').slice(1).map(Number)] : []

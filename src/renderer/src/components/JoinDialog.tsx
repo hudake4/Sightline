@@ -153,7 +153,7 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
           {keys.map((k, i) => (
             <div className="join-key" key={i}>
               <select aria-label={`Left key ${i + 1}`} value={k.left} onChange={(e) => setKey(i, 'left', e.target.value)}>
-                {left?.columns.map((c) => (
+                {left?.columns.filter((c) => !c.coded).map((c) => (
                   <option key={c.name} value={c.name}>
                     {c.name}
                   </option>
@@ -161,7 +161,7 @@ export function JoinDialog({ datasets, leftId, onCancel, onCreated }: Props): Re
               </select>
               <span className="muted">=</span>
               <select aria-label={`Right key ${i + 1}`} value={k.right} onChange={(e) => setKey(i, 'right', e.target.value)}>
-                {right?.columns.map((c) => (
+                {right?.columns.filter((c) => !c.coded).map((c) => (
                   <option key={c.name} value={c.name}>
                     {c.name}
                   </option>
@@ -264,11 +264,13 @@ function Stat({ label, value, warn }: { label: string; value: number; warn?: boo
 /** Same-named columns of the same kind, preferring the one closest to unique on the right (a lookup key). */
 async function suggestKeys(left: DatasetInfo, right: DatasetInfo): Promise<Keys> {
   const lower = (s: string): string => s.toLowerCase()
-  const match = (name: string): DatasetInfo['columns'][number] | undefined => right.columns.find((c) => lower(c.name) === lower(name))
-  const common = left.columns.filter((c) => match(c.name)?.kind === c.kind)
+  const leftCols = left.columns.filter((c) => !c.coded)
+  const rightCols = right.columns.filter((c) => !c.coded)
+  const match = (name: string): DatasetInfo['columns'][number] | undefined => rightCols.find((c) => lower(c.name) === lower(name))
+  const common = leftCols.filter((c) => match(c.name)?.kind === c.kind)
   if (common.length === 0) {
-    const l = left.columns[0]
-    const r = right.columns.find((c) => c.kind === l.kind) ?? right.columns[0]
+    const l = leftCols[0]
+    const r = rightCols.find((c) => c.kind === l.kind) ?? rightCols[0]
     return l && r ? [{ left: l.name, right: r.name }] : []
   }
   let best = common[0]

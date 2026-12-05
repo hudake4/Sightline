@@ -8,6 +8,11 @@ export interface ColumnInfo {
   kind: ColumnKind
   /** True for calculated fields. */
   calculated?: boolean
+  /**
+   * Set on the numeric code Sightline derives from a text column (see shared/codes.ts): value n stands for
+   * `labels[n - 1]`. Charts show the labels wherever the code would appear.
+   */
+  coded?: { source: string; labels: string[] }
 }
 
 export interface DatasetInfo {
@@ -126,7 +131,14 @@ export interface DatasetProfile {
 }
 
 export type Agg = 'sum' | 'avg' | 'min' | 'max' | 'median' | 'count' | 'countd'
-export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'histogram' | 'pie' | 'heatmap'
+/** Chart types wired through the hand-written switches in db.ts, chartOption.ts, ChartView.tsx and ExploreView.tsx. */
+export type LegacyChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | 'histogram' | 'density' | 'pie' | 'heatmap' | 'waterfall' | 'funnel' | 'calendar'
+/**
+ * Chart types plugged in through the per-chart registries (src/shared/charts, src/main/charts, src/renderer/src/lib/charts).
+ * Every member already has a module in each registry; see docs/chart-types-design.md.
+ */
+export type ExtendedChartType = 'sankey' | 'sunburst' | 'radar' | 'candlestick' | 'parallel' | 'scatterMatrix' | 'kpi' | 'map'
+export type ChartType = LegacyChartType | ExtendedChartType
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
 
 export interface Filter {
@@ -148,6 +160,18 @@ export interface ChartSpec {
   y?: string
   agg: Agg
   color?: string
+  /** Numeric field that sizes the points of a bubble chart. */
+  size?: string
+  /** Fill opacity of bubbles (0.1-1); cosmetic, so it never re-runs the query. */
+  opacity?: number
+  /**
+   * Wells that hold several fields, or that have their own name (`levels`, `measures`, `open`...), keyed by well id.
+   * Only the extended chart types read it; `x`, `y`, `color` and `size` stay top-level single-field wells. Each chart's
+   * definition in src/shared/charts lists the wells it reads. Field order is meaningful (ring order, axis order...).
+   */
+  wells?: Record<string, string[]>
+  /** Per-chart settings of the extended chart types (comparison period, map region...), keyed by the chart's own names. */
+  options?: Record<string, string | number | boolean>
   filters: Filter[]
   limit: number
 }
@@ -158,6 +182,12 @@ export interface ChartRow {
   c?: string | null
   /** Upper edge of a histogram bin. */
   x2?: number
+  /** Size value of a bubble point. */
+  s?: number
+  /** Values of several dimensions, in well order (Sankey steps, sunburst rings). Nulls read '(null)' like `x`. */
+  path?: string[]
+  /** Values of several measures, in well order (radar axes, OHLC, parallel axes, scatter-matrix columns). */
+  v?: (number | null)[]
 }
 
 export interface ChartResult {
@@ -166,18 +196,48 @@ export interface ChartResult {
   truncated: boolean
   /** Row count of the filtered dataset. */
   matched: number
+  /** Scalar results that are not rows (a KPI's headline value and its prior period...), keyed by the chart's own names. */
+  stats?: Record<string, number | null>
 }
 
 export type InsightSeverity = 'info' | 'notable' | 'warning'
 
+export type InsightCategory = 'quality' | 'correlation' | 'outlier' | 'trend' | 'distribution' | 'segment'
+
+export interface InsightFact {
+  label: string
+  value: string
+}
+
 export interface Insight {
   id: string
   severity: InsightSeverity
-  category: 'quality' | 'correlation' | 'outlier' | 'trend' | 'distribution'
+  category: InsightCategory
   title: string
+  /** One or two sentences saying what was found. */
   detail: string
+  /** The numbers behind the finding. */
+  facts?: InsightFact[]
+  /** Concrete values that show the problem (misspellings, extreme values, rows that failed to parse...). */
+  examples?: string[]
+  /** Fields the finding is about. */
+  columns?: string[]
+  /** Why it matters and what to do about it. */
+  advice?: string
+  /** Strength of the evidence (0-1); orders findings of the same severity. */
+  score?: number
   /** Chart the user can open to inspect the finding. */
   chart?: Partial<ChartSpec>
+}
+
+export interface InsightReport {
+  insights: Insight[]
+  /** Limits of the analysis: checks that could not run, columns that were left out, fields that were chosen automatically. */
+  notes: string[]
+  rows: number
+  columns: number
+  /** Time the analysis took. */
+  ms: number
 }
 
 export interface DriverResult {
@@ -229,7 +289,7 @@ export interface SightlineApi {
   profile(datasetId: string): Promise<DatasetProfile>
   chart(spec: ChartSpec): Promise<ChartResult>
   distinctValues(datasetId: string, field: string, limit: number): Promise<string[]>
-  insights(datasetId: string): Promise<Insight[]>
+  insights(datasetId: string): Promise<InsightReport>
   drivers(spec: BreakdownSpec): Promise<DriverResult[]>
   preview(datasetId: string, limit: number): Promise<PreviewRow[]>
   exportPdf(defaultName: string): Promise<string | null>

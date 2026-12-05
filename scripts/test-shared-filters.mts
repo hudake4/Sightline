@@ -67,6 +67,8 @@ assert.equal(pickFilters({ chart: 'line', x: 'order_date', color: 'region', time
 assert.equal(pickFilters({ chart: 'line', x: 'order_date', color: 'region', timeBin: 'year' }, [...cols], { x: '2022', series: 'East' })[1].field, 'region')
 assert.equal(pickFilters({ chart: 'line', x: 'order_date', color: 'region', timeBin: 'year' }, [...cols], { x: '2022', series: 'Other' }).length, 1)
 assert.deepEqual(pickFilters({ chart: 'histogram', x: 'sales', color: undefined, timeBin: 'month' }, [...cols], { x: 0, x2: 100 }), [{ field: 'sales', op: 'range', min: 0, max: 100 }])
+// a calendar cell is one day, whatever the time bin says
+assert.deepEqual(pickFilters({ chart: 'calendar', x: 'order_date', color: undefined, timeBin: 'year' }, [...cols], { x: '2022-03-04' }), [{ field: 'order_date', op: 'in', values: ['2022-03-04'], bin: 'day' }])
 assert.deepEqual(pickFilters({ chart: 'scatter', x: 'sales', color: undefined, timeBin: 'month' }, [...cols], { x: 5 }), [])
 
 // storage parsing drops junk and keeps well-formed entries
