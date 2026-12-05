@@ -23,6 +23,9 @@ import type {
 } from '../shared/types'
 import { encodeText } from './calcFields.ts'
 import { latestYears } from '../shared/calendar.ts'
+import { isExtendedChart } from '../shared/charts/index.ts'
+import { wellFields } from '../shared/charts/wells.ts'
+import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 
 const MAX_COLOR_SERIES = 7
@@ -413,7 +416,33 @@ async function calendarRows(ds: Dataset, col: ColumnInfo, filters: string, yAgg:
   return { rows: rows.map((r) => ({ x: String(r.x), y: num(r.y) })), truncated }
 }
 
+const clampLimit = (limit: number): number => Math.min(Math.max(Math.floor(limit) || 30, 1), 500)
+
+/** What an extended chart type's query module receives (see src/main/charts/types.ts). Exported for tests. */
+export async function chartContext(spec: ChartSpec): Promise<QueryContext> {
+  const ds = get(spec.datasetId)
+  const filters = where(ds, spec.filters)
+  const matched = await matchedRows(ds, filters)
+  const yCol = spec.y ? column(ds, spec.y, 'Y') : undefined
+  const agg: Agg = yCol ? spec.agg : 'count'
+  return {
+    spec,
+    ds,
+    where: filters,
+    matched,
+    limit: clampLimit(spec.limit),
+    agg,
+    yAgg: aggExpr(agg, yCol),
+    well: (id) => wellFields(spec, id).map((f) => column(ds, f, id)),
+    sql: { run, ident, lit, num, and, aggExpr, dimExpr, colorExpr: (col, w, yAgg, fold) => colorExpr(ds, col, w, yAgg, fold) }
+  }
+}
+
 export async function chart(spec: ChartSpec): Promise<ChartResult> {
+  if (isExtendedChart(spec.chart)) {
+    const query = CHART_QUERIES[spec.chart]
+    return query(await chartContext(spec))
+  }
   const ds = get(spec.datasetId)
   const filters = where(ds, spec.filters)
   const matched = await matchedRows(ds, filters)
@@ -422,7 +451,7 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   const cCol = spec.color ? column(ds, spec.color, 'color') : undefined
   const agg: Agg = yCol ? spec.agg : 'count'
   const yAgg = aggExpr(agg, yCol)
-  const limit = Math.min(Math.max(Math.floor(spec.limit) || 30, 1), 500)
+  const limit = clampLimit(spec.limit)
 
   if (spec.chart === 'histogram') {
     if (!xCol || xCol.kind !== 'numeric') throw new Error('A histogram needs a numeric X field')

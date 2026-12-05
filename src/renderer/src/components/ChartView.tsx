@@ -1,17 +1,15 @@
 import * as echarts from 'echarts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
+import { chartDef, isExtendedChart } from '../../../shared/charts/index.ts'
+import { wellsReady } from '../../../shared/charts/wells.ts'
 import { buildOption, shown, type ChartContext } from '../lib/chartOption'
+import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
+import { defaultTable } from '../lib/charts/table'
 import { density, full, measureLabel } from '../lib/format'
 import { useDark } from '../lib/theme'
 
-export interface ChartPick {
-  /** The clicked x value (category, bin start or date). */
-  x?: string | number
-  x2?: number
-  /** The clicked series name when the chart is split by color. */
-  series?: string
-}
+export type { ChartPick }
 
 export interface ChartHandle {
   png(): string | null
@@ -37,6 +35,9 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   const [result, setResult] = useState<ChartResult | null>(null)
   const resultRef = useRef<ChartResult | null>(null)
   resultRef.current = result
+  // The click handler is bound once per chart type; it reads the latest spec (wells may have changed) through this.
+  const specRef = useRef(spec)
+  specRef.current = spec
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -45,6 +46,9 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
   const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
+  // Extended charts read their multi-field wells and options when drawing, so changes to them redraw.
+  const wellsKey = JSON.stringify(spec.wells ?? null)
+  const optionsKey = JSON.stringify(spec.options ?? null)
 
   useEffect(() => {
     if (!ready) {
@@ -82,7 +86,14 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     const inst = echarts.init(host.current, undefined, { renderer: 'canvas' })
     chart.current = inst
     inst.on('click', (p) => {
-      const d = p as unknown as { name?: string; value?: unknown; seriesName?: string; dataIndex: number; componentType: string; seriesType?: string }
+      const d = p as unknown as ChartClick
+      // Extended chart types decide for themselves what a click selects.
+      if (isExtendedChart(spec.chart)) {
+        const res = resultRef.current
+        const picked = res ? CHART_RENDERERS[spec.chart].pick?.(d, res, specRef.current) : null
+        if (picked) pick.current?.(picked)
+        return
+      }
       if (d.componentType !== 'series' || d.seriesType === 'scatter') return
       const series = spec.color ? d.seriesName : undefined
       if (spec.chart === 'histogram') {
@@ -126,7 +137,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     const option = buildOption(spec, result, { dark, xKind, ...dictionaries })
     chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, xKind, dictionaries])
+  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
 
@@ -151,6 +162,8 @@ const MEASURE_AGGS = new Set(['avg', 'median', 'min', 'max'])
  */
 function dictionariesFor(spec: ChartSpec, ds: DatasetInfo): Dictionaries {
   const coded = (n?: string): string[] | undefined => ds.columns.find((c) => c.name === n)?.coded?.labels
+  // Extended charts get their categories as labels from the server; only a coded color field names its series.
+  if (isExtendedChart(spec.chart)) return { colorLabels: coded(spec.color) }
   const aggregated = spec.chart !== 'scatter' && spec.chart !== 'histogram'
   const yMeasure = spec.chart === 'scatter' || MEASURE_AGGS.has(spec.agg)
   return {
@@ -163,6 +176,7 @@ function dictionariesFor(spec: ChartSpec, ds: DatasetInfo): Dictionaries {
 
 function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: ChartResult | null; dictionaries: Dictionaries }): React.JSX.Element {
   if (!result) return <div className="chart-canvas" />
+  if (isExtendedChart(spec.chart)) return <DataTable data={CHART_RENDERERS[spec.chart].table?.(spec, result) ?? defaultTable(spec, result)} />
   const hasColor = result.rows.some((r) => r.c !== undefined)
   const hist = spec.chart === 'histogram'
   const bubble = spec.chart === 'bubble'
@@ -194,8 +208,41 @@ function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: 
   )
 }
 
+/** The Table view of an extended chart. */
+function DataTable({ data }: { data: ResultTableData }): React.JSX.Element {
+  const cell = (v: string | number | null, numeric?: boolean): string => (v === null ? (numeric ? '–' : '(null)') : typeof v === 'number' ? full(v) : v)
+  return (
+    <div className="chart-table">
+      <table className="grid">
+        <thead>
+          <tr>
+            {data.columns.map((c, i) => (
+              <th key={i} className={c.numeric ? 'num' : undefined}>
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.slice(0, 500).map((r, i) => (
+            <tr key={i}>
+              {r.map((v, j) => (
+                <td key={j} className={data.columns[j]?.numeric ? 'num' : undefined}>
+                  {cell(v, data.columns[j]?.numeric)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
   const has = (n?: string): boolean => !!n && ds.columns.some((c) => c.name === n)
+  const def = chartDef(spec.chart)
+  if (def) return wellsReady(spec, def, ds.columns)
   switch (spec.chart) {
     case 'histogram':
     case 'density':
@@ -217,6 +264,8 @@ function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
 }
 
 function prompt(spec: ChartSpec): string {
+  const def = chartDef(spec.chart)
+  if (def) return def.status === 'ready' ? def.prompt : `${def.label} charts are not available yet. Their field wells are shown so they can be tried out.`
   switch (spec.chart) {
     case 'histogram':
       return 'Choose a numeric field for X to see its distribution.'

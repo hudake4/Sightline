@@ -131,7 +131,14 @@ export interface DatasetProfile {
 }
 
 export type Agg = 'sum' | 'avg' | 'min' | 'max' | 'median' | 'count' | 'countd'
-export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | 'histogram' | 'density' | 'pie' | 'heatmap' | 'waterfall' | 'funnel' | 'calendar'
+/** Chart types wired through the hand-written switches in db.ts, chartOption.ts, ChartView.tsx and ExploreView.tsx. */
+export type LegacyChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | 'histogram' | 'density' | 'pie' | 'heatmap' | 'waterfall' | 'funnel' | 'calendar'
+/**
+ * Chart types plugged in through the per-chart registries (src/shared/charts, src/main/charts, src/renderer/src/lib/charts).
+ * Every member already has a module in each registry; see docs/chart-types-design.md.
+ */
+export type ExtendedChartType = 'sankey' | 'sunburst' | 'radar' | 'candlestick' | 'parallel' | 'scatterMatrix' | 'kpi' | 'map'
+export type ChartType = LegacyChartType | ExtendedChartType
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
 
 export interface Filter {
@@ -157,6 +164,14 @@ export interface ChartSpec {
   size?: string
   /** Fill opacity of bubbles (0.1-1); cosmetic, so it never re-runs the query. */
   opacity?: number
+  /**
+   * Wells that hold several fields, or that have their own name (`levels`, `measures`, `open`...), keyed by well id.
+   * Only the extended chart types read it; `x`, `y`, `color` and `size` stay top-level single-field wells. Each chart's
+   * definition in src/shared/charts lists the wells it reads. Field order is meaningful (ring order, axis order...).
+   */
+  wells?: Record<string, string[]>
+  /** Per-chart settings of the extended chart types (comparison period, map region...), keyed by the chart's own names. */
+  options?: Record<string, string | number | boolean>
   filters: Filter[]
   limit: number
 }
@@ -169,6 +184,10 @@ export interface ChartRow {
   x2?: number
   /** Size value of a bubble point. */
   s?: number
+  /** Values of several dimensions, in well order (Sankey steps, sunburst rings). Nulls read '(null)' like `x`. */
+  path?: string[]
+  /** Values of several measures, in well order (radar axes, OHLC, parallel axes, scatter-matrix columns). */
+  v?: (number | null)[]
 }
 
 export interface ChartResult {
@@ -177,6 +196,8 @@ export interface ChartResult {
   truncated: boolean
   /** Row count of the filtered dataset. */
   matched: number
+  /** Scalar results that are not rows (a KPI's headline value and its prior period...), keyed by the chart's own names. */
+  stats?: Record<string, number | null>
 }
 
 export type InsightSeverity = 'info' | 'notable' | 'warning'

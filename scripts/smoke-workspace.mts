@@ -68,7 +68,7 @@ await ok('drops broken entries with warnings but keeps the rest', () => {
       { id: 'd1', source: { kind: 'file', path: 'dup.csv' } }, // duplicate id
       { source: { kind: 'file', path: 'x.csv' } }, // no id
       { id: 'd3', source: { kind: 'file' } }, // file source without a path
-      { id: 'd4', source: { kind: 'file', path: 'b.csv' }, spec: { chart: 'sunburst' } } // bad chart, entry survives
+      { id: 'd4', source: { kind: 'file', path: 'b.csv' }, spec: { chart: 'treemap' } } // bad chart, entry survives
     ],
     pins: [
       ...good.pins,
