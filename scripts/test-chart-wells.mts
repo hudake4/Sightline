@@ -99,7 +99,7 @@ assert.equal(fitWells({ ...messy, y: undefined }, sankey, cols).agg, 'count', 'n
 assert.equal(fitWells({ ...base, chart: 'radar', agg: 'avg', wells: { measures: ['sales', 'profit', 'qty'] } }, ready(CHART_DEFS.radar), cols).agg, 'avg', 'charts without a y well keep their aggregate')
 assert.equal(wellsReady(fitted, sankey, cols), true)
 assert.equal(wellsReady(withWell(fitted, 'levels', ['region']), sankey, cols), false, 'below the minimum')
-assert.equal(wellsReady(fitted, CHART_DEFS.sankey, cols), false, 'planned charts are never ready')
+assert.equal(wellsReady(fitted, { ...CHART_DEFS.sankey, status: 'planned' }, cols), false, 'planned charts are never ready')
 const map = ready(CHART_DEFS.map)
 assert.equal(wellsReady({ ...base, chart: 'map', x: 'region' }, map, cols), true, 'map: region alone')
 assert.equal(wellsReady({ ...base, chart: 'map', wells: { lat: ['sales'] } }, map, cols), false, 'map: latitude alone')
