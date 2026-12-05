@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/hudake4/Sightline/compare/v0.4.0...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* **charts:** KPI and radar charts ([33e09dc](https://github.com/hudake4/Sightline/commit/33e09dc09bb09637669509b7730c846d4953220f))
+* **explore:** candlestick, parallel coordinates and scatter matrix charts ([94c52c1](https://github.com/hudake4/Sightline/commit/94c52c1e75be152cb5a41c7863ff685a143123f4))
+* **explore:** field-well model and registries for extended chart types ([9e93342](https://github.com/hudake4/Sightline/commit/9e933422895e03da719456edebe1920aa710505d))
+* **explore:** map chart (choropleth and point maps) ([73d98c6](https://github.com/hudake4/Sightline/commit/73d98c69d9378d70e87683628a983f88834bca07))
+* **explore:** show all extended chart types, drop the preview gate, list new tests in README ([660083b](https://github.com/hudake4/Sightline/commit/660083b55b54f854d88848c95e8dc6f763ed1ce9))
+* **explore:** sunburst and sankey charts ([f40be11](https://github.com/hudake4/Sightline/commit/f40be1162b8981132880e1fa701dd5b936ee7bf5))
+
+
+### Bug Fixes
+
+* **charts:** keep the map scope under filters, harden wells and region matching, note undrawn rows ([555adbd](https://github.com/hudake4/Sightline/commit/555adbdb18a45e88c755ce51d152d45e58282245))
+
 ## [0.4.0](https://github.com/hudake4/Sightline/compare/v0.3.0...v0.4.0) (2026-12-05)
 
 
