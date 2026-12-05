@@ -55,7 +55,8 @@ async function cdp(port) {
     if (msg.id && pending.has(msg.id)) {
       const { res, rej } = pending.get(msg.id)
       pending.delete(msg.id)
-      msg.error ? rej(new Error(msg.error.message)) : res(msg.result)
+      if (msg.error) rej(new Error(msg.error.message))
+      else res(msg.result)
     }
   }
   const send = (method, params = {}) => new Promise((res, rej) => { pending.set(++id, { res, rej }); ws.send(JSON.stringify({ id, method, params })) })

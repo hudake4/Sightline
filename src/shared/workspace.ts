@@ -307,7 +307,7 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
 export function parseWorkspace(text: string): ParsedWorkspace {
   let raw: unknown
   try {
-    raw = JSON.parse(text.replace(/^﻿/, ''))
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     throw new WorkspaceError('The file is not valid JSON, so it cannot be a Sightline workspace.')
   }
