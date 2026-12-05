@@ -3,6 +3,7 @@ import { codeOf } from '../../../shared/codes'
 import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
 import { CHART_DEFS, chartDef, EXTENDED_CHART_TYPES, hasColorWell, isExtendedChart, type WellDef } from '../../../shared/charts/index.ts'
 import { fitWells, wellColumns, wellFields, withWell } from '../../../shared/charts/wells.ts'
+import { mapDefaults } from '../../../shared/charts/map.ts'
 import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
@@ -241,7 +242,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
               aria-selected={spec.chart === c.type}
               className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
               title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
-              onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset) })}
+              onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset), ...mapDefaults(c.type, rawSpec, dataset.columns) })}
             >
               {c.label}
             </button>
