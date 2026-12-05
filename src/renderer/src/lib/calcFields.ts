@@ -14,6 +14,7 @@ export function pruneSpec(spec: ChartSpec, ds: DatasetInfo, rename?: [string, st
     y,
     agg: spec.y && !y ? 'count' : spec.agg,
     color: map(spec.color),
+    size: map(spec.size),
     filters: spec.filters.flatMap((f) => {
       const field = map(f.field)
       return field ? [{ ...f, field }] : []

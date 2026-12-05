@@ -7,7 +7,10 @@ const smallFmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 
 export const compact = (n: number): string => (Math.abs(n) < 1 ? smallFmt.format(n) : compactFmt.format(n))
 export const full = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : fullFmt.format(n))
-export const percent = (n: number, digits = 0): string => `${(n * 100).toFixed(digits)}%`
+// Densities are tiny (the area under a curve is 1), so show significant digits rather than decimals.
+const densityFmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 })
+export const density = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : densityFmt.format(n))
+export const percent =(n: number, digits = 0): string => `${(n * 100).toFixed(digits)}%`
 
 export const AGG_LABEL: Record<Agg, string> = {
   sum: 'Sum',
@@ -47,6 +50,10 @@ export function chartTitle(spec: ChartSpec): string {
       return `Distribution of ${spec.x ?? '…'}${by}`
     case 'scatter':
       return `${spec.y ?? '…'} vs ${spec.x ?? '…'}${by}`
+    case 'bubble':
+      return `${spec.y ?? '…'} vs ${spec.x ?? '…'}, sized by ${spec.size ?? '…'}${by}`
+    case 'density':
+      return `Density of ${spec.x ?? '…'}${by}`
     case 'heatmap':
       return `${measureLabel(spec)}: ${spec.x ?? '…'} × ${spec.color ?? '…'}`
     default:

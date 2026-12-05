@@ -2,7 +2,7 @@ import * as echarts from 'echarts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
 import { buildOption, shown, type ChartContext } from '../lib/chartOption'
-import { full, measureLabel } from '../lib/format'
+import { density, full, measureLabel } from '../lib/format'
 import { useDark } from '../lib/theme'
 
 export interface ChartPick {
@@ -40,7 +40,8 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
-  const key = JSON.stringify(spec)
+  // Opacity is cosmetic: changing it must redraw, not re-run (and re-sample) the query.
+  const key = JSON.stringify({ ...spec, opacity: undefined })
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
   const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
@@ -120,7 +121,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     const option = buildOption(spec, result, { dark, xKind, ...dictionaries })
     chart.current.setOption(paper ? { ...option, animation: false } : option, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, xKind, dictionaries])
+  }, [result, dark, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
 
@@ -159,6 +160,7 @@ function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: 
   if (!result) return <div className="chart-canvas" />
   const hasColor = result.rows.some((r) => r.c !== undefined)
   const hist = spec.chart === 'histogram'
+  const bubble = spec.chart === 'bubble'
   return (
     <div className="chart-table">
       <table className="grid">
@@ -167,7 +169,8 @@ function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: 
             <th>{hist ? `${spec.x} (from)` : (spec.x ?? 'All')}</th>
             {hist && <th>{spec.x} (to)</th>}
             {hasColor && <th>{spec.color}</th>}
-            <th className="num">{hist ? 'Rows' : spec.chart === 'scatter' ? spec.y : measureLabel(spec)}</th>
+            <th className="num">{hist ? 'Rows' : spec.chart === 'scatter' || bubble ? spec.y : spec.chart === 'density' ? 'Density' : measureLabel(spec)}</th>
+            {bubble && <th className="num">{spec.size}</th>}
           </tr>
         </thead>
         <tbody>
@@ -176,7 +179,8 @@ function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: 
               <td>{typeof r.x === 'number' ? shown(r.x, dictionaries.xAxisLabels) : (r.x ?? '(null)')}</td>
               {hist && <td>{full(r.x2)}</td>}
               {hasColor && <td>{r.c}</td>}
-              <td className="num">{r.y !== null && dictionaries.yAxisLabels ? shown(r.y, dictionaries.yAxisLabels) : full(r.y)}</td>
+              <td className="num">{r.y !== null && dictionaries.yAxisLabels ? shown(r.y, dictionaries.yAxisLabels) : spec.chart === 'density' ? density(r.y) : full(r.y)}</td>
+              {bubble && <td className="num">{full(r.s)}</td>}
             </tr>
           ))}
         </tbody>
@@ -189,9 +193,12 @@ function isReady(spec: ChartSpec, ds: DatasetInfo): boolean {
   const has = (n?: string): boolean => !!n && ds.columns.some((c) => c.name === n)
   switch (spec.chart) {
     case 'histogram':
+    case 'density':
       return has(spec.x)
     case 'scatter':
       return has(spec.x) && has(spec.y)
+    case 'bubble':
+      return has(spec.x) && has(spec.y) && has(spec.size)
     case 'heatmap':
       return has(spec.x) && has(spec.color)
     case 'waterfall':
@@ -206,8 +213,12 @@ function prompt(spec: ChartSpec): string {
   switch (spec.chart) {
     case 'histogram':
       return 'Choose a numeric field for X to see its distribution.'
+    case 'density':
+      return 'Choose a numeric field for X to see its smoothed distribution.'
     case 'scatter':
       return 'Choose numeric fields for X and Y.'
+    case 'bubble':
+      return 'Choose numeric fields for X, Y and Size.'
     case 'heatmap':
       return 'Choose a field for X and a field for Rows.'
     case 'waterfall':

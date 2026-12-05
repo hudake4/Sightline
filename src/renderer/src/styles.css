@@ -99,6 +99,7 @@ select:disabled { opacity: 0.5; }
 select option, select optgroup { background: var(--raised); color: var(--ink); }
 .field-label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-2); }
 .field-label.compact select { min-width: 110px; }
+.field-label .opacity-slider { width: 150px; accent-color: var(--accent); }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .notice { margin: 12px 20px 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .notice.error { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); }

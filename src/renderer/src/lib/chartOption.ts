@@ -2,7 +2,7 @@ import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartRow, ChartSpec, ColumnKind } from '../../../shared/types'
 import { codeText } from '../../../shared/codes'
 import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
-import { compact, full, measureLabel, percent } from './format'
+import { compact, density, full, measureLabel, percent } from './format'
 import { CATEGORICAL, CHROME, SEQUENTIAL } from './theme'
 
 export interface ChartContext {
@@ -53,6 +53,15 @@ function groups(rows: ChartRow[], dark: boolean, order?: string[]): Group[] {
     rows: map.get(name) ?? [],
     color: name === 'Other' ? chrome.other : palette[i % palette.length]
   }))
+}
+
+const BUBBLE_MIN = 5
+const BUBBLE_MAX = 26
+export const BUBBLE_OPACITY = { min: 0.1, max: 1, step: 0.05, initial: 0.5 }
+
+/** Bubble diameter in px: area grows with the size value's position between the smallest and largest. */
+function bubbleDiameter(lo: number, hi: number): (s: number | undefined) => number {
+  return (s) => (hi > lo && s !== undefined ? BUBBLE_MIN + (BUBBLE_MAX - BUBBLE_MIN) * Math.sqrt((s - lo) / (hi - lo)) : (BUBBLE_MIN + BUBBLE_MAX) / 2)
 }
 
 function base(spec: ChartSpec, ctx: ChartContext, seriesCount: number): EChartsOption {
@@ -222,6 +231,76 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
           symbolSize: 7,
           itemStyle: { color: g.color, opacity: 0.65, borderColor: chrome.surface, borderWidth: 0.5 },
           large: true
+        }))
+      }
+
+    case 'bubble': {
+      let lo = Infinity
+      let hi = -Infinity
+      for (const r of res.rows) {
+        lo = Math.min(lo, r.s ?? lo)
+        hi = Math.max(hi, r.s ?? hi)
+      }
+      const diameter = bubbleDiameter(lo, hi)
+      return {
+        ...opt,
+        // Room above the plot for the Y axis name, which a lone series (no legend) would otherwise clip.
+        legend: gs.length >= 2 ? { ...(opt.legend as object), left: 'auto', right: 16 } : opt.legend,
+        grid: { ...(opt.grid as object), top: gs.length >= 2 ? 36 : 28, bottom: 28 },
+        tooltip: {
+          ...opt.tooltip,
+          trigger: 'item',
+          formatter: (p: unknown) => {
+            const { value, seriesName } = p as { value: number[]; seriesName: string }
+            const head = gs.length > 1 ? `<b>${seriesName}</b><br/>` : ''
+            return `${head}${spec.x}: ${full(value[0])}<br/>${spec.y}: ${full(value[1])}<br/>${spec.size}: ${full(value[2])}`
+          }
+        },
+        xAxis: { ...crossAxis(ctx, 'numeric', spec.x), splitLine: { lineStyle: { color: chrome.grid } } },
+        yAxis: { ...valueAxis(ctx, spec.y), scale: true },
+        graphic: Number.isFinite(lo)
+          ? { type: 'text', right: 16, bottom: 4, silent: true, style: { text: `Size: ${spec.size} (${compact(lo)} – ${compact(hi)})`, fill: chrome.muted, fontSize: 11 } }
+          : undefined,
+        series: gs.map((g) => ({
+          type: 'scatter' as const,
+          name: g.name || spec.y || '',
+          // Largest first, so small bubbles are drawn on top of big ones instead of hidden under them.
+          data: [...g.rows].sort((a, b) => (b.s ?? 0) - (a.s ?? 0)).map((r) => [r.x, r.y, r.s]),
+          symbolSize: (v: number[]) => diameter(v[2]),
+          itemStyle: { color: g.color, opacity: spec.opacity ?? BUBBLE_OPACITY.initial, borderColor: g.color, borderWidth: 1 },
+          emphasis: { focus: 'series' as const, itemStyle: { opacity: Math.min(1, (spec.opacity ?? BUBBLE_OPACITY.initial) + 0.4) } }
+        }))
+      }
+    }
+
+    case 'density':
+      return {
+        ...opt,
+        // The Y axis name sits at the top left, so the legend moves to the right instead of centring over it.
+        legend: gs.length >= 2 ? { ...(opt.legend as object), left: 'auto', right: 16 } : opt.legend,
+        grid: { ...(opt.grid as object), top: gs.length >= 2 ? 36 : 28, bottom: 28 },
+        tooltip: {
+          ...opt.tooltip,
+          trigger: 'axis',
+          axisPointer: { type: 'line', snap: true, lineStyle: { color: chrome.axis } },
+          formatter: (ps: unknown) => {
+            const list = ps as { value: number[]; seriesName: string; marker: string }[]
+            const lines = list.map((p) => `${p.marker}${gs.length > 1 ? `${p.seriesName}: ` : ''}${density(p.value[1])}`)
+            return `${spec.x}: ${full(list[0].value[0])}<br/>${lines.join('<br/>')}`
+          }
+        },
+        xAxis: crossAxis(ctx, 'numeric', spec.x),
+        yAxis: valueAxis(ctx, 'Density'),
+        series: gs.map((g) => ({
+          type: 'line' as const,
+          name: g.name || spec.x || '',
+          data: g.rows.map((r) => [r.x, r.y]),
+          showSymbol: false,
+          smooth: true,
+          lineStyle: { width: 2, color: g.color },
+          itemStyle: { color: g.color },
+          areaStyle: { color: g.color, opacity: gs.length > 1 ? 0.12 : 0.18 },
+          emphasis: { focus: 'series' as const }
         }))
       }
 

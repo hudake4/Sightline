@@ -62,7 +62,7 @@ export interface MarkPick {
 
 /** Filters that selecting a mark implies, the same ones Explore's click-to-drill creates. */
 export function pickFilters(spec: Pick<ChartSpec, 'chart' | 'x' | 'color' | 'timeBin'>, columns: ColumnInfo[], pick: MarkPick): Filter[] {
-  if (spec.chart === 'scatter' || pick.x === undefined) return []
+  if (spec.chart === 'scatter' || spec.chart === 'bubble' || spec.chart === 'density' || pick.x === undefined) return []
   const out: Filter[] = []
   const xCol = columns.find((c) => c.name === spec.x)
   // Charts name a code by its label; a filter on the code field carries the code itself.
