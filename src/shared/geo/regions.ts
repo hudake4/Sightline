@@ -247,10 +247,11 @@ export const WORLD_REGIONS: readonly (readonly string[])[] = [
   ["Zimbabwe","ZW","ZWE","Republic of Zimbabwe"]
 ]
 
-/** The 50 US states and the District of Columbia. */
+/** The 50 US states, the District of Columbia and the inhabited territories (Puerto Rico, US Virgin Islands, Guam, Northern Mariana Islands, American Samoa). */
 export const US_STATES: readonly (readonly string[])[] = [
   ["Alabama","AL","US-AL","Ala."],
   ["Alaska","AK","US-AK"],
+  ["American Samoa","AS","ASM"],
   ["Arizona","AZ","US-AZ","Ariz."],
   ["Arkansas","AR","US-AR","Ark."],
   ["California","CA","US-CA","Calif."],
@@ -260,6 +261,7 @@ export const US_STATES: readonly (readonly string[])[] = [
   ["District of Columbia","DC","US-DC","Washington DC"],
   ["Florida","FL","US-FL","Fla."],
   ["Georgia","GA","US-GA"],
+  ["Guam","GU","GUM","Territory of Guam"],
   ["Hawaii","HI","US-HI"],
   ["Idaho","ID","US-ID"],
   ["Illinois","IL","US-IL","Ill."],
@@ -284,15 +286,18 @@ export const US_STATES: readonly (readonly string[])[] = [
   ["New York","NY","US-NY"],
   ["North Carolina","NC","US-NC"],
   ["North Dakota","ND","US-ND"],
+  ["Northern Mariana Islands","MP","MNP","N. Mariana Is.","Commonwealth of the Northern Mariana Islands"],
   ["Ohio","OH","US-OH"],
   ["Oklahoma","OK","US-OK","Okla."],
   ["Oregon","OR","US-OR","Ore."],
   ["Pennsylvania","PA","US-PA","Commonwealth of Pennsylvania"],
+  ["Puerto Rico","PR","PRI","Commonwealth of Puerto Rico"],
   ["Rhode Island","RI","US-RI","State of Rhode Island and Providence Plantations"],
   ["South Carolina","SC","US-SC"],
   ["South Dakota","SD","US-SD"],
   ["Tennessee","TN","US-TN","Tenn."],
   ["Texas","TX","US-TX","Tex."],
+  ["United States Virgin Islands","VI","VIR","U.S. Virgin Is.","Virgin Islands (U.S.)","Virgin Islands","Virgin Islands of the United States"],
   ["Utah","UT","US-UT"],
   ["Vermont","VT","US-VT"],
   ["Virginia","VA","US-VA"],

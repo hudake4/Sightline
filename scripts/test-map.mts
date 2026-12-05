@@ -166,7 +166,17 @@ for (const [label, geo, names, rows, budget] of [
   const kb = statSync(root(`src/renderer/src/assets/geo/${label === 'us' ? 'us-states' : 'world'}.json`)).size / 1024
   assert.ok(kb < budget, `${label}: ${kb.toFixed(0)} KB is within the ${budget} KB budget`)
 }
-assert.equal(usGeo.features.length, 51, '50 states and DC')
+assert.equal(usGeo.features.length, 56, '50 states, DC and the 5 inhabited territories')
+const TERRITORIES: [string, string[]][] = [
+  ['Puerto Rico', ['PR', 'PRI', 'puerto rico', 'Commonwealth of Puerto Rico']],
+  ['Guam', ['GU', 'GUM']],
+  ['United States Virgin Islands', ['VI', 'US Virgin Islands', 'Virgin Islands (U.S.)']],
+  ['Northern Mariana Islands', ['MP', 'N. Mariana Is.']],
+  ['American Samoa', ['AS', 'ASM']]
+]
+for (const [name, spellings] of TERRITORIES) for (const s of spellings) assert.equal(matchRegion(s, 'us'), name, `"${s}" is ${name} on the US map`)
+assert.equal(matchRegion('DC', 'us'), 'District of Columbia')
+assert.equal(matchRegion('GA', 'us'), 'Georgia')
 // An alias never points at two regions within one map.
 for (const rows of [WORLD_REGIONS, US_STATES]) {
   const owner = new Map<string, string>()
@@ -270,9 +280,25 @@ const mr = await run({ datasetId: many.id, wells: { lat: ['lat'], lon: ['lon'] }
 assert.deepEqual([mr.rows.length, mr.truncated], [MAX_POINTS, true], 'points are capped')
 const textLat = await db.importFile(csv('textlat.csv', 'lat,lon\nnorth,1\n'))
 await assert.rejects(run({ datasetId: textLat.id, wells: { lat: ['lat'], lon: ['lon'] } }), /Latitude must be a number field/)
-ok('point query: aggregation by location, range checks, swap hint, cap, refusals')
+// US cities and territories: every one lands (none is range-checked away), including east of the date line (Guam, Attu).
+const usCities = await db.importFile(
+  csv(
+    'us-cities.csv',
+    ['city,state,lat,lon,n', 'New York,NY,40.71,-74.01,5', 'Honolulu,HI,21.31,-157.86,4', 'Anchorage,AK,61.22,-149.9,3', 'Attu,AK,52.85,173.17,1', 'San Juan,PR,18.47,-66.11,6', 'Charlotte Amalie,VI,18.34,-64.93,2', 'Hagatna,GU,13.48,144.75,2', 'Saipan,MP,15.18,145.75,1', 'Pago Pago,AS,-14.28,-170.7,1'].join('\n') + '\n'
+  )
+)
+const uc = await run({ datasetId: usCities.id, wells: { lat: ['lat'], lon: ['lon'] }, y: 'n' })
+assert.equal(uc.rows.length, 9, 'every US city, territory included, is located')
+assert.deepEqual(uc.stats, { points: 9, missingRows: 0, outOfRangeRows: 0, swappedRows: 0 })
+// ...and a state column that includes territories draws them on the US map instead of leaving them unmatched.
+const ucr = await run({ datasetId: usCities.id, x: 'state', y: 'n' })
+assert.equal(ucr.stats?.scope, 1, 'a column of states and territories picks the US map')
+assert.deepEqual(ucr.stats?.unmatchedValues, 0)
+assert.deepEqual(ucr.rows.map((r) => r.x).sort(), ['Alaska', 'American Samoa', 'Guam', 'Hawaii', 'New York', 'Northern Mariana Islands', 'Puerto Rico', 'United States Virgin Islands'])
+ok('point query: aggregation by location, range checks, swap hint, cap, refusals, US cities and territories')
 
 // --- Renderer -------------------------------------------------------------------------------------------------------
+const echarts = await import('echarts')
 const { renderer, registerGeo, pointBounds, MAP_NAMES } = await import('../src/renderer/src/lib/charts/map.ts')
 registerGeo('world', worldGeo)
 registerGeo('us', usGeo)
@@ -306,7 +332,14 @@ assert.deepEqual(tbl.columns.map((c) => c.label), ['Map country', 'country', 'Su
 assert.deepEqual(tbl.rows.at(-1), ['(no match)', 'Narnia', 1])
 
 const po = renderer.option(specOf({ wells: { lat: ['lat'], lon: ['lon'] }, y: 'amount' }), pr, { dark: true }) as Record<string, any>
-assert.equal(po.geo.map, MAP_NAMES.world)
+assert.equal(po.geo.map, MAP_NAMES.points)
+// The points' base map: countries, with the United States drawn as its states, and each territory drawn once, in place.
+const base = (echarts.getMap(MAP_NAMES.points) as unknown as { geoJson: FC }).geoJson.features.map((f) => f.properties.name)
+assert.equal(new Set(base).size, base.length, 'base map names are unique')
+assert.ok(!base.includes('United States') && base.includes('US: Georgia') && base.includes('Georgia') && base.includes('US: Texas'), 'US states replace the US outline; Georgia the country stays')
+assert.equal(base.length, worldGeo.features.length - 1 + 51, 'world minus the US outline, plus 50 states and DC')
+for (const [name] of TERRITORIES) assert.equal(base.filter((n) => n === name).length, 1, `${name} appears once`)
+assert.equal(base.filter((n) => n.startsWith('US: ')).length, 51)
 assert.equal(po.series[0].coordinateSystem, 'geo')
 assert.deepEqual(po.series[0].data[0], [-74, 40.7, 12], 'points are [lon, lat, value]')
 assert.ok(po.series[0].symbolSize([0, 0, 12]) > po.series[0].symbolSize([0, 0, 2]), 'larger values draw larger points')
