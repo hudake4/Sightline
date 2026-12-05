@@ -1,3 +1,5 @@
+import { chartDef } from '../../../shared/charts/index.ts'
+import { defaultTitle } from '../../../shared/charts/wells.ts'
 import type { Agg, ChartSpec, ColumnKind } from '../../../shared/types'
 
 const compactFmt = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
@@ -44,6 +46,8 @@ export function kindGlyph(kind: ColumnKind): string {
 }
 
 export function chartTitle(spec: ChartSpec): string {
+  const def = chartDef(spec.chart)
+  if (def) return def.title ? def.title(spec) : defaultTitle(def, spec)
   const by = spec.color ? ` by ${spec.color}` : ''
   switch (spec.chart) {
     case 'histogram':

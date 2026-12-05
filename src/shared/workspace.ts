@@ -6,6 +6,8 @@
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
 // - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
 //   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
+import { CHART_TYPES } from './charts/index.ts'
+import { mapWells } from './charts/wells.ts'
 import { JOIN_TYPES } from './join'
 import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, TimeBin } from './types'
 
@@ -106,7 +108,7 @@ export interface WorkspaceSaveResult {
   error?: string
 }
 
-const CHARTS: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel', 'calendar']
+const CHARTS: ChartType[] = CHART_TYPES
 const AGGS: Agg[] = ['sum', 'avg', 'min', 'max', 'median', 'count', 'countd']
 const BINS: TimeBin[] = ['none', 'year', 'quarter', 'month', 'week', 'day']
 
@@ -175,6 +177,18 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
     if (raw[k] !== undefined && typeof raw[k] !== 'string') delete out[k]
   }
   if (raw.opacity !== undefined && !(typeof raw.opacity === 'number' && raw.opacity >= 0.1 && raw.opacity <= 1)) delete out.opacity
+  // Multi-field wells: lists of field names; anything else in a well is dropped, and empty wells go.
+  if (raw.wells !== undefined) {
+    const wells = isObject(raw.wells) ? mapWells(Object.fromEntries(Object.entries(raw.wells).map(([id, v]) => [id, Array.isArray(v) ? v.filter(isString) : []])), (f) => f) : undefined
+    if (wells) out.wells = wells
+    else delete out.wells
+  }
+  // Per-chart options are plain settings: text, finite numbers or switches.
+  if (raw.options !== undefined) {
+    const entries = isObject(raw.options) ? Object.entries(raw.options).filter(([, v]) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) : []
+    if (entries.length > 0) out.options = Object.fromEntries(entries)
+    else delete out.options
+  }
   out.filters = (Array.isArray(raw.filters) ? raw.filters : []).map(sanitizeFilter).filter((f): f is Filter => f !== null)
   return out as unknown as SavedSpec
 }
@@ -191,6 +205,13 @@ export function reconcileSpec<T extends SavedSpec | ChartSpec>(spec: T, columns:
       next[k] = undefined
     }
   }
+  const wells = mapWells(spec.wells, (f) => {
+    if (known.has(f)) return f
+    dropped.push(f)
+    return undefined
+  })
+  if (wells) next.wells = wells
+  else delete next.wells
   next.filters = spec.filters.filter((f) => {
     if (known.has(f.field)) return true
     dropped.push(f.field)

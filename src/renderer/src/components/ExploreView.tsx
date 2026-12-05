@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { codeOf } from '../../../shared/codes'
-import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, TimeBin } from '../../../shared/types'
+import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
+import { CHART_DEFS, chartDef, EXTENDED_CHART_TYPES, hasColorWell, isExtendedChart, type WellDef } from '../../../shared/charts/index.ts'
+import { fitWells, wellColumns, wellFields, withWell } from '../../../shared/charts/wells.ts'
 import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
@@ -19,7 +21,17 @@ interface Props {
   onCalcs: (fields: CalcField[], rename?: [string, string]) => Promise<Extract<CalcResult, { ok: false }> | null>
 }
 
-const CHARTS: { type: ChartType; label: string }[] = [
+/** Show chart types that are still 'planned' (placeholders with live field wells): always in dev builds, else opt-in. */
+function previewCharts(): boolean {
+  if (import.meta.env.DEV) return true
+  try {
+    return localStorage.getItem('sightline.previewCharts') === '1'
+  } catch {
+    return false
+  }
+}
+
+const LEGACY_CHARTS: { type: LegacyChartType; label: string }[] = [
   { type: 'bar', label: 'Bar' },
   { type: 'line', label: 'Line' },
   { type: 'area', label: 'Area' },
@@ -34,7 +46,15 @@ const CHARTS: { type: ChartType; label: string }[] = [
   { type: 'calendar', label: 'Calendar' }
 ]
 
-const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string; size?: string }> = {
+/** The chart-type picker: the legacy types, then the extended ones that are ready (or previewed). */
+const CHARTS: { type: ChartType; label: string; planned?: boolean }[] = [
+  ...LEGACY_CHARTS,
+  ...EXTENDED_CHART_TYPES.map((t) => CHART_DEFS[t])
+    .filter((d) => d.status === 'ready' || previewCharts())
+    .map((d) => ({ type: d.type, label: d.label, planned: d.status !== 'ready' }))
+]
+
+const SHELF_LABELS: Record<LegacyChartType, { x: string; y?: string; color?: string; size?: string }> = {
   bar: { x: 'X · category', y: 'Y · measure', color: 'Split by' },
   line: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
   area: { x: 'X · time or category', y: 'Y · measure', color: 'Split by' },
@@ -55,6 +75,9 @@ const BINS: TimeBin[] = ['year', 'quarter', 'month', 'week', 'day']
 function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   const kind = (n?: string): string | undefined => ds.columns.find((c) => c.name === n)?.kind
   const coded = (n?: string): boolean => !!ds.columns.find((c) => c.name === n)?.coded
+  // Extended chart types are fitted from their well definitions.
+  const def = chartDef(spec.chart)
+  if (def) return fitWells(spec, def, ds.columns)
   const next = { ...spec }
   if (next.chart === 'scatter') {
     if (kind(next.x) !== 'numeric') next.x = undefined
@@ -96,16 +119,33 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const handle = useRef<ChartHandle | null>(null)
 
   const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
+  const def = chartDef(spec.chart)
   const xCol = dataset.columns.find((c) => c.name === spec.x)
-  const numericAgg = spec.y ? spec.agg : 'count'
-  const showAgg = !['scatter', 'bubble', 'histogram', 'density'].includes(spec.chart)
+  // The aggregate applies once there is a measure: the Y shelf, or any measure well of an extended chart.
+  const hasMeasure = def ? def.wells.some((w) => w.accepts === 'measure' && wellFields(spec, w.id).length > 0) : !!spec.y
+  const numericAgg = hasMeasure ? spec.agg : 'count'
+  const showAgg = def ? !!def.agg : !['scatter', 'bubble', 'histogram', 'density'].includes(spec.chart)
   // A calendar is always daily, so it has no time bin to choose.
-  const showBin = xCol?.kind === 'temporal' && showAgg && spec.chart !== 'calendar'
-  const labels = SHELF_LABELS[spec.chart]
+  const showBin = xCol?.kind === 'temporal' && (def ? !!def.timeBin : showAgg && spec.chart !== 'calendar')
+  const labels = isExtendedChart(spec.chart) ? null : SHELF_LABELS[spec.chart]
+  // Choosing a measure switches Count to Sum, and clearing it goes back to Count (as on the legacy Y shelf).
+  const setY = (y?: string): void => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })
+  const setWell = (well: WellDef, fields: string[]): void => {
+    if (well.id === 'y') return setY(fields[0])
+    // The first measure in a measure well switches Count to Sum, like the Y shelf.
+    const agg = well.accepts === 'measure' && fields.length > 0 && spec.agg === 'count' ? { agg: 'sum' as const } : {}
+    setSpec({ ...withWell(rawSpec, well.id, fields), ...agg })
+  }
 
   const addFilter = (f: Filter): void => update({ filters: [...spec.filters.filter((x) => !(x.field === f.field && x.op === f.op)), f] })
 
   const onPick = (p: ChartPick): void => {
+    // A chart that worked out its own filters (extended types) replaces filters on the same fields.
+    if (p.filters) {
+      const fresh = p.filters
+      update({ filters: [...spec.filters.filter((f) => !fresh.some((n) => n.field === f.field && n.op === f.op)), ...fresh] })
+      return
+    }
     if (spec.chart === 'scatter' || spec.chart === 'bubble' || spec.chart === 'density' || p.x === undefined) return
     const fresh: Filter[] = []
     // Charts name a code by its label; filters on the code field carry the code itself.
@@ -195,17 +235,32 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
       <section className="canvas">
         <div className="chart-types" role="tablist" aria-label="Chart type">
           {CHARTS.map((c) => (
-            <button key={c.type} role="tab" aria-selected={spec.chart === c.type} className={spec.chart === c.type ? 'active' : ''} onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset) })}>
+            <button
+              key={c.type}
+              role="tab"
+              aria-selected={spec.chart === c.type}
+              className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
+              title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
+              onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset) })}
+            >
               {c.label}
             </button>
           ))}
         </div>
 
         <div className="shelves">
-          <Shelf label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />
-          {labels.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' || spec.chart === 'bubble' ? 'None' : 'Count of records'} onChange={(y) => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })} />}
-          {labels.color && <Shelf label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
-          {labels.size && <Shelf label={labels.size} value={spec.size} columns={measures} onChange={(size) => update({ size })} />}
+          {def &&
+            def.wells.map((w) =>
+              w.max === 1 ? (
+                <Shelf key={w.id} label={w.label} value={wellFields(spec, w.id)[0]} columns={wellColumns(w, dataset.columns)} emptyLabel={w.emptyLabel} onChange={(f) => setWell(w, f ? [f] : [])} />
+              ) : (
+                <MultiShelf key={w.id} well={w} value={wellFields(spec, w.id)} columns={wellColumns(w, dataset.columns)} onChange={(fields) => setWell(w, fields)} />
+              )
+            )}
+          {labels && <Shelf label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />}
+          {labels?.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' || spec.chart === 'bubble' ? 'None' : 'Count of records'} onChange={setY} />}
+          {labels?.color && <Shelf label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
+          {labels?.size && <Shelf label={labels.size} value={spec.size} columns={measures} onChange={(size) => update({ size })} />}
           {spec.chart === 'bubble' && (
             <label className="field-label compact">
               Bubble opacity · {Math.round((spec.opacity ?? BUBBLE_OPACITY.initial) * 100)}%
@@ -223,8 +278,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
           {showAgg && (
             <label className="field-label compact">
               Aggregate
-              <select value={numericAgg} disabled={!spec.y} onChange={(e) => update({ agg: e.target.value as Agg })}>
-                {(spec.y ? (['sum', 'avg', 'median', 'min', 'max', 'count', 'countd'] as Agg[]) : (['count'] as Agg[])).map((a) => (
+              <select value={numericAgg} disabled={!hasMeasure} onChange={(e) => update({ agg: e.target.value as Agg })}>
+                {(hasMeasure ? (['sum', 'avg', 'median', 'min', 'max', 'count', 'countd'] as Agg[]) : (['count'] as Agg[])).map((a) => (
                   <option key={a} value={a}>
                     {AGG_LABEL[a]}
                   </option>
@@ -255,7 +310,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             {result && (
               <span className="muted small-text" aria-live="polite">
                 {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
-                {result.truncated && (spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'calendar' ? ` · latest ${CALENDAR_MAX_YEARS} years shown` : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
+                {result.truncated && (def ? (def.truncatedNote ?? ' · some data not shown') : spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'calendar' ? ` · latest ${CALENDAR_MAX_YEARS} years shown` : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
@@ -279,7 +334,8 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
           <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
           {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
           {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}
-          {!['scatter', 'bubble', 'density'].includes(spec.chart) && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
+          {def?.hint && def.status === 'ready' && <p className="hint">{def.hint}</p>}
+          {(def ? def.drill && def.status === 'ready' : !['scatter', 'bubble', 'density'].includes(spec.chart)) && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
         </div>
       </section>
 
@@ -287,7 +343,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
         <DriversPanel
           dataset={dataset}
           spec={spec}
-          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' || spec.chart === 'waterfall' || spec.chart === 'funnel' || spec.chart === 'calendar' ? { chart: 'bar' as const } : {}) })}
+          onSplit={(d) => update({ color: d, ...(hasColorWell(spec.chart) ? {} : { chart: 'bar' as const }) })}
           onDrill={(field, value) => addFilter({ field, op: 'in', values: [value] })}
         />
       )}
@@ -322,6 +378,67 @@ function FieldGroup({ title, columns, onEdit }: { title: string; columns: Column
           )}
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * A well that holds several fields, in order: chips for the chosen fields (move earlier, remove) and a list to add one.
+ * Fields can also be dragged onto it from the field list.
+ */
+function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: string[]; columns: ColumnInfo[]; onChange: (fields: string[]) => void }): React.JSX.Element {
+  const [over, setOver] = useState(false)
+  const full = value.length >= well.max
+  const add = (name: string): void => {
+    if (!full && !value.includes(name) && columns.some((c) => c.name === name)) onChange([...value, name])
+  }
+  const earlier = (i: number): void => onChange(value.map((f, j) => (j === i - 1 ? value[i] : j === i ? value[i - 1] : f)))
+  const missing = well.min - value.length
+  return (
+    <div
+      className={`shelf multi ${over ? 'over' : ''}`}
+      role="group"
+      aria-label={well.label}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        add(e.dataTransfer.getData('text/plain'))
+      }}
+    >
+      <span className="shelf-label">
+        {well.label}
+        {missing > 0 && <span className="well-need"> · {missing} more needed</span>}
+      </span>
+      <div className="well-chips">
+        {value.map((f, i) => (
+          <span className="well-chip" key={f}>
+            <span className="name">{f}</span>
+            {i > 0 && (
+              <button type="button" aria-label={`Move ${f} earlier`} title="Move earlier" onClick={() => earlier(i)}>
+                ‹
+              </button>
+            )}
+            <button type="button" aria-label={`Remove ${f}`} title="Remove" onClick={() => onChange(value.filter((x) => x !== f))}>
+              ×
+            </button>
+          </span>
+        ))}
+        <select value="" disabled={full} aria-label={`Add a field to ${well.label}`} onChange={(e) => e.target.value && add(e.target.value)}>
+          <option value="">{full ? `Full (${well.max})` : '+ Add field'}</option>
+          {columns
+            .filter((c) => !value.includes(c.name))
+            .map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+        </select>
+      </div>
     </div>
   )
 }

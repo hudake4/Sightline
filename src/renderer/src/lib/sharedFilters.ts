@@ -58,10 +58,13 @@ export interface MarkPick {
   x?: string | number
   x2?: number
   series?: string
+  /** Filters the chart worked out itself (an extended chart's `pick`, e.g. a Sankey link); used as they are. */
+  filters?: Filter[]
 }
 
 /** Filters that selecting a mark implies, the same ones Explore's click-to-drill creates. */
 export function pickFilters(spec: Pick<ChartSpec, 'chart' | 'x' | 'color' | 'timeBin'>, columns: ColumnInfo[], pick: MarkPick): Filter[] {
+  if (pick.filters) return pick.filters
   if (spec.chart === 'scatter' || spec.chart === 'bubble' || spec.chart === 'density' || pick.x === undefined) return []
   const out: Filter[] = []
   const xCol = columns.find((c) => c.name === spec.x)

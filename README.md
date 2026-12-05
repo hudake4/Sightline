@@ -112,6 +112,7 @@ node --experimental-strip-types scripts/smoke-plots.mts        # bubble and dens
 node --experimental-strip-types scripts/test-dash-layout.mts   # dashboard ordering and layout
 node --experimental-strip-types scripts/test-shared-filters.mts
 node --experimental-strip-types scripts/test-flow.mts          # waterfall / funnel shaping and queries
+node --experimental-strip-types scripts/test-chart-wells.mts   # extended chart registries, field wells, multi-field query shapes
 ```
 
 Scripts that drive the built app (`npm run build` first) and save screenshots:
@@ -120,6 +121,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | --- | --- |
 | `capture.cjs`, `capture-calc.cjs`, `capture-codes.cjs` | Screenshots of the tabs, of the calculated-field flow, and of charts that use text-as-number codes. They use their own profile and session folder under `<out>`, so your real session is left alone. |
 | `capture-plots.cjs <data> <out> chart,x,y[,agg[,bin]] ...` | Draws the given charts in Explore in light and dark and saves a screenshot of each. Uses its own profile and session. |
+| `capture-wells.cjs <data> <out> "Label[,field...]" ...` | Screenshots extended chart types (planned ones included) with the given fields added to their multi-field wells. See `docs/chart-types-design.md`. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
