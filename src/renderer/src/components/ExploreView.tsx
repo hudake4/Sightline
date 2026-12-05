@@ -24,7 +24,9 @@ const CHARTS: { type: ChartType; label: string }[] = [
   { type: 'scatter', label: 'Scatter' },
   { type: 'histogram', label: 'Histogram' },
   { type: 'pie', label: 'Pie' },
-  { type: 'heatmap', label: 'Heatmap' }
+  { type: 'heatmap', label: 'Heatmap' },
+  { type: 'waterfall', label: 'Waterfall' },
+  { type: 'funnel', label: 'Funnel' }
 ]
 
 const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string }> = {
@@ -34,7 +36,9 @@ const SHELF_LABELS: Record<ChartType, { x: string; y?: string; color?: string }>
   scatter: { x: 'X · numeric', y: 'Y · numeric', color: 'Color by' },
   histogram: { x: 'Field · numeric', color: 'Split by' },
   pie: { x: 'Slices', y: 'Size · measure' },
-  heatmap: { x: 'Columns', y: 'Cell value', color: 'Rows' }
+  heatmap: { x: 'Columns', y: 'Cell value', color: 'Rows' },
+  waterfall: { x: 'Steps · category or time', y: 'Change · measure' },
+  funnel: { x: 'Stages', y: 'Size · measure' }
 }
 
 const BINS: TimeBin[] = ['year', 'quarter', 'month', 'week', 'day']
@@ -54,6 +58,7 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
     next.y = undefined
   }
   if (next.chart === 'pie') next.color = undefined
+  if (next.chart === 'waterfall' || next.chart === 'funnel') next.color = undefined
   if (kind(next.y) !== 'numeric' && next.agg !== 'count' && next.agg !== 'countd') next.y = undefined
   return next
 }
@@ -203,7 +208,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             {result && (
               <span className="muted small-text" aria-live="polite">
                 {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
-                {result.truncated && (spec.chart === 'scatter' ? ' · sampled 5,000 points' : ` · top ${spec.limit} shown`)}
+                {result.truncated && (spec.chart === 'scatter' ? ' · sampled 5,000 points' : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
@@ -233,7 +238,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
         <DriversPanel
           dataset={dataset}
           spec={spec}
-          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' ? { chart: 'bar' as const } : {}) })}
+          onSplit={(d) => update({ color: d, ...(spec.chart === 'pie' || spec.chart === 'waterfall' || spec.chart === 'funnel' ? { chart: 'bar' as const } : {}) })}
           onDrill={(field, value) => addFilter({ field, op: 'in', values: [value] })}
         />
       )}

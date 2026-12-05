@@ -131,7 +131,7 @@ export interface DatasetProfile {
 }
 
 export type Agg = 'sum' | 'avg' | 'min' | 'max' | 'median' | 'count' | 'countd'
-export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'histogram' | 'pie' | 'heatmap'
+export type ChartType = 'bar' | 'line' | 'area' | 'scatter' | 'histogram' | 'pie' | 'heatmap' | 'waterfall' | 'funnel'
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
 
 export interface Filter {
