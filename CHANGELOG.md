@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.6.0](https://github.com/hudake4/Sightline/compare/v0.5.1...v0.6.0) (2026-12-05)
+
+
+### Features
+
+* accessible tab bar, chart picker and field shelves ([741d77c](https://github.com/hudake4/Sightline/commit/741d77ce17bc06b83ea30867c48e9eea2b9d22cc))
+* contain render errors with error boundaries ([c9aeac8](https://github.com/hudake4/Sightline/commit/c9aeac85692119445675d6b275703d4577b3fcfc))
+* data export, Data tab paging, query cancellation, error boundaries, a11y, CI tests and lint ([dfaadac](https://github.com/hudake4/Sightline/commit/dfaadacbab37d1ac71a377f0b74063e4b9b1152c))
+* **data:** server-side paging, sorting and search for the Data tab ([d8cc7cb](https://github.com/hudake4/Sightline/commit/d8cc7cb3c43d220cbe5a06f4600390a3c351daa4))
+* **data:** sortable, searchable, paged Data tab with resizable columns ([837e7b2](https://github.com/hudake4/Sightline/commit/837e7b2ecf5b84ace8f704d0a467d5c4eb6431b1))
+* export chart results, filtered rows and findings to CSV and Excel ([ca7dc1e](https://github.com/hudake4/Sightline/commit/ca7dc1ea49361200837c8006bd74c5f608af2ce3))
+* light/dark theme switch and customizable chart colors ([9c79742](https://github.com/hudake4/Sightline/commit/9c7974293d90784098e43b2f7528eb4c5230c828))
+* light/dark theme switch and customizable chart colors ([f5e4ff9](https://github.com/hudake4/Sightline/commit/f5e4ff95da4fe5b17d82d16123d3e5a11378ddeb))
+* make dialogs keyboard and screen-reader friendly ([bd3b8e0](https://github.com/hudake4/Sightline/commit/bd3b8e073b53555b2e3d67295a562e75f72c9716))
+* **map:** US cities and territories on the map ([a7e003a](https://github.com/hudake4/Sightline/commit/a7e003a9c853825a36cd52a752815271f58adc30))
+* **map:** US cities and territories on the map ([9d39fb4](https://github.com/hudake4/Sightline/commit/9d39fb40d689344a3f6121c34cd518fd00f7d191))
+
+
+### Bug Fixes
+
+* clear lint errors found after combining branches ([729def4](https://github.com/hudake4/Sightline/commit/729def4e23004837108c8dd0ec991c5a30de2752))
+* clear trivial lint errors (BOM regex escape, regex spaces, unused expression) ([adb9a0e](https://github.com/hudake4/Sightline/commit/adb9a0eef46ea8a99b4b1408963cb9a95a11227f))
+
+
+### Performance Improvements
+
+* interrupt stale chart and drivers queries instead of queueing them ([514bf1c](https://github.com/hudake4/Sightline/commit/514bf1c21cfe01e2576d1a1fa1c1bcabc959d9ea))
+
 ## [0.5.1](https://github.com/hudake4/Sightline/compare/v0.5.0...v0.5.1) (2026-12-05)
 
 
