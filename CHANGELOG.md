@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/hudake4/Sightline/compare/v0.6.0...v0.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **map:** draw point maps with more than 3,000 locations ([d1f681c](https://github.com/hudake4/Sightline/commit/d1f681cfeb3246d77e94a8aeed60431fe9b964b0))
+* **map:** draw point maps with more than 3,000 locations ([eb97307](https://github.com/hudake4/Sightline/commit/eb973078dc46be809d5e18fe15a4ada1deaa6f8d))
+
 ## [0.6.0](https://github.com/hudake4/Sightline/compare/v0.5.1...v0.6.0) (2026-12-05)
 
 
