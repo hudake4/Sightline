@@ -1,8 +1,9 @@
 import * as echarts from 'echarts'
+import type { EChartsOption } from 'echarts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
 import { chartDef, isExtendedChart } from '../../../shared/charts/index.ts'
-import { wellsReady } from '../../../shared/charts/wells.ts'
+import { wellFields, wellsReady } from '../../../shared/charts/wells.ts'
 import { buildOption } from '../lib/chartOption'
 import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
 import { chartTitle, density, full } from '../lib/format'
@@ -14,6 +15,54 @@ export type { ChartPick }
 
 export interface ChartHandle {
   png(): string | null
+}
+
+/** Where the user has panned / zoomed a map to. It carries over to redraws of the same map (new filters, another measure). */
+interface MapView {
+  /** What the view belongs to: the base map and the fields placing the data on it. A different one starts afresh. */
+  key: string
+  zoom?: number
+  center?: number[]
+  /** The part of the world the first draw of these points fitted; kept so the zoom and centre keep their meaning. */
+  bounds?: unknown
+}
+
+/** The map option's component that pans and zooms: the geo of a points map, the series of a region map. */
+function roamer(option: { geo?: unknown; series?: unknown }): Record<string, unknown> | undefined {
+  const geo = (Array.isArray(option.geo) ? option.geo[0] : option.geo) as Record<string, unknown> | undefined
+  if (geo) return geo
+  const series = (Array.isArray(option.series) ? option.series : []) as Record<string, unknown>[]
+  return series.find((s) => s.type === 'map')
+}
+
+/** What a map is placed by: its base map (a region map's scope can change with its data) and the fields it plots. */
+function mapViewKey(spec: ChartSpec, target: Record<string, unknown>): string {
+  return JSON.stringify([target.map, spec.x ?? null, wellFields(spec, 'lat'), wellFields(spec, 'lon')])
+}
+
+/** Draws a map keeping the view the user has panned / zoomed to, as long as it is still the same map. */
+function keepMapView(spec: ChartSpec, option: EChartsOption, view: React.MutableRefObject<MapView | null>): EChartsOption {
+  const target = roamer(option as { geo?: unknown; series?: unknown })
+  // A placeholder ('Loading map…') has nothing to pan; the view waits for the real map.
+  if (!target) return option
+  const key = mapViewKey(spec, target)
+  const kept = view.current
+  if (!kept || kept.key !== key) {
+    view.current = { key, bounds: target.boundingCoords }
+    return option
+  }
+  if (kept.zoom !== undefined) target.zoom = kept.zoom
+  if (kept.center) target.center = kept.center
+  if (kept.bounds !== undefined) target.boundingCoords = kept.bounds
+  return option
+}
+
+/** Remembers where the map was panned / zoomed to (ECharts keeps it in the live option). */
+function rememberMapView(inst: echarts.ECharts, view: React.MutableRefObject<MapView | null>): void {
+  const live = roamer(inst.getOption() as { geo?: unknown; series?: unknown })
+  if (!live || !view.current) return
+  const { zoom, center } = live as { zoom?: number; center?: number[] }
+  view.current = { ...view.current, zoom, center: Array.isArray(center) ? [...center] : undefined }
 }
 
 interface Props {
@@ -50,6 +99,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   // The spec `result` was computed for. While a newer spec is loading, the old result stays on screen but is never
   // drawn (or tabulated) as if it belonged to the new spec.
   const resultKey = useRef<string | null>(null)
+  const mapView = useRef<MapView | null>(null)
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
   const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
@@ -101,6 +151,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     if (view !== 'chart' || !host.current) return
     const inst = echarts.init(host.current, undefined, { renderer: 'canvas' })
     chart.current = inst
+    if (spec.chart !== 'map') mapView.current = null
     inst.on('click', (p) => {
       const d = p as unknown as ChartClick
       // Extended chart types decide for themselves what a click selects.
@@ -136,6 +187,8 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
       }
       if (d.name !== undefined) pick.current?.({ x: d.name, series })
     })
+    // Panning and zooming a map is remembered, so redrawing it for new filters or another measure does not reset the view.
+    inst.on('georoam', () => rememberMapView(inst, mapView))
     const ro = new ResizeObserver(() => inst.resize())
     ro.observe(host.current)
     if (handle) handle.current = { png: () => inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: CHROME[dark ? 'dark' : 'light'].surface }) }
@@ -152,7 +205,8 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     if (view !== 'chart' || !chart.current || !result || resultKey.current !== key) return
     // A renderer or ECharts that throws is reported like a failed query, so the rest of the card stays usable.
     try {
-      const option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
+      let option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
+      if (spec.chart === 'map') option = keepMapView(spec, option, mapView)
       chart.current.setOption(paper ? { ...option, animation: false } : option, true)
       setError(null)
     } catch (e) {
