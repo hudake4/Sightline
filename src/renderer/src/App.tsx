@@ -6,6 +6,7 @@ import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ExploreView } from './components/ExploreView'
+import { ImportProgress, useImportProgress } from './components/ImportProgress'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
@@ -44,6 +45,7 @@ export function App(): React.JSX.Element {
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
   const [workbooks, setWorkbooks] = useState<WorkbookInfo[]>([])
   const [busy, setBusy] = useState(false)
+  const imports = useImportProgress(busy)
   const [dragging, setDragging] = useState(false)
   // Workspace: what the file on disk would contain, plus where it came from.
   const [unresolved, setUnresolved] = useState<Unresolved[]>([])
@@ -71,6 +73,7 @@ export function App(): React.JSX.Element {
   const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
     const warnings = res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`))
+    if (res.canceled) warnings.push(res.datasets.length > 0 ? 'Import canceled. The files loaded before it stay open; the rest were not loaded.' : 'Import canceled. Nothing was added.')
     setNotes(warnings)
     if (res.workbooks?.length) setWorkbooks((prev) => [...prev, ...res.workbooks!])
     if (res.datasets.length === 0) return
@@ -357,9 +360,10 @@ export function App(): React.JSX.Element {
           </svg>
           Sightline
         </div>
-        <button className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
+        <button id="open-data" className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
           {busy ? 'Loading…' : 'Open data…'}
         </button>
+        <ImportProgress state={imports} />
         <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
         <ul className="dataset-list">
