@@ -110,7 +110,7 @@ This has been checked against the DOM (roles, names and the table's structure) a
 
 ## Layout
 
-- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, `queryChannels.ts` (cancellable queries, below), `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs), and `exportData.ts` / `exportIpc.ts` (CSV and Excel export; the first knows nothing of Electron, the second asks where to save).
+- `src/main`: Electron main process. `db.ts` holds the DuckDB work (import, profiling, chart queries, drivers). Column names are checked against the dataset and values are escaped before they reach SQL. Alongside it: `insights.ts` and `insightStats.ts` (the independent checks behind the Insights tab and their statistics), `excel.ts` (sheets and header detection), `calc.ts` and `calcFields.ts` (calculated fields and the automatic codes of text columns), `join.ts`, `queryChannels.ts` (cancellable queries, below), `workspaceFile.ts` / `workspaceIpc.ts` (workspace files, autosave and dialogs), `exportData.ts` / `exportIpc.ts` (CSV and Excel export; the first knows nothing of Electron, the second asks where to save), and `updater.ts` / `updateController.ts` (auto-update, see Packaging below; the controller knows nothing of Electron, `src/shared/updateState.ts` holds the pure decisions and the prompt wording).
 - `src/preload`: the typed bridge exposed as `window.sightline`.
 - `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified) and `insightExport.ts` (the findings as a table, and their labels).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions; `lib/resultTable.ts` builds the Table view's data, which both the view and the export use; `lib/chartSummary.ts` turns that data into the chart's text alternative (see Accessibility).
@@ -157,6 +157,7 @@ node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, pa
 node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
 node --experimental-strip-types scripts/test-query-cancel.mts  # stale chart queries are interrupted, not queued (builds a table of up to 60M rows)
 node --experimental-strip-types scripts/test-export.mts        # CSV / xlsx export: quoting, filters, formula injection, round trips, Excel's row limit (EXPORT_BIG=1 adds a 1.1M-row run)
+node --experimental-strip-types scripts/test-updater.mts       # auto-update flow: a real electron-updater against a local feed (available, downloaded, error, portable, one check per launch)
 ```
 
 `npm test` runs all of them first (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure, then runs Vitest and exits non-zero if any script or Vitest failed. Pass substrings to run a subset: `npm test -- calc join`.
@@ -177,7 +178,9 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture-export.cjs <data> <out>` | The export menu, success, failure and cancelled-dialog messages, and the findings export, with the save dialog answered by a file in `<out>/files`. Uses its own profile. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
+| `capture-update.cjs <data> <out>` | The "update ready" prompt (installed build) and the release-page link (portable build) in light and dark, with the keyboard and dismissal checked. Plays the main process, so no release is needed. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
+| `smoke-update-packaged.mjs [exe] [out]` | Launches a packaged exe against a local update feed and checks that it finds, downloads and offers the update (installed variant), or only links to the release page (portable variant), and that an empty or broken feed is silent. Never installs. Windows only. |
 
 `SIGHTLINE_SESSION_DIR` redirects the autosaved session, for tests.
 
@@ -187,11 +190,40 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 
 Releases are automated with release-please. Commits to `main` use conventional commit messages (`feat:`, `fix:`, ...). A push to `main` runs the checks, then opens or updates a **Release PR**; merging it tags the release, builds both Windows exes and uploads them to the GitHub release. The repository setting *Allow GitHub Actions to create and approve pull requests* must be on for that Release PR to be created.
 
+### Auto-update
+
+Sightline checks GitHub for a newer release once per launch (about 8 seconds after start, so it never competes with opening your session) using [electron-updater](https://www.electron.build/auto-update) with the GitHub provider; `build.publish` in `package.json` names the repository. Nothing is asked or shown while it checks.
+
+| Build | What happens when a newer release exists |
+| --- | --- |
+| Installed (`Sightline-Setup-<version>.exe`) | The installer is downloaded in the background (electron-updater tries a differential download with the `.blockmap` first and falls back to the whole file). A notice then says **Update ready: Sightline x.y.z. It installs when you restart.** with **Restart now** (silent install, then Sightline starts again) and **Later**. If you choose Later, the update installs when you next quit. |
+| Portable (`Sightline-Portable-<version>.exe`) | A portable exe cannot replace itself, so the notice only says a newer version is available and offers **Open release page**. The portable launcher sets `PORTABLE_EXECUTABLE_FILE`, which is how the app knows. |
+| Development (`npm run dev`, not packaged) | No check. |
+
+Failures (offline, a rate-limited or empty release, a bad download) never show a dialog or a notice: the check just ends, and the reason goes to `updater.log` in the app's user-data folder (`%APPDATA%\Sightline`). The notice is dismissable (Later, Dismiss or Esc) and comes back on the next launch.
+
+How it fits the release workflow: electron-updater reads `latest.yml` from the *latest* GitHub release, so the workflow uploads `latest.yml` and `Sightline-Setup-<version>.exe.blockmap` next to the two exes, and checks that `latest.yml` names this version's installer. The file names are produced by `npm run dist` and must not be renamed. release-please creates the release first and the build job uploads the files a few minutes later; a launch in that window finds no `latest.yml`, quietly does nothing, and tries again on the next launch. Rebuilding an older tag with the *workflow_dispatch* run needs a tag that already has the `publish` config (the first updater release or newer), because older tags produce no `latest.yml`.
+
+**Unsigned builds.** The builds are not code signed and `build.publish` has no `publisherName`, so electron-updater skips the signature check on the downloaded installer (it still verifies the SHA-512 from `latest.yml`, which comes from the same GitHub release) and Windows SmartScreen may warn when the installer starts. Signing the builds (issue #61) is what makes automatic updates trustworthy; add `publisherName` then.
+
+**Testing an update by hand** (it needs two published releases, so it cannot run in CI; the build that first contains the updater is the oldest that can update itself, v0.8.0 and earlier cannot):
+
+1. Publish release *A* (any version containing the updater) the normal way and install `Sightline-Setup-A.exe` on a test machine. Start it once and quit: no prompt, and `updater.log` ends with `state: current` after the check.
+2. Publish a newer *stable* release *B* (electron-updater ignores pre-releases when the installed version is not one). Wait until the workflow has uploaded `latest.yml`, `Sightline-Setup-B.exe`, `Sightline-Setup-B.exe.blockmap` and `Sightline-Portable-B.exe`, and check that `latest.yml` names `Sightline-Setup-B.exe`.
+3. Start the installed copy of *A*. Within about 10 seconds plus the download time, the **Update ready** notice appears. Tab reaches **Restart now** and **Later**; Esc or Later hides it.
+4. Click **Restart now**: the app closes, installs silently into the same folder, and starts again showing version B in the sidebar footer. (Or choose Later and quit: the next start is B.)
+5. Run `Sightline-Portable-A.exe`: it shows the "portable version cannot update itself" notice with **Open release page**, which opens the release page of B in the browser. Nothing is downloaded or installed.
+6. Error paths: start A offline, or while B's `latest.yml` is not uploaded yet, and confirm there is no dialog, no notice and the app works normally.
+
+To rehearse without touching the real repository, change `build.publish.owner` / `repo` to a throw-away repository for the two test builds.
+
+`node scripts/smoke-update-packaged.mjs` runs the same flow for the installed and portable variants against a local feed (after `npm run dist`), without installing anything.
+
 ## Known limitations
 
 - Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
 - Excel exports stop at Excel's 1,048,576-row sheet limit (CSV has no limit), and an exported chart result is what the chart returns (top categories, sampled points), not the underlying rows; use *Data rows* for those.
 - Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
 - Only chart and drivers queries are cancelled when superseded. A running Insights analysis, profile or import still runs to the end, and anything on the shared connection waits for it.
-- The Windows builds are unsigned, and the portable exe registers no file associations. Each "Open with" starts a new window.
+- The Windows builds are unsigned (so automatic updates are not signature-checked, see Packaging), and the portable exe registers no file associations and cannot update itself. Each "Open with" starts a new window.
 - Packaging and the release workflow target Windows x64 only.
