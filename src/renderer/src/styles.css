@@ -139,7 +139,9 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .drop-overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--plane) 80%, transparent); display: grid; place-items: center; font-size: 22px; font-weight: 600; border: 3px dashed var(--accent); z-index: 50; pointer-events: none; }
 
 /* Explore */
-.explore { display: grid; grid-template-columns: 190px 1fr; gap: 20px; align-items: start; }
+/* min-height: the canvas (and so the chart) grows to fill the pane on a tall window; the side panels stay at the top. */
+.explore { display: grid; grid-template-columns: 190px 1fr; gap: 20px; align-items: start; min-height: 100%; }
+.explore > .canvas { align-self: stretch; }
 .explore.with-drivers { grid-template-columns: 190px 1fr 300px; }
 .fields { position: sticky; top: 0; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; }
 .field-group h3, .drivers h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
@@ -179,10 +181,11 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .chart-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+.canvas > .chart-card { flex: 1; }
 .chart-card > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chart-card h2 { font-size: 15px; font-weight: 600; }
 .hint { font-size: 12px; color: var(--muted); }
-.chart-wrap { position: relative; height: 440px; }
+.chart-wrap { position: relative; flex: 1 0 440px; min-height: 440px; }
 .dash-card .chart-wrap { height: 320px; }
 .chart-canvas { position: absolute; inset: 0; }
 .chart-msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--ink-2); }

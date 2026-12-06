@@ -383,7 +383,10 @@ export function App(): React.JSX.Element {
         <button className="btn block" onClick={() => setColoring(true)}>
           Chart colors…
         </button>
-        <div className="side-foot muted small-text">CSV, TSV, Excel, Parquet, JSON</div>
+        <div className="side-foot muted small-text">
+          <div>CSV, TSV, Excel, Parquet, JSON</div>
+          <div>Version {__APP_VERSION__}</div>
+        </div>
       </aside>
 
       <main>
