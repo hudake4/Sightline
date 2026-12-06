@@ -113,7 +113,7 @@ export function summarizeTable(spec: ChartSpec, table: ResultTableData, result?:
     const range = xs.length && ends.length ? ` from ${fmt(Math.min(...xs), 0)} to ${fmt(Math.max(...ends), 0)}` : ''
     const where =
       spec.chart === 'histogram'
-        ? `most rows (${fmt(peak[col] as number, col)}) fall between ${full(peak[0] as number)} and ${full(peak[1] as number)}`
+        ? `the tallest bin holds ${fmt(peak[col] as number, col)} rows, between ${full(peak[0] as number)} and ${full(peak[1] as number)}`
         : `it peaks near ${full(peak[0] as number)}`
     return `${plural(rows.length, noun)}${range}; ${where}.${cut}`
   }

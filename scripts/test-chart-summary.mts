@@ -88,7 +88,7 @@ test('scatter: the range of each axis', () => {
 test('histogram: where the rows pile up', () => {
   const s = spec({ chart: 'histogram', x: 'Age' })
   const text = table(s, result([{ x: 0, x2: 10, y: 4 }, { x: 10, x2: 20, y: 30 }, { x: 20, x2: 30, y: 2 }]))
-  assert.equal(text, '3 bins from 0 to 30; most rows (30) fall between 10 and 20.')
+  assert.equal(text, '3 bins from 0 to 30; the tallest bin holds 30 rows, between 10 and 20.')
 })
 
 test('density: where the curve peaks', () => {

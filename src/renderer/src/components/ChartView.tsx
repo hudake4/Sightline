@@ -243,7 +243,12 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   return (
     <div className="chart-wrap">
       {view === 'chart' ? (
-        <div ref={host} className="chart-canvas" role="img" aria-label={altText} />
+        <div
+          ref={host}
+          className="chart-canvas"
+          role="img"
+          aria-label={!ready ? `${altText} Not drawn yet: ${prompt(spec)}` : error ? `${altText} Not drawn: ${error}` : altText}
+        />
       ) : (
         <ResultTable spec={spec} result={shown} dictionaries={dictionaries} title={name} />
       )}
