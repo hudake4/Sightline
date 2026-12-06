@@ -28,6 +28,7 @@ console.log('duplicate rows', p.duplicateRows)
 const base = { datasetId: ds.id, timeBin: 'month' as const, agg: 'count' as const, filters: [], limit: 30 }
 const top = await db.chart({ ...base, chart: 'bar', x: 'Primary Type' })
 console.log('top Primary Type', JSON.stringify(top.rows.slice(0, 3)))
-for (const i of await db.insights(ds.id)) console.log('-', i.severity, i.title, '|', i.detail.slice(0, 90))
+const report = await (await import('../src/main/insights.ts')).insights(ds.id)
+for (const i of report.insights) console.log('-', i.severity, i.title, '|', i.detail.slice(0, 90))
 console.log(`done in ${Date.now() - t0}ms`)
 process.exit(0)
