@@ -62,6 +62,8 @@ export interface Workspace extends Extra {
   datasets: WorkspaceDataset[]
   /** The dashboard, in order: pinned charts and text blocks. */
   pins: WorkspaceItem[]
+  /** Dashboard-wide filters, by the `id` of the dataset they apply to. Absent in files saved before they were stored. */
+  sharedFilters?: Record<string, Filter[]>
 }
 
 export interface ParsedWorkspace {
@@ -230,6 +232,19 @@ export function reconcileSpec<T extends SavedSpec | ChartSpec>(spec: T, columns:
   return { spec: next, dropped: [...new Set(dropped)] }
 }
 
+/** Keeps well-formed dashboard filters of datasets that are in the workspace; `dropped` says something else was discarded. */
+function sanitizeSharedFilters(raw: unknown, datasets: WorkspaceDataset[]): { filters?: Record<string, Filter[]>; dropped: boolean } {
+  if (!isObject(raw)) return { dropped: true }
+  const filters: Record<string, Filter[]> = {}
+  let dropped = false
+  for (const [id, list] of Object.entries(raw)) {
+    const kept = Array.isArray(list) ? list.map(sanitizeFilter).filter((f): f is Filter => f !== null) : []
+    if (!datasets.some((d) => d.id === id) || !Array.isArray(list) || kept.length < list.length) dropped = true
+    if (kept.length > 0 && datasets.some((d) => d.id === id)) filters[id] = kept
+  }
+  return { filters: Object.keys(filters).length > 0 ? filters : undefined, dropped }
+}
+
 /** Validates an already-parsed value. Throws WorkspaceError when the file is not a usable workspace at all. */
 export function validateWorkspace(raw: unknown): ParsedWorkspace {
   if (!isObject(raw) || raw.format !== WORKSPACE_FORMAT) throw new WorkspaceError('This is not a Sightline workspace file.')
@@ -309,6 +324,12 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
   }
 
   const workspace: Workspace = { ...raw, format: WORKSPACE_FORMAT, version: raw.version, datasets, pins }
+  if (raw.sharedFilters !== undefined) {
+    const shared = sanitizeSharedFilters(raw.sharedFilters, datasets)
+    if (shared.dropped) warnings.push('Dropped dashboard filters that were not valid.')
+    if (shared.filters) workspace.sharedFilters = shared.filters
+    else delete workspace.sharedFilters
+  }
   if (typeof raw.activeTab !== 'string') delete workspace.activeTab
   if (!datasets.some((d) => d.id === raw.activeDataset)) delete workspace.activeDataset
   return { workspace, warnings }

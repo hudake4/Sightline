@@ -46,12 +46,12 @@ Formats: CSV, TSV, TXT, Excel (`.xlsx`, `.xlsm`), Parquet, JSON / JSONL.
 
 ### Workspaces
 
-The sidebar's **Open**, **Save** and **Save as…** (Ctrl+Shift+O, Ctrl+S, Ctrl+Shift+S) store the session in a `.sightline` file: the open datasets, each one's chart and filters, calculated fields, joins, the dashboard (charts, text blocks and their layout) and the active tab. A `.sightline` file passed on the command line opens directly (the installer does not register the `.sightline` extension).
+The sidebar's **Open**, **Save** and **Save as…** (Ctrl+Shift+O, Ctrl+S, Ctrl+Shift+S) store the session in a `.sightline` file: the open datasets, each one's chart and filters, calculated fields, joins, the dashboard (charts, text blocks, their layout and the shared dashboard filters) and the active tab. A `.sightline` file passed on the command line opens directly (the installer does not register the `.sightline` extension).
 
 - **Paths.** Data files are stored relative to the workspace file, with the absolute path as a fallback, so you can move a project folder or only the workspace file.
 - **Missing files.** A file that cannot be found is listed under **Not loaded** with **Locate…** and **Skip**. The rest of the workspace opens normally, its dashboard charts say which file they need, and nothing is lost on the next save.
 - **Autosave.** The session is autosaved to `last-session.sightline` in the app's user data folder and restored on launch, so closing the app never loses work. A restored session counts as unsaved until you save it. A data file passed on the command line is added on top of it.
-- **Format.** Versioned JSON. Fields this version does not know about survive a save, and a file saved by a newer format version is refused with a clear message. Dashboards stored by earlier versions in the browser's local storage are migrated once.
+- **Format.** Versioned JSON. Fields this version does not know about survive a save, and a file saved by a newer format version is refused with a clear message. Dashboards and shared dashboard filters stored by earlier versions in the browser's local storage are migrated once. A workspace saved before shared filters were stored opens without them.
 
 ### Excel workbooks
 
@@ -163,7 +163,6 @@ Releases are automated with release-please. Commits to `main` use conventional c
 
 ## Known limitations
 
-- Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
 - Excel exports stop at Excel's 1,048,576-row sheet limit (CSV has no limit), and an exported chart result is what the chart returns (top categories, sampled points), not the underlying rows; use *Data rows* for those.
 - Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
 - Only chart and drivers queries are cancelled when superseded. A running Insights analysis, profile or import still runs to the end, and anything on the shared connection waits for it.

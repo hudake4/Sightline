@@ -13,11 +13,26 @@ import { SheetPicker } from './components/SheetPicker'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
-import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
+import type { SharedFilters } from './lib/sharedFilters'
 import { defaultSpec, type DashItem, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
 import { rovingKeyDown } from './lib/a11y'
-import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
+import {
+  adopt,
+  clearLegacyPins,
+  clearLegacySharedFilters,
+  findWaiting,
+  fromOpened,
+  loadLegacyPins,
+  loadLegacySharedFilters,
+  mergeLegacyPins,
+  mergeLegacySharedFilters,
+  refOf,
+  samePath,
+  snapshot,
+  toWorkspace,
+  type Unresolved
+} from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -36,7 +51,7 @@ export function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('explore')
   const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
   const [pins, setPins] = useState<DashItem[]>([])
-  const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
+  const [sharedFilters, setSharedFilters] = useState<SharedFilters>({})
   /** Calculated field definitions per dataset id, in dependency order. */
   const [calcs, setCalcs] = useState<Record<string, CalcField[]>>({})
   const [errors, setErrors] = useState<string[]>([])
@@ -52,6 +67,7 @@ export function App(): React.JSX.Element {
   const [saved, setSaved] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
+  const legacyFilters = useRef(false)
   const [joining, setJoining] = useState(false)
   const [coloring, setColoring] = useState(false)
   useThemeSync()
@@ -60,13 +76,14 @@ export function App(): React.JSX.Element {
   // The tab bar is one Tab stop: the current tab, or the first usable one while the current tab is unavailable (no data yet).
   const tabStop = TABS.find((t) => t.id === tab && (active || t.id === 'dashboard'))?.id ?? (active ? TABS[0] : TABS[TABS.length - 1]).id
 
-  useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
-
-  const workspace = useMemo(() => toWorkspace({ datasets, specs, calcs, pins, unresolved, tab, activeId, base }), [datasets, specs, calcs, pins, unresolved, tab, activeId, base])
+  const workspace = useMemo(
+    () => toWorkspace({ datasets, specs, calcs, pins, sharedFilters, unresolved, tab, activeId, base }),
+    [datasets, specs, calcs, pins, sharedFilters, unresolved, tab, activeId, base]
+  )
   const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
   // Handlers that run after an await read the latest values from here instead of a stale closure.
-  const live = useRef({ unresolved, pins, base, workspace, wsFile })
-  live.current = { unresolved, pins, base, workspace, wsFile }
+  const live = useRef({ unresolved, pins, sharedFilters, base, workspace, wsFile })
+  live.current = { unresolved, pins, sharedFilters, base, workspace, wsFile }
 
   const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
@@ -75,7 +92,7 @@ export function App(): React.JSX.Element {
     if (res.workbooks?.length) setWorkbooks((prev) => [...prev, ...res.workbooks!])
     if (res.datasets.length === 0) return
     // A file the workspace was waiting for takes over its saved chart and pins; anything else starts fresh.
-    let { unresolved: waiting, pins: pinned, base: baseDoc } = live.current
+    let { unresolved: waiting, pins: pinned, sharedFilters: shared, base: baseDoc } = live.current
     const before = waiting
     const fresh: Record<string, ChartSpec> = {}
     const restored: Record<string, CalcField[]> = {}
@@ -92,14 +109,15 @@ export function App(): React.JSX.Element {
           restored[d.id] = fields
         } else adoptNotes.push(`${d.name}: calculated field "${r.field}" could not be restored: ${r.error}`)
       }
-      const a = adopt(d, waiting, pinned, baseDoc, defaultSpec, i === 0 ? target : undefined)
+      const a = adopt(d, waiting, pinned, baseDoc, defaultSpec, i === 0 ? target : undefined, shared)
       fresh[d.id] = a.spec
       adoptNotes.push(...a.notes)
-      ;({ unresolved: waiting, pins: pinned, base: baseDoc } = a)
+      ;({ unresolved: waiting, pins: pinned, sharedFilters: shared, base: baseDoc } = a)
       loaded.push(d)
     }
     setUnresolved(waiting)
     setPins(pinned)
+    setSharedFilters(shared)
     setBase(baseDoc)
     setNotes([...warnings, ...adoptNotes])
     setDatasets((prev) => [...prev, ...loaded])
@@ -145,11 +163,12 @@ export function App(): React.JSX.Element {
   const applyOpened = useCallback((opened: OpenedWorkspace) => {
     const { state, notes: opening } = fromOpened(opened, defaultSpec)
     const pending = state.unresolved.length
-    live.current = { ...live.current, unresolved: state.unresolved, pins: state.pins, base: state.base } // for a file opened right after
+    live.current = { ...live.current, unresolved: state.unresolved, pins: state.pins, sharedFilters: state.sharedFilters, base: state.base } // for a file opened right after
     setDatasets(state.datasets)
     setSpecs(state.specs)
     setCalcs(state.calcs)
     setPins(state.pins)
+    setSharedFilters(state.sharedFilters)
     setUnresolved(state.unresolved)
     setBase(state.base)
     setActiveId(state.activeId)
@@ -228,6 +247,10 @@ export function App(): React.JSX.Element {
         const legacy = loadLegacyPins()
         legacyIds.current = legacy.map((p) => p.id)
         if (legacy.length > 0) setPins((p) => mergeLegacyPins(p, legacy))
+        // Shared dashboard filters did too; the workspace's own win, and they are cleared after the first autosave.
+        const legacyShared = loadLegacySharedFilters()
+        legacyFilters.current = Object.keys(legacyShared).length > 0
+        if (legacyFilters.current) setSharedFilters((f) => mergeLegacySharedFilters(f, legacyShared))
       } finally {
         setBusy(false)
         setReady(true)
@@ -246,6 +269,10 @@ export function App(): React.JSX.Element {
           if (ids.length > 0 && ids.every((id) => workspace.pins.some((p) => p.id === id))) {
             clearLegacyPins()
             legacyIds.current = []
+          }
+          if (legacyFilters.current) {
+            clearLegacySharedFilters()
+            legacyFilters.current = false
           }
         })
         .catch(() => undefined)

@@ -1,6 +1,6 @@
 // Maps the app's in-memory state to and from the workspace file format. Pure functions (plus the legacy
 // localStorage helpers at the bottom) so the round trip can be checked without a UI.
-import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
+import type { CalcField, ChartSpec, DatasetInfo, Filter } from '../../../shared/types'
 import { joinKey } from '../../../shared/join'
 import {
   isFileSource,
@@ -20,6 +20,7 @@ import {
   type WorkspacePin
 } from '../../../shared/workspace'
 import { isTextBlock, sanitizeItems } from './dashLayout'
+import { parseSharedFilters, sharedKey, type SharedFilters } from './sharedFilters'
 import { pinMatches, type DashItem, type Pin, type Tab } from './state'
 
 export const TAB_IDS: Tab[] = ['data', 'profile', 'explore', 'insights', 'dashboard']
@@ -41,6 +42,8 @@ export interface SessionState {
   calcs: Record<string, CalcField[]>
   /** The dashboard in order: pinned charts and text blocks. */
   pins: DashItem[]
+  /** Dashboard filters by `sharedKey` (file path, plus worksheet), as the dashboard uses them. */
+  sharedFilters: SharedFilters
   unresolved: Unresolved[]
   tab: Tab
   activeId: string | null
@@ -78,11 +81,18 @@ function sourceMatches(source: FileSource, ds: Pick<DatasetInfo, 'path' | 'sheet
   return source.sheet === ds.sheet
 }
 
+/** The `sharedKey` the dashboard filters of a workspace entry that is not loaded are kept under. */
+function entrySharedKey(entry: WorkspaceDataset): string {
+  return isFileSource(entry.source) ? sharedKey({ path: entry.source.path, sheet: entry.source.sheet }) : refOf(entry)
+}
+
 export function toWorkspace(s: SessionState): Workspace {
   const base = s.base
   const entries: WorkspaceDataset[] = []
   const idByDataset = new Map<string, string>()
   const idByUnresolved = new Map<Unresolved, string>()
+  /** The dashboard-filter key each workspace entry answers to, so the filters are saved against the entry's id. */
+  const keyById = new Map<string, string>()
   const used = new Set<string>()
   const claim = (preferred?: string): string => {
     let id = preferred && !used.has(preferred) ? preferred : ''
@@ -95,6 +105,7 @@ export function toWorkspace(s: SessionState): Workspace {
     const old = base?.datasets.find((d) => (ds.join ? d.source.kind === 'join' && refOf(d) === ds.path : isFileSource(d.source) && sourceMatches(d.source, ds)))
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
+    keyById.set(id, sharedKey(ds))
     const spec = s.specs[ds.id]
     const { sheet: _sheet, headerRow: _headerRow, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
     // A joined dataset is stored as its definition, never as a file path (its `path` is only a key).
@@ -110,6 +121,7 @@ export function toWorkspace(s: SessionState): Workspace {
   for (const u of s.unresolved) {
     const id = claim(u.entry.id)
     idByUnresolved.set(u, id)
+    keyById.set(id, entrySharedKey(u.entry))
     entries.push({ ...u.entry, id })
   }
 
@@ -130,6 +142,7 @@ export function toWorkspace(s: SessionState): Workspace {
       if (!id) {
         id = claim()
         bare.set(key, id)
+        keyById.set(id, sharedKey({ path, sheet: item.sheet }))
         entries.push({ id, source: { kind: 'file', path, ...(item.sheet !== undefined ? { sheet: item.sheet } : {}) } })
       }
     }
@@ -137,6 +150,15 @@ export function toWorkspace(s: SessionState): Workspace {
   })
 
   const ws: Workspace = { ...base, format: WORKSPACE_FORMAT, version: WORKSPACE_VERSION, datasets: entries, pins }
+  // Dashboard filters are saved by entry id (not file path), so they follow the workspace to another machine. Filters
+  // for a file that has no entry (no dataset, no pin) are not saved.
+  const shared: Record<string, Filter[]> = {}
+  for (const entry of entries) {
+    const list = s.sharedFilters[keyById.get(entry.id) ?? '']
+    if (list?.length) shared[entry.id] = list
+  }
+  if (Object.keys(shared).length > 0) ws.sharedFilters = shared
+  else delete ws.sharedFilters
   const activeEntry = s.activeId ? idByDataset.get(s.activeId) : undefined
   if (activeEntry) ws.activeDataset = activeEntry
   else delete ws.activeDataset
@@ -158,10 +180,15 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
   const unresolved: Unresolved[] = []
   const refById = new Map<string, string>()
   const runtimeById = new Map<string, string>()
+  const sharedFilters: SharedFilters = {}
+  const saved = ws.sharedFilters ?? {}
 
   for (const entry of ws.datasets) {
     const result = opened.entries.find((e) => e.id === entry.id)
     refById.set(entry.id, refOf(entry))
+    const loadedInfo = result?.status === 'loaded' ? result.dataset : undefined
+    // The dashboard filters saved for this entry, under the key the dashboard looks them up by.
+    if (saved[entry.id]?.length) sharedFilters[loadedInfo ? sharedKey(loadedInfo) : entrySharedKey(entry)] = saved[entry.id]
     if (result?.status === 'loaded' && result.dataset) {
       const info = result.dataset
       datasets.push(info)
@@ -189,7 +216,7 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
   const activeId = runtimeById.get(ws.activeDataset ?? '') ?? datasets[datasets.length - 1]?.id ?? null
   const wanted = TAB_IDS.find((t) => t === ws.activeTab)
   const tab: Tab = wanted && (activeId || wanted === 'dashboard') ? wanted : activeId ? 'explore' : 'dashboard'
-  return { state: { datasets, specs, calcs, pins, unresolved, tab, activeId, base: ws }, notes }
+  return { state: { datasets, specs, calcs, pins, sharedFilters, unresolved, tab, activeId, base: ws }, notes }
 }
 
 function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: DefaultSpec, notes: string[]): ChartSpec {
@@ -217,16 +244,22 @@ export function adopt(
   pins: DashItem[],
   base: Workspace | null,
   defaultSpec: DefaultSpec,
-  target?: Unresolved
-): { spec: ChartSpec; unresolved: Unresolved[]; pins: DashItem[]; base: Workspace | null; notes: string[] } {
+  target?: Unresolved,
+  shared: SharedFilters = {}
+): { spec: ChartSpec; unresolved: Unresolved[]; pins: DashItem[]; sharedFilters: SharedFilters; base: Workspace | null; notes: string[] } {
   const waiting = findWaiting(info, unresolved, target)
   const notes: string[] = []
-  if (!waiting) return { spec: defaultSpec(info), unresolved, pins, base, notes }
+  if (!waiting) return { spec: defaultSpec(info), unresolved, pins, sharedFilters: shared, base, notes }
   const oldRef = refOf(waiting.entry)
   const oldSheet = isFileSource(waiting.entry.source) ? waiting.entry.source.sheet : undefined
+  // The dashboard filters follow the file to its new location, unless it already has some there.
+  const oldKey = entrySharedKey(waiting.entry)
+  const newKey = sharedKey(info)
+  const { [oldKey]: moved, ...others } = shared
   return {
     spec: fitSpec(waiting.entry.spec, info, defaultSpec, notes),
     unresolved: unresolved.filter((u) => u !== waiting),
+    sharedFilters: oldKey === newKey || !moved ? shared : { ...others, [newKey]: others[newKey] ?? moved },
     // Only the pins of this file and worksheet follow it to its new location (a pin without a sheet follows any).
     pins: pins.map((p) => (!isTextBlock(p) && samePath(p.path, oldRef) && (p.sheet === undefined || p.sheet === oldSheet) ? { ...p, path: info.path } : p)),
     // Keep the entry's own extra fields attached to the file at its new location.
@@ -284,4 +317,39 @@ export function clearLegacyPins(): void {
 export function mergeLegacyPins(current: DashItem[], legacy: DashItem[]): DashItem[] {
   const have = new Set(current.map((p) => p.id))
   return [...current, ...legacy.filter((p) => !have.has(p.id))]
+}
+
+// ---- Shared dashboard filters used to live in localStorage too, keyed like the app keys them (`sharedKey`) ----
+
+const LEGACY_SHARED_KEY = 'sightline.sharedFilters'
+
+/** Dashboard filters saved by earlier versions. Anything that is not a well-formed filter is skipped, never thrown on. */
+export function parseLegacySharedFilters(raw: string | null): SharedFilters {
+  if (!raw) return {}
+  try {
+    return parseSharedFilters(JSON.parse(raw))
+  } catch {
+    return {}
+  }
+}
+
+export function loadLegacySharedFilters(): SharedFilters {
+  try {
+    return parseLegacySharedFilters(localStorage.getItem(LEGACY_SHARED_KEY))
+  } catch {
+    return {}
+  }
+}
+
+export function clearLegacySharedFilters(): void {
+  try {
+    localStorage.removeItem(LEGACY_SHARED_KEY)
+  } catch {
+    /* storage unavailable: nothing to clear */
+  }
+}
+
+/** The workspace's own filters win; the old ones only fill in files the workspace has none for. */
+export function mergeLegacySharedFilters(current: SharedFilters, legacy: SharedFilters): SharedFilters {
+  return { ...legacy, ...current }
 }

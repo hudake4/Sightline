@@ -210,6 +210,7 @@ const state0 = {
     { id: 'p1', title: 'Profit by quarter', path: info.path, spec: pinSpec, layout: { w: 2 } },
     { id: 'p2', title: 'Sales spread', path: info.path, spec: pinSpec2 }
   ],
+  sharedFilters: {},
   unresolved: [],
   tab: 'dashboard',
   activeId: info.id,
@@ -256,6 +257,84 @@ await ok('opening an unchanged workspace gives the same snapshot (no phantom uns
   const second = st.fromOpened((await open(wsFile)) as never, defaultSpec)
   assert.equal(st.snapshot(st.toWorkspace(second.state)), first)
   for (const d of [...state.datasets, ...second.state.datasets]) await db.closeDataset(d.id)
+})
+
+// ---- shared dashboard filters live in the workspace file (they used to be in localStorage) ----
+const sf = await import('../src/renderer/src/lib/sharedFilters.ts')
+const west = { field: 'region', op: 'in', values: ['West'] }
+const onlyA = { field: 'k', op: 'in', values: ['a'] }
+
+await ok('a workspace saved before shared filters existed opens without them, no warnings', () => {
+  const r = ws.validateWorkspace(good)
+  assert.equal(r.workspace.sharedFilters, undefined)
+  assert.equal(r.warnings.length, 0)
+})
+
+await ok('shared filters are validated: junk and filters of unknown datasets are dropped with a warning', () => {
+  const r = ws.validateWorkspace({ ...good, sharedFilters: { d1: [west, { field: 'x', op: 'nope' }, 'junk'], zzz: [west], d2: 'nope' } })
+  assert.deepEqual(r.workspace.sharedFilters, { d1: [west] })
+  assert.equal(r.warnings.length, 1)
+  assert.equal(ws.validateWorkspace({ ...good, sharedFilters: 'nope' }).workspace.sharedFilters, undefined)
+  assert.equal(ws.validateWorkspace({ ...good, sharedFilters: { d1: [] } }).workspace.sharedFilters, undefined)
+  assert.deepEqual(ws.validateWorkspace({ ...good, sharedFilters: { d1: [west] } }).workspace.sharedFilters, { d1: [west] })
+  assert.deepEqual(ws.parseWorkspace(ws.serializeWorkspace(r.workspace)).workspace.sharedFilters, { d1: [west] })
+})
+
+await ok('shared filters are saved by dataset id, survive reopening, and follow a missing file that is located elsewhere', async () => {
+  const second = join(dataDir, 'filters.csv')
+  const rows = 'k,v,when\na,1,2024-01-01\nb,2,2024-02-01\na,3,2024-03-01\n'
+  writeFileSync(second, rows)
+  const a = await db.importFile(csv)
+  const b = await db.importFile(second)
+  const s = {
+    ...state0,
+    datasets: [a, b],
+    specs: { [a.id]: { ...chartSpec, datasetId: a.id }, [b.id]: { ...defaultSpec(b), datasetId: b.id } },
+    pins: [],
+    // A filter for a file that is not part of the workspace is not written to it.
+    sharedFilters: { [sf.sharedKey(a)]: [west], [sf.sharedKey(b)]: [onlyA], 'C:\\elsewhere\\other.csv': [west] },
+    activeId: a.id
+  } as never as typeof state0
+  const out = st.toWorkspace(s)
+  assert.deepEqual(out.sharedFilters, { d1: [west], d2: [onlyA] })
+  const file = join(wsDir, 'filters.sightline')
+  await files.saveWorkspaceFile(out, file)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sharedFilters, { d1: [west], d2: [onlyA] }, 'keyed by dataset id, not by path')
+  await db.closeDataset(a.id)
+  await db.closeDataset(b.id)
+
+  // Another "profile": nothing in local storage, the filters come from the file alone.
+  const opened = await open(file)
+  const { state } = st.fromOpened(opened as never, defaultSpec)
+  assert.deepEqual(state.sharedFilters, { [sf.sharedKey(state.datasets[0])]: [west], [sf.sharedKey(state.datasets[1])]: [onlyA] })
+  assert.equal(st.snapshot(st.toWorkspace(state)), st.snapshot(out), 'no phantom unsaved change after opening')
+
+  // The second file goes missing: its filters are kept, and move with it when it is located.
+  for (const d of state.datasets) await db.closeDataset(d.id)
+  rmSync(second)
+  const again = st.fromOpened((await open(file)) as never, defaultSpec).state
+  assert.equal(again.unresolved.length, 1)
+  assert.deepEqual(st.toWorkspace(again).sharedFilters, { d1: [west], d2: [onlyA] }, 'filters of a missing file are not lost')
+  const newHome = join(root, 'relocated-filters', 'filters-renamed.csv')
+  mkdirSync(dirname(newHome))
+  writeFileSync(newHome, rows)
+  const located = await db.importFile(newHome)
+  const adopted = st.adopt(located, again.unresolved, again.pins, again.base, defaultSpec, again.unresolved[0], again.sharedFilters)
+  assert.deepEqual(adopted.sharedFilters[sf.sharedKey(located)], [onlyA])
+  assert.equal(Object.keys(adopted.sharedFilters).length, 2)
+  const after = st.toWorkspace({ ...again, datasets: [...again.datasets, located], specs: { ...again.specs, [located.id]: adopted.spec }, unresolved: adopted.unresolved, pins: adopted.pins, sharedFilters: adopted.sharedFilters, base: adopted.base })
+  assert.deepEqual(after.sharedFilters, { d1: [west], d2: [onlyA] })
+  for (const d of [...again.datasets, located]) await db.closeDataset(d.id)
+})
+
+await ok('legacy localStorage shared filters are parsed, validated and merged once, the workspace winning', () => {
+  const legacy = st.parseLegacySharedFilters(JSON.stringify({ 'a.csv': [west, { field: 'bad' }], 'b.csv': [onlyA], 'c.csv': 'nope' }))
+  assert.deepEqual(legacy, { 'a.csv': [west], 'b.csv': [onlyA] })
+  assert.deepEqual(st.parseLegacySharedFilters('not json'), {})
+  assert.deepEqual(st.parseLegacySharedFilters(null), {})
+  const merged = st.mergeLegacySharedFilters({ 'a.csv': [onlyA] }, legacy)
+  assert.deepEqual(merged, { 'a.csv': [onlyA], 'b.csv': [onlyA] })
+  assert.deepEqual(st.mergeLegacySharedFilters(merged, legacy), merged, 'merging twice changes nothing')
 })
 
 await ok('a missing file is skipped: the rest opens, nothing is lost, and locating it restores everything', async () => {
@@ -357,6 +436,7 @@ await ok('two worksheets of one workbook round trip, each with its own pins; a s
     specs: { [sales.id]: { ...salesSpec, datasetId: sales.id }, [costs.id]: { ...costsSpec, datasetId: costs.id } } as never,
     calcs: {},
     pins: [pin('ps', 'Sales pin', 'Sales', salesSpec), pin('pc', 'Costs pin', 'Costs', costsSpec), pin('pold', 'Saved before sheets existed', undefined, salesSpec)],
+    sharedFilters: {},
     unresolved: [],
     tab: 'dashboard' as const,
     activeId: costs.id,
@@ -505,7 +585,7 @@ await ok('dashboard text blocks and layout round trip in order, alongside charts
   const a = await db.importFile(csv)
   const textBlock = { id: 't1', kind: 'text', style: 'heading', text: 'Regional overview', layout: { w: 'full' } }
   const chart = { id: 'c1', title: 'Sales', path: csv, spec: spec as never, layout: { w: 'full', h: 'tall' }, inheritFilters: false }
-  const state = { datasets: [a], specs: { [a.id]: { ...spec, datasetId: a.id } } as never, calcs: {}, pins: [textBlock, chart, { id: 't2', kind: 'text', style: 'text', text: 'Note' }], unresolved: [], tab: 'dashboard' as const, activeId: a.id, base: null }
+  const state = { datasets: [a], specs: { [a.id]: { ...spec, datasetId: a.id } } as never, calcs: {}, pins: [textBlock, chart, { id: 't2', kind: 'text', style: 'text', text: 'Note' }], sharedFilters: {}, unresolved: [], tab: 'dashboard' as const, activeId: a.id, base: null }
   const out = st.toWorkspace(state as never)
   assert.deepEqual(out.pins.map((p) => p.id), ['t1', 'c1', 't2'], 'order is kept')
   assert.deepEqual(out.pins[0], textBlock, 'a text block is stored as it is')
@@ -538,7 +618,7 @@ await ok('a chart on a calculated field survives save and reopen; the field is r
   const onCalc = { chart: 'bar', x: 'category', y: 'margin', timeBin: 'month', agg: 'avg', filters: [{ field: 'high margin', op: 'in', values: ['true'] }], limit: 30 }
   const expected = JSON.stringify((await db.chart({ ...onCalc, datasetId: info2.id } as never)).rows)
   const pin = { id: 'pm', title: 'Average margin', path: csv, spec: onCalc as never }
-  const state = { datasets: [info2], specs: { [info2.id]: { ...onCalc, datasetId: info2.id } } as never, calcs: { [info2.id]: fields }, pins: [pin], unresolved: [], tab: 'explore' as const, activeId: info2.id, base: null }
+  const state = { datasets: [info2], specs: { [info2.id]: { ...onCalc, datasetId: info2.id } } as never, calcs: { [info2.id]: fields }, pins: [pin], sharedFilters: {}, unresolved: [], tab: 'explore' as const, activeId: info2.id, base: null }
   const out = st.toWorkspace(state as never)
   assert.deepEqual(out.datasets[0].calculatedFields, fields, 'the definitions are written with the dataset')
   const file = join(wsDir, 'calc.sightline')
@@ -629,6 +709,7 @@ await ok('a joined dataset is saved as its definition, rebuilt after its files o
     specs: { [a.id]: { ...spec, datasetId: a.id }, [b.id]: { ...labelSpec, datasetId: b.id }, [j.id]: { ...joinSpec, datasetId: j.id } } as never,
     calcs: {},
     pins: [{ id: 'pj', title: 'Sales by label', path: j.path, spec: joinSpec as never }],
+    sharedFilters: {},
     unresolved: [],
     tab: 'dashboard' as const,
     activeId: j.id,
@@ -669,6 +750,7 @@ await ok('a join whose files are missing stays in the workspace untouched, and r
     specs: { [a.id]: { ...spec, datasetId: a.id }, [b.id]: { ...labelSpec, datasetId: b.id }, [j.id]: { ...joinSpec, datasetId: j.id } } as never,
     calcs: {},
     pins: [{ id: 'pj', title: 'Sales by label', path: j.path, spec: joinSpec as never }],
+    sharedFilters: {},
     unresolved: [],
     tab: 'dashboard' as const,
     activeId: j.id,

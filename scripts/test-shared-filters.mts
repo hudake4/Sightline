@@ -1,6 +1,7 @@
 // Tests the shared-filter merge logic and runs it against DuckDB on the sample data.
 // Usage: node --experimental-strip-types scripts/test-shared-filters.mts
 import assert from 'node:assert/strict'
+import { register } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { addFilters, mergeFilters, parseSharedFilters, pickFilters, sharedKey, withFilters } from '../src/renderer/src/lib/sharedFilters.ts'
 import * as db from '../src/main/db.ts'
@@ -77,6 +78,57 @@ assert.deepEqual(parseSharedFilters([region]), {})
 assert.deepEqual(parseSharedFilters({ 'a.csv': [region, { op: 'in' }, 'x'], 'b.csv': 'nope', 'c.csv': [] }), { 'a.csv': [region] })
 assert.deepEqual(parseSharedFilters(JSON.parse(JSON.stringify({ 'a.csv': [region, year] }))), { 'a.csv': [region, year] })
 console.log('merge logic: ok')
+
+// workspace round trip: the filters are saved in the file by dataset id and come back keyed for the dashboard,
+// including a worksheet of a workbook and a file that is not loaded; an old workspace has none
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(`export async function resolve(s, c, next) {
+      try { return await next(s, c) } catch (e) { if (s.startsWith('.')) return next(s + '.ts', c); throw e }
+    }`)
+)
+{
+  const st = await import('../src/renderer/src/lib/workspaceState.ts')
+  const { parseWorkspace, serializeWorkspace } = await import('../src/shared/workspace.ts')
+  const { defaultSpec } = await import('../src/renderer/src/lib/state.ts')
+  const col = (name: string, kind: string) => ({ name, type: 'VARCHAR', kind })
+  const info = (id: string, path: string, sheet?: string) => ({ id, name: path, path, sheet, sheetIndex: sheet === undefined ? undefined : 0, rows: 1, columns: [col('region', 'text'), col('order_date', 'temporal')] }) as never as import('../src/shared/types').DatasetInfo
+  const sales = info('r1', 'C:\\data\\book.xlsx', 'Sales')
+  const costs = info('r2', 'C:\\data\\book.xlsx', 'Costs')
+  const orders = info('r3', 'C:\\data\\orders.csv')
+  const filters = { [sharedKey(sales)]: [region], [sharedKey(costs)]: [year], [sharedKey(orders)]: [region, year] }
+  const session = (datasets: ReturnType<typeof info>[], sharedFilters: typeof filters) =>
+    ({ datasets, specs: Object.fromEntries(datasets.map((d) => [d.id, { ...defaultSpec(d), datasetId: d.id }])), calcs: {}, pins: [], sharedFilters, unresolved: [], tab: 'dashboard', activeId: null, base: null }) as never as import('../src/renderer/src/lib/workspaceState.ts').SessionState
+
+  const out = st.toWorkspace(session([sales, costs, orders], filters))
+  assert.deepEqual(out.sharedFilters, { d1: [region], d2: [year], d3: [region, year] })
+  const file = JSON.parse(serializeWorkspace(out))
+  assert.equal(JSON.stringify(file.sharedFilters).includes('C:'), false, 'saved by dataset id, not by path')
+
+  // another machine: same entries, files at other paths
+  const moved = [info('x1', 'D:\\work\\book.xlsx', 'Sales'), info('x2', 'D:\\work\\book.xlsx', 'Costs'), info('x3', 'D:\\work\\orders.csv')]
+  const opened = { file: null, restored: false, workspace: parseWorkspace(JSON.stringify(file)).workspace, warnings: [], entries: out.datasets.map((d, i) => ({ id: d.id, status: 'loaded', dataset: moved[i] })) }
+  const back = st.fromOpened(opened as never, defaultSpec).state
+  assert.deepEqual(back.sharedFilters, { [sharedKey(moved[0])]: [region], [sharedKey(moved[1])]: [year], [sharedKey(moved[2])]: [region, year] })
+  assert.equal(st.snapshot(st.toWorkspace(back)), st.snapshot(st.toWorkspace(session(moved, back.sharedFilters))))
+
+  // a file that is not loaded keeps its filters through a save
+  const pending = { ...opened, entries: opened.entries.map((e, i) => (i === 2 ? { id: e.id, status: 'missing' } : e)) }
+  const waiting = st.fromOpened(pending as never, defaultSpec).state
+  assert.equal(waiting.unresolved.length, 1)
+  assert.deepEqual(st.toWorkspace(waiting).sharedFilters, out.sharedFilters)
+
+  // closing a dataset hides its filters from the file, reopening it brings them back from memory
+  assert.deepEqual(st.toWorkspace(session([sales], filters)).sharedFilters, { d1: [region] })
+
+  // an old workspace (no filters in the file) opens without them; nothing is written back for it
+  const old = parseWorkspace(JSON.stringify({ format: 'sightline-workspace', version: 1, datasets: [{ id: 'd1', source: { kind: 'file', path: 'C:\\data\\orders.csv' } }], pins: [] }))
+  assert.equal(old.warnings.length, 0)
+  const oldState = st.fromOpened({ file: null, restored: false, workspace: old.workspace, warnings: [], entries: [{ id: 'd1', status: 'loaded', dataset: orders }] } as never, defaultSpec).state
+  assert.deepEqual(oldState.sharedFilters, {})
+  assert.equal('sharedFilters' in st.toWorkspace(oldState), false)
+}
+console.log('workspace round trip: ok')
 
 // the acceptance case on real data: one region filter changes every pinned chart; clearing restores them
 const ds = await db.importFile(fileURLToPath(new URL('../sample-data/retail-orders.csv', import.meta.url)))
