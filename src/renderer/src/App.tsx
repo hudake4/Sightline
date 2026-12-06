@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
-import type { OpenedWorkspace, Workspace } from '../../shared/workspace'
+import { isFileSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
@@ -192,7 +192,16 @@ export function App(): React.JSX.Element {
     if (!path) return
     setBusy(true)
     try {
-      await receive(await window.sightline.openPaths([path]), u)
+      // An Excel source goes back to its own worksheet and the header row the workspace remembered; if the located
+      // workbook has no such sheet it opens the normal way (the user may have pointed at a different file).
+      const { source } = u.entry
+      let res: OpenResult | null = null
+      const choice = isFileSource(source) ? sheetChoiceOf(source) : null
+      if (choice && /\.xls[xm]$/i.test(path)) {
+        res = await window.sightline.openSheets(path, [choice])
+        if (res.datasets.length === 0 && res.errors.some((e) => /has no sheet named/.test(e))) res = null
+      }
+      await receive(res ?? (await window.sightline.openPaths([path])), u)
     } finally {
       setBusy(false)
     }

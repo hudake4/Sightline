@@ -7,7 +7,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as db from './db'
 import { setCalculatedFields } from './calcFields'
 import { createJoin } from './join'
-import { isFileSource, joinDefOf, parseWorkspace, serializeWorkspace, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
+import { isFileSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
   workspace: Workspace
@@ -95,12 +95,7 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): P
   try {
     // An Excel source names its worksheet and the header row the user picked; other files have neither. A file saved
     // before the header row was remembered (or with an unusable value) falls back to the suggested row.
-    const { headerRow } = d.source
-    const sheet =
-      typeof d.source.sheet === 'string' && d.source.sheet
-        ? { name: d.source.sheet, ...(typeof headerRow === 'number' && Number.isInteger(headerRow) && headerRow >= 1 ? { headerRow } : {}) }
-        : undefined
-    const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) }
+    const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheetChoiceOf(d.source) ?? undefined) }
     await restoreCalculatedFields(d, entry)
     return entry
   } catch (e) {
