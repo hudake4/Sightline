@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/hudake4/Sightline/compare/v0.7.0...v0.8.0) (2026-12-06)
+
+
+### Features
+
+* give charts a text alternative and a table fallback ([#47](https://github.com/hudake4/Sightline/issues/47)) ([1eedc30](https://github.com/hudake4/Sightline/commit/1eedc30bbd4d1b7c9b47045af61ccb345f70ab1e))
+
+
+### Bug Fixes
+
+* **a11y:** say when a chart is not drawn, clearer histogram wording ([#47](https://github.com/hudake4/Sightline/issues/47)) ([c22d08a](https://github.com/hudake4/Sightline/commit/c22d08a0fa06a37d9fba323ff0ec494b6e396d94))
+* Locate keeps the saved Excel header row ([#45](https://github.com/hudake4/Sightline/issues/45)) ([981d3ed](https://github.com/hudake4/Sightline/commit/981d3ed0427da363fbb4375bfbe789f60eac616d))
+* remember the chosen Excel header row in workspaces ([#45](https://github.com/hudake4/Sightline/issues/45)) ([e40c49c](https://github.com/hudake4/Sightline/commit/e40c49c5449a9b5bbf4afd2964e15c8aa8cc3b92))
+
 ## [0.7.0](https://github.com/hudake4/Sightline/compare/v0.6.1...v0.7.0) (2026-12-06)
 
 
