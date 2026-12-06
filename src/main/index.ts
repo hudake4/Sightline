@@ -9,6 +9,7 @@ import { insights } from './insights'
 import * as joins from './join'
 import { registerExportIpc } from './exportIpc'
 import { beginImport, registerImportIpc, type ImportOperation } from './importIpc'
+import { registerRefreshIpc } from './refreshIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
@@ -80,6 +81,7 @@ function registerIpc(): void {
   registerWorkspaceIpc()
   registerExportIpc()
   registerImportIpc()
+  registerRefreshIpc()
   // Each open action is one import operation: it reports progress to the window and can be cancelled (importIpc.ts).
   const imported = async <T>(e: IpcMainInvokeEvent, count: number, work: (op: ImportOperation) => Promise<T>): Promise<T> => {
     const op = beginImport(e.sender, count)

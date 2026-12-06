@@ -38,7 +38,8 @@ const api: SightlineApi = {
   exportTable: (table, format, name) => ipcRenderer.invoke('export-table', table, format, name),
   exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name),
   onImportProgress: subscribe('import-progress'),
-  cancelImport: (op) => ipcRenderer.send('cancel-import', op)
+  cancelImport: (op) => ipcRenderer.send('cancel-import', op),
+  refreshDataset: (id) => ipcRenderer.invoke('refresh-dataset', id)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)
