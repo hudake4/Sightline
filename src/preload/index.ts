@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { SightlineApi } from '../shared/types'
 
 const api: SightlineApi = {
@@ -27,7 +27,16 @@ const api: SightlineApi = {
   joinPreview: (def) => ipcRenderer.invoke('join-preview', def),
   createJoin: (def) => ipcRenderer.invoke('create-join', def),
   exportTable: (table, format, name) => ipcRenderer.invoke('export-table', table, format, name),
-  exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name)
+  exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name),
+  updateState: () => ipcRenderer.invoke('update-state'),
+  // Main -> renderer events: subscribe and get the unsubscribe function back (the listener never sees the IpcRendererEvent).
+  onUpdateState: (cb) => {
+    const listener = (_e: IpcRendererEvent, state: Parameters<typeof cb>[0]): void => cb(state)
+    ipcRenderer.on('update-state', listener)
+    return () => ipcRenderer.removeListener('update-state', listener)
+  },
+  installUpdate: () => ipcRenderer.invoke('update-install'),
+  openReleasePage: () => ipcRenderer.invoke('update-open-release')
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

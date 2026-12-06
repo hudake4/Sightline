@@ -9,6 +9,7 @@ import { insights } from './insights'
 import * as joins from './join'
 import { registerExportIpc } from './exportIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
+import { registerUpdaterIpc, startAutoUpdate } from './updater'
 import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
 import type { DataPageRequest } from '../shared/types'
@@ -70,6 +71,7 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 function registerIpc(): void {
   registerWorkspaceIpc()
   registerExportIpc()
+  registerUpdaterIpc()
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
     return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)
@@ -145,6 +147,7 @@ function createWindow(): void {
 app.whenReady().then(() => {
   registerIpc()
   createWindow()
+  startAutoUpdate()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

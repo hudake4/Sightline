@@ -1,4 +1,5 @@
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
+import type { UpdateState } from './updateState'
 
 export type ColumnKind = 'numeric' | 'temporal' | 'boolean' | 'text'
 
@@ -372,5 +373,13 @@ export interface SightlineApi {
   exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
   /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */
   exportDataset(datasetId: string, filters: Filter[], format: ExportFormat, defaultName: string): Promise<ExportResult>
+  /** Auto-update (issue #52). The current state, for a renderer that mounted after the main process announced it. */
+  updateState(): Promise<UpdateState>
+  /** Called on every state change; returns the unsubscribe function. */
+  onUpdateState(cb: (state: UpdateState) => void): () => void
+  /** Restarts into the downloaded update; false when there is none. */
+  installUpdate(): Promise<boolean>
+  /** Opens the release page of the newer version (portable build); the page is chosen in the main process. */
+  openReleasePage(): Promise<boolean>
 }
 
