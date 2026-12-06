@@ -25,6 +25,8 @@ export interface DatasetInfo {
   sheet?: string
   /** Position of `sheet` in the workbook (0 = first). Pins saved before sheets existed meant the first sheet. */
   sheetIndex?: number
+  /** 1-based row of `sheet` that supplied the column names (the row actually used), saved in workspaces. */
+  headerRow?: number
   /** Layout problems found on import (merged cells, multi-row headers, skipped title rows...). */
   warnings?: string[]
   /** Set on joined datasets: how to rebuild them. Their `path` is derived from it (see shared/join.ts). */

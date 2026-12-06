@@ -159,6 +159,7 @@ export async function importFile(path: string, sheet?: SheetChoice): Promise<Dat
   if (excel) {
     ds.sheet = excel.sheet
     ds.sheetIndex = excel.sheetIndex
+    ds.headerRow = excel.headerRow
     if (excel.warnings.length > 0) ds.warnings = excel.warnings
     if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
   }

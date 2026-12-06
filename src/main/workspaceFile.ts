@@ -93,8 +93,13 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): P
   if (!isFileSource(d.source)) return failure(d.id, 'unsupported', `Needs a newer version of Sightline (dataset source "${d.source.kind}").`)
   if (!found[d.id]) return failure(d.id, 'missing', 'File not found')
   try {
-    // An Excel source names its worksheet; other files have none.
-    const sheet = typeof d.source.sheet === 'string' && d.source.sheet ? { name: d.source.sheet } : undefined
+    // An Excel source names its worksheet and the header row the user picked; other files have neither. A file saved
+    // before the header row was remembered (or with an unusable value) falls back to the suggested row.
+    const { headerRow } = d.source
+    const sheet =
+      typeof d.source.sheet === 'string' && d.source.sheet
+        ? { name: d.source.sheet, ...(typeof headerRow === 'number' && Number.isInteger(headerRow) && headerRow >= 1 ? { headerRow } : {}) }
+        : undefined
     const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheet) }
     await restoreCalculatedFields(d, entry)
     return entry

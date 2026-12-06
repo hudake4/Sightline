@@ -21,6 +21,8 @@ export interface ExtractedSheet {
   csv: string
   sheet: string
   sheetIndex: number
+  /** 1-based row the column names were read from (after skipping a blank requested row). */
+  headerRow: number
   warnings: string[]
 }
 
@@ -306,5 +308,5 @@ export async function extractSheet(path: string, choice: SheetChoice | undefined
 
   const out = join(dir, `sheet-${index}.csv`)
   await writeFile(out, lines.join('\n'), 'utf8')
-  return { csv: out, sheet: ws.name, sheetIndex: index, warnings }
+  return { csv: out, sheet: ws.name, sheetIndex: index, headerRow: header, warnings }
 }
