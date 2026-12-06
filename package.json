@@ -20,6 +20,7 @@
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
     "echarts": "^6.1.0",
+    "electron-updater": "^6.8.11",
     "exceljs": "^4.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -40,6 +41,11 @@
     "appId": "com.hudake4.sightline",
     "productName": "Sightline",
     "copyright": "Copyright (c) Ethan Hudak",
+    "publish": {
+      "provider": "github",
+      "owner": "hudake4",
+      "repo": "Sightline"
+    },
     "directories": {
       "output": "release",
       "buildResources": "build"
