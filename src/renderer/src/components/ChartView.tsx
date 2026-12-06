@@ -6,6 +6,7 @@ import { chartDef, isExtendedChart } from '../../../shared/charts/index.ts'
 import { wellFields, wellsReady } from '../../../shared/charts/wells.ts'
 import { buildOption } from '../lib/chartOption'
 import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
+import { chartAltText } from '../lib/chartSummary'
 import { chartTitle, density, full } from '../lib/format'
 import { dictionariesFor, resultTableData, type Dictionaries } from '../lib/resultTable'
 import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
@@ -74,9 +75,11 @@ interface Props {
   handle?: React.MutableRefObject<ChartHandle | null>
   /** Render for paper (PDF export): light colors and no animation, whatever the system theme. */
   paper?: boolean
+  /** What the chart is called where it sits (a dashboard card's title); defaults to the generated title of the spec. */
+  title?: string
 }
 
-export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false }: Props): React.JSX.Element {
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title }: Props): React.JSX.Element {
   const dark = useDark() && !paper
   const appearance = useAppearance()
   const colors = useMemo(() => resolveColors(appearance, dark ? 'dark' : 'light'), [appearance, dark])
@@ -218,13 +221,31 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
+  const shown = resultKey.current === key ? result : null
+  const name = (title ?? '').trim() || chartTitle(spec)
+  // What a screen reader says for the canvas: the kind of chart, its fields and a one-line reading of the drawn
+  // result (see lib/chartSummary.ts). While a newer spec loads it describes the spec only, never the stale result.
+  const altText = useMemo(
+    () => {
+      let table: ResultTableData | null = null
+      try {
+        table = shown ? resultTableData(spec, shown, dictionaries) : null
+      } catch {
+        // The label is a courtesy; a table that cannot be built must not stop the chart from drawing.
+      }
+      return chartAltText(spec, table, { title: name, result: shown })
+    },
+    // `key` stands for the spec; dashboard cards pass a fresh spec object on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key, shown, dictionaries, name]
+  )
 
   return (
     <div className="chart-wrap">
       {view === 'chart' ? (
-        <div ref={host} className="chart-canvas" role="img" aria-label={`Chart: ${chartTitle(spec)}`} />
+        <div ref={host} className="chart-canvas" role="img" aria-label={altText} />
       ) : (
-        <ResultTable spec={spec} result={resultKey.current === key ? result : null} dictionaries={dictionaries} />
+        <ResultTable spec={spec} result={shown} dictionaries={dictionaries} title={name} />
       )}
       {!ready && <div className="chart-msg">{prompt(spec)}</div>}
       {error && (
@@ -238,24 +259,29 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   )
 }
 
-function ResultTable({ spec, result, dictionaries }: { spec: ChartSpec; result: ChartResult | null; dictionaries: Dictionaries }): React.JSX.Element {
+function ResultTable({ spec, result, dictionaries, title }: { spec: ChartSpec; result: ChartResult | null; dictionaries: Dictionaries; title: string }): React.JSX.Element {
   if (!result) return <div className="chart-canvas" />
   // The same table data is what Explore exports, so the files match this view.
-  return <DataTable data={resultTableData(spec, result, dictionaries)} densities={spec.chart === 'density'} />
+  return <DataTable data={resultTableData(spec, result, dictionaries)} densities={spec.chart === 'density'} title={title} />
 }
 
-/** The Table view of a chart. The first 500 rows are shown; an export has them all. */
-function DataTable({ data, densities }: { data: ResultTableData; densities?: boolean }): React.JSX.Element {
+/**
+ * The Table view of a chart. The first 500 rows are shown; an export has them all. It is the keyboard- and screen-reader
+ * equivalent of the canvas (see lib/chartSummary.ts), so it is a named region that can take focus to be scrolled with
+ * the arrow keys, and the table is captioned with the chart's title.
+ */
+function DataTable({ data, densities, title }: { data: ResultTableData; densities?: boolean; title: string }): React.JSX.Element {
   const last = data.columns.length - 1
   const cell = (v: string | number | null, col: number): string =>
     v === null ? (data.columns[col]?.numeric ? '–' : '(null)') : typeof v === 'number' ? (densities && col === last ? density(v) : full(v)) : v
   return (
-    <div className="chart-table">
+    <div className="chart-table" role="region" aria-label={`${title}: data table`} tabIndex={0}>
       <table className="grid">
+        <caption className="sr-only">{title}</caption>
         <thead>
           <tr>
             {data.columns.map((c, i) => (
-              <th key={i} className={c.numeric ? 'num' : undefined}>
+              <th key={i} scope="col" className={c.numeric ? 'num' : undefined}>
                 {c.label}
               </th>
             ))}

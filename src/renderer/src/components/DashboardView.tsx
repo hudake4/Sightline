@@ -47,6 +47,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   const [status, setStatus] = useState<string | null>(null)
   const [cross, setCross] = useState(false)
   const [announce, setAnnounce] = useState('')
+  const [tables, setTables] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop>(null)
   // After a keyboard move React re-inserts the card's DOM node, which drops focus; put it back.
@@ -124,6 +125,16 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     }
   })
 
+  // Cards showing their Table view instead of the chart: the table is the keyboard / screen-reader equivalent of the
+  // canvas. Never saved with the workspace, and the PDF always draws the chart.
+  const toggleTable = (id: string, on: boolean): void =>
+    setTables((s) => {
+      const next = new Set(s)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+
   const controls = (item: DashItem): React.JSX.Element => {
     const l = resolveLayout(item)
     const i = indexOfItem(pins, item.id)
@@ -179,13 +190,22 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             ))}
           </div>
         ) : (
-          <div className="segmented" role="group" aria-label={`Height of ${name}`}>
-            {HEIGHTS.map((h) => (
-              <button key={h} className={l.h === h ? 'active' : ''} aria-pressed={l.h === h} onClick={() => sizeSet({ h })}>
-                {HEIGHT_LABEL[h]}
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="segmented" role="group" aria-label={`Height of ${name}`}>
+              {HEIGHTS.map((h) => (
+                <button key={h} className={l.h === h ? 'active' : ''} aria-pressed={l.h === h} onClick={() => sizeSet({ h })}>
+                  {HEIGHT_LABEL[h]}
+                </button>
+              ))}
+            </div>
+            <div className="segmented" role="group" aria-label={`View of ${name}`}>
+              {(['chart', 'table'] as const).map((v) => (
+                <button key={v} className={(v === 'table') === tables.has(item.id) ? 'active' : ''} aria-pressed={(v === 'table') === tables.has(item.id)} onClick={() => toggleTable(item.id, v === 'table')}>
+                  {v === 'table' ? 'Table' : 'Chart'}
+                </button>
+              ))}
+            </div>
+          </>
         )}
         <button className="btn small ghost" onClick={() => onChange((items) => removeItem(items, item.id))} aria-label={`Remove ${name}`}>
           Remove
@@ -268,6 +288,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
               spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
               dataset={ds}
               paper={paper}
+              view={tables.has(pin.id) && !paper ? 'table' : 'chart'}
+              title={pin.title}
               onPick={
                 cross
                   ? (pick) => {
