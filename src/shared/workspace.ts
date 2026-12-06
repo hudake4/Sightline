@@ -6,6 +6,7 @@
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
 // - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
 //   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
+import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
 import { JOIN_TYPES } from './join'
@@ -187,6 +188,8 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
     if (raw[k] !== undefined && typeof raw[k] !== 'string') delete out[k]
   }
   if (raw.opacity !== undefined && !(typeof raw.opacity === 'number' && raw.opacity >= 0.1 && raw.opacity <= 1)) delete out.opacity
+  // A sort this build does not know (or a damaged value) is dropped, which gives the default order.
+  if (raw.sort !== undefined && !isBarSort(raw.sort)) delete out.sort
   // Multi-field wells: lists of field names; anything else in a well is dropped, and empty wells go.
   if (raw.wells !== undefined) {
     const wells = isObject(raw.wells) ? mapWells(Object.fromEntries(Object.entries(raw.wells).map(([id, v]) => [id, Array.isArray(v) ? v.filter(isString) : []])), (f) => f) : undefined

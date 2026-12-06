@@ -142,6 +142,8 @@ export type LegacyChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | '
 export type ExtendedChartType = 'sankey' | 'sunburst' | 'radar' | 'candlestick' | 'parallel' | 'scatterMatrix' | 'kpi' | 'map'
 export type ChartType = LegacyChartType | ExtendedChartType
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
+/** How a bar chart orders its categories: by measure (high to low, low to high) or by name. */
+export type BarSort = 'value-desc' | 'value-asc' | 'alpha'
 
 export interface Filter {
   field: string
@@ -174,6 +176,8 @@ export interface ChartSpec {
   wells?: Record<string, string[]>
   /** Per-chart settings of the extended chart types (comparison period, map region...), keyed by the chart's own names. */
   options?: Record<string, string | number | boolean>
+  /** Order of a bar chart's categories, applied in the query before the top-N cut. Unset means value, high to low. */
+  sort?: BarSort
   filters: Filter[]
   limit: number
 }

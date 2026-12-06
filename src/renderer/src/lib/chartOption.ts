@@ -1,6 +1,7 @@
 import type { EChartsOption } from 'echarts'
 import type { ChartResult, ChartSpec } from '../../../shared/types'
 import { isExtendedChart } from '../../../shared/charts/index.ts'
+import { isBarSort, sortApplies } from '../../../shared/barSort.ts'
 import { calendarSlots, dayYear, formatDay } from '../../../shared/calendar'
 import { base, categoryAxis, colorsOf, crossAxis, escapeHtml, groups, rampColor, shown, valueAxis, type ChartContext } from './chartKit'
 import { CHART_RENDERERS } from './charts/index.ts'
@@ -34,12 +35,14 @@ export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext
 
   switch (spec.chart) {
     case 'bar': {
+      // A chosen sort was applied by the query (which also picked the top-N), so the rows already come in that order.
+      const sorted = !!ctx.xKind && sortApplies(spec.chart, spec.x, { kind: ctx.xKind, coded: ctx.xCoded })&& isBarSort(spec.sort)
       const totals = new Map<string, number>()
       for (const r of res.rows) totals.set(key(r.x), (totals.get(key(r.x)) ?? 0) + (r.y ?? 0))
       let cats = [...totals.keys()]
-      if (!ordered) cats.sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0))
+      if (!ordered && !sorted) cats.sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0))
       else cats = [...new Set(res.rows.map((r) => key(r.x)))]
-      const horizontal = !ordered && cats.length > 7
+      const horizontal = (!ordered || sorted) && cats.length > 7
       const stack = gs.length > 1 && ADDITIVE.has(spec.y ? spec.agg : 'count')
       const radius = stack ? 0 : horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]
       return {
