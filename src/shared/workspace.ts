@@ -9,7 +9,7 @@
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
 import { JOIN_TYPES } from './join'
-import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, TimeBin } from './types'
+import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, SheetChoice, TimeBin } from './types'
 
 export const WORKSPACE_FORMAT = 'sightline-workspace'
 export const WORKSPACE_VERSION = 1
@@ -117,6 +117,16 @@ const isString = (v: unknown): v is string => typeof v === 'string' && v.length 
 
 export function isFileSource(source: DatasetSource): source is FileSource {
   return source.kind === 'file' && isString(source.path)
+}
+
+/**
+ * The worksheet (and remembered header row) an Excel file source reopens with, as an import choice; null for sources
+ * without a worksheet. A missing or unusable header row is left out, so the import suggests one.
+ */
+export function sheetChoiceOf(source: FileSource): SheetChoice | null {
+  if (typeof source.sheet !== 'string' || !source.sheet) return null
+  const { headerRow } = source
+  return { name: source.sheet, ...(typeof headerRow === 'number' && Number.isInteger(headerRow) && headerRow >= 1 ? { headerRow } : {}) }
 }
 
 /**

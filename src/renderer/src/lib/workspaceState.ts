@@ -96,9 +96,11 @@ export function toWorkspace(s: SessionState): Workspace {
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
     const spec = s.specs[ds.id]
-    const { sheet: _sheet, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
+    const { sheet: _sheet, headerRow: _headerRow, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
     // A joined dataset is stored as its definition, never as a file path (its `path` is only a key).
-    const source = ds.join ? { ...oldSource, ...joinSourceOf(ds.join) } : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}) }
+    const source = ds.join
+      ? { ...oldSource, ...joinSourceOf(ds.join) }
+      : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}), ...(ds.headerRow !== undefined ? { headerRow: ds.headerRow } : {}) }
     const entry: WorkspaceDataset = { ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) }
     const fields = s.calcs[ds.id]
     if (fields?.length) entry.calculatedFields = fields

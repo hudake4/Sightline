@@ -164,7 +164,6 @@ Releases are automated with release-please. Commits to `main` use conventional c
 ## Known limitations
 
 - Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
-- A worksheet's chosen header row is not remembered; a reopened workspace uses the suggested header row.
 - Excel exports stop at Excel's 1,048,576-row sheet limit (CSV has no limit), and an exported chart result is what the chart returns (top categories, sampled points), not the underlying rows; use *Data rows* for those.
 - Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
 - Only chart and drivers queries are cancelled when superseded. A running Insights analysis, profile or import still runs to the end, and anything on the shared connection waits for it.

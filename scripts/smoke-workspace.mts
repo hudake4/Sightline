@@ -417,6 +417,90 @@ await ok('a missing worksheet source is kept, and locating the file reconnects o
   await db.closeDataset(located.id)
 })
 
+await ok('the header row chosen for a worksheet is saved and used on reopen; a file without one still opens', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet('Data').addRows([['Report'], ['region', 'amount'], ['East', 10], ['West', 20]])
+  const xlsx = join(dataDir, 'header-row.xlsx')
+  await book.xlsx.writeFile(xlsx)
+  const names = (d: { columns: { name: string }[] }) => d.columns.map((c) => c.name)
+
+  const suggested = await db.importFile(xlsx, { name: 'Data' })
+  assert.deepEqual(names(suggested), ['region', 'amount'], 'the suggested header row is row 2')
+  assert.equal(suggested.headerRow, 2, 'the row actually used is reported')
+  await db.closeDataset(suggested.id)
+
+  // The user corrects it to row 3 (a different row than the suggestion), then saves.
+  const picked = await db.importFile(xlsx, { name: 'Data', headerRow: 3 })
+  assert.deepEqual(names(picked), ['East', '10'])
+  const state = { datasets: [picked], specs: {}, calcs: {}, pins: [], unresolved: [], sharedFilters: {}, tab: 'explore' as const, activeId: picked.id, base: null }
+  const out = st.toWorkspace(state as never)
+  assert.equal(out.datasets[0].source['headerRow'], 3, 'the header row is written to the workspace source')
+  const file = join(wsDir, 'header-row.sightline')
+  await files.saveWorkspaceFile(out, file)
+  await db.closeDataset(picked.id)
+
+  const opened = await open(file)
+  const back = (opened.entries[0] as { dataset?: { columns: { name: string }[]; headerRow?: number } }).dataset!
+  assert.deepEqual(names(back), ['East', '10'], 'reopening uses the row the user picked, not the suggested one')
+  assert.equal(back.headerRow, 3)
+  const again = st.toWorkspace(st.fromOpened(opened as never, defaultSpec).state)
+  assert.equal(again.datasets[0].source['headerRow'], 3, 'it stays saved across further saves')
+  await db.closeDataset((opened.entries[0] as { dataset: { id: string } }).dataset.id)
+
+  // A workspace saved before header rows were remembered has none and still opens with the suggested row.
+  const legacy = ws.emptyWorkspace()
+  legacy.datasets = [{ id: 'd1', source: { kind: 'file', path: xlsx, sheet: 'Data' } }]
+  const legacyFile = join(wsDir, 'header-row-legacy.sightline')
+  await files.saveWorkspaceFile(legacy, legacyFile)
+  const old = await open(legacyFile)
+  assert.equal(old.entries[0].status, 'loaded')
+  assert.deepEqual(names((old.entries[0] as { dataset: { columns: { name: string }[] } }).dataset), ['region', 'amount'])
+  // An unusable saved value is ignored rather than failing the import.
+  legacy.datasets = [{ id: 'd1', source: { kind: 'file', path: xlsx, sheet: 'Data', headerRow: 'two' } }]
+  await files.saveWorkspaceFile(legacy, legacyFile)
+  const bad = await open(legacyFile)
+  assert.equal(bad.entries[0].status, 'loaded')
+  for (const o of [old, bad]) await db.closeDataset((o.entries[0] as { dataset: { id: string } }).dataset.id)
+})
+
+await ok('locating a missing Excel file reopens its sheet with the saved header row, so the next save keeps it', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet('Data').addRows([['Report'], ['region', 'amount'], ['East', 10], ['West', 20], ['North', 5]])
+  const xlsx = join(dataDir, 'located-header.xlsx')
+  await book.xlsx.writeFile(xlsx)
+  const w = ws.emptyWorkspace()
+  const locSpec = { chart: 'bar', x: 'East', y: '10', timeBin: 'month', agg: 'sum', filters: [], limit: 30 }
+  w.datasets = [{ id: 'd1', source: { kind: 'file', path: join(dataDir, 'gone-header.xlsx'), sheet: 'Data', headerRow: 3 }, spec: locSpec as never }]
+  const f = join(wsDir, 'located-header.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const { state } = st.fromOpened((await open(f)) as never, defaultSpec)
+  const target = state.unresolved[0]
+  assert.equal(target.entry.source['headerRow'], 3, 'the missing entry still holds the saved header row')
+
+  // What App.reconnect does: import the entry's own sheet with its saved row (not the plain suggested import).
+  const choice = ws.sheetChoiceOf(target.entry.source as never)
+  assert.deepEqual(choice, { name: 'Data', headerRow: 3 })
+  const located = await db.importFile(xlsx, choice!)
+  assert.deepEqual(located.columns.map((c) => c.name), ['East', '10'])
+  const adopted = st.adopt(located, state.unresolved, state.pins, state.base, defaultSpec, target)
+  assert.deepEqual(adopted.notes, [], 'the saved chart still fits, so nothing is dropped')
+  const after = st.toWorkspace({ ...state, datasets: [located], specs: { [located.id]: adopted.spec }, unresolved: adopted.unresolved, pins: adopted.pins, base: adopted.base } as never)
+  assert.equal(after.datasets[0].source['headerRow'], 3, 'the next save keeps the header row the user picked')
+  await db.closeDataset(located.id)
+
+  // The plain suggested import (the old behaviour) would have lost it.
+  const plain = await db.importFile(xlsx)
+  assert.equal(plain.headerRow, 2)
+  await db.closeDataset(plain.id)
+
+  // A located workbook without that sheet reports it in a way the app can fall back on; a shrunken file says how to recover.
+  await assert.rejects(db.importFile(xlsx, { name: 'Nope', headerRow: 3 }), /has no sheet named/)
+  await assert.rejects(db.importFile(xlsx, { name: 'Data', headerRow: 40 }), /choose the header row/)
+  await assert.rejects(db.importFile(xlsx, { name: 'Data', headerRow: 5 }), /choose the header row/)
+})
+
 await ok('dashboard text blocks and layout round trip in order, alongside charts', async () => {
   const a = await db.importFile(csv)
   const textBlock = { id: 't1', kind: 'text', style: 'heading', text: 'Regional overview', layout: { w: 'full' } }

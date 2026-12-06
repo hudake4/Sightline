@@ -21,6 +21,8 @@ export interface ExtractedSheet {
   csv: string
   sheet: string
   sheetIndex: number
+  /** 1-based row the column names were read from (after skipping a blank requested row). */
+  headerRow: number
   warnings: string[]
 }
 
@@ -252,7 +254,9 @@ export async function extractSheet(path: string, choice: SheetChoice | undefined
   let header = choice?.headerRow ?? suggestHeaderRow(scanRows(ws, 1, SCAN_ROWS))
   if (!Number.isInteger(header) || header < 1) throw new Error(`Invalid header row ${header}`)
   const rows = scanRows(ws, header, SCAN_ROWS)
-  if (rows.length === 0) throw new Error(`Sheet "${ws.name}" has no data${header > 1 ? ` at or below row ${header}` : ''}`)
+  // A header row remembered in a workspace can end up past the data when the file shrinks; say how to recover.
+  const rechoose = choice?.headerRow !== undefined ? '. The saved header row may no longer fit the file: open it again and choose the header row.' : ''
+  if (rows.length === 0) throw new Error(`Sheet "${ws.name}" has no data${header > 1 ? ` at or below row ${header}` : ''}${rechoose}`)
   const notes: string[] = []
   if (rows[0].n !== header) {
     notes.push(`Row ${header} is blank, so the header was taken from row ${rows[0].n}.`)
@@ -300,11 +304,11 @@ export async function extractSheet(path: string, choice: SheetChoice | undefined
     }
     lines.push(cells.join(','))
   })
-  if (lines.length < 2) throw new Error(`Sheet "${ws.name}" has a header but no data rows below it`)
+  if (lines.length < 2) throw new Error(`Sheet "${ws.name}" has a header but no data rows below it${rechoose}`)
   if (blankNames > 0) warnings.push(`${blankNames} header cell${blankNames === 1 ? ' was' : 's were'} blank and named column_N.`)
   if (dupes.size > 0) warnings.push(`Duplicate column names (${examples([...dupes])}) were renamed with a numeric suffix.`)
 
   const out = join(dir, `sheet-${index}.csv`)
   await writeFile(out, lines.join('\n'), 'utf8')
-  return { csv: out, sheet: ws.name, sheetIndex: index, warnings }
+  return { csv: out, sheet: ws.name, sheetIndex: index, headerRow: header, warnings }
 }
