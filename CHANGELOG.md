@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/hudake4/Sightline/compare/v0.6.1...v0.7.0) (2026-12-06)
+
+
+### Features
+
+* **map:** keep pan and zoom on redraw, fill tall windows, show version in sidebar ([524e95d](https://github.com/hudake4/Sightline/commit/524e95d7d63eeeb837f211c99cf40752f7a5f384))
+* **map:** keep pan and zoom when a map redraws ([d442ede](https://github.com/hudake4/Sightline/commit/d442edeaccdd417be5f661896564a41484e78186))
+
 ## [0.6.1](https://github.com/hudake4/Sightline/compare/v0.6.0...v0.6.1) (2026-12-06)
 
 
