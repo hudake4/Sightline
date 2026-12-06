@@ -319,7 +319,9 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
         symbolSize: (v: [number, number, number | null]) => size(v[2]),
         itemStyle: { color: colorsOf(ctx).categorical[0], opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
         emphasis: { itemStyle: { opacity: 1, borderColor: c.ink } },
-        large: rows.length > 3000
+        // Not `large`: ECharts' large mode ignores a symbolSize callback and then draws nothing at all, and there are at
+        // most MAX_POINTS (5,000) points, which the ordinary renderer handles.
+        large: false
       }
     ],
     graphic: noteGraphic(lines, ctx)
