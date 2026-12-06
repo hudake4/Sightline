@@ -1,25 +1,29 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import * as db from './db'
 import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
 import * as joins from './join'
 import { registerExportIpc } from './exportIpc'
+import { beginImport, registerImportIpc, type ImportOperation } from './importIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
 import type { DataPageRequest } from '../shared/types'
+import { isImportCanceled } from '../shared/import'
 
 const FILE_FILTERS = [
   { name: 'Data files', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'parquet', 'json', 'jsonl', 'ndjson'] }
 ]
 
-async function openPaths(paths: string[]): Promise<OpenResult> {
+/** Imports `paths` through `op` (progress, cancel); a cancel ends the batch with what was loaded before it. */
+async function openPaths(paths: string[], op: ImportOperation): Promise<OpenResult> {
   const result: OpenResult = { datasets: [], errors: [] }
   for (const p of paths) {
+    if (op.signal.aborted) break
     try {
       if (/\.xls[xm]$/i.test(p)) {
         // Workbooks with several sheets of data are handed to the renderer to choose from; the rest import as before.
@@ -28,28 +32,33 @@ async function openPaths(paths: string[]): Promise<OpenResult> {
           ;(result.workbooks ??= []).push(book)
           continue
         }
-        result.datasets.push(await db.importFile(p))
+        result.datasets.push(await op.importFile(p))
         excel.releaseWorkbook()
         continue
       }
-      result.datasets.push(await db.importFile(p))
+      result.datasets.push(await op.importFile(p))
     } catch (e) {
+      if (isImportCanceled(e)) break
       result.errors.push(`${p.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  if (op.signal.aborted) result.canceled = true
   return result
 }
 
-async function openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult> {
+async function openSheets(path: string, choices: SheetChoice[], op: ImportOperation): Promise<OpenResult> {
   const result: OpenResult = { datasets: [], errors: [] }
   for (const choice of choices) {
+    if (op.signal.aborted) break
     try {
-      result.datasets.push(await db.importFile(path, choice))
+      result.datasets.push(await op.importFile(path, choice, { label: `${basename(path)} / ${choice.name}` }))
     } catch (e) {
+      if (isImportCanceled(e)) break
       result.errors.push(`${path.split(/[\\/]/).pop()} / ${choice.name}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
   excel.releaseWorkbook()
+  if (op.signal.aborted) result.canceled = true
   return result
 }
 
@@ -70,13 +79,23 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 function registerIpc(): void {
   registerWorkspaceIpc()
   registerExportIpc()
+  registerImportIpc()
+  // Each open action is one import operation: it reports progress to the window and can be cancelled (importIpc.ts).
+  const imported = async <T>(e: IpcMainInvokeEvent, count: number, work: (op: ImportOperation) => Promise<T>): Promise<T> => {
+    const op = beginImport(e.sender, count)
+    try {
+      return await work(op)
+    } finally {
+      op.end()
+    }
+  }
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
-    return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)
+    return res.canceled ? { datasets: [], errors: [] } : imported(event, res.filePaths.length, (op) => openPaths(res.filePaths, op))
   })
   ipcMain.handle('launch-paths', () => launchPaths())
-  ipcMain.handle('open-paths', (_e, paths: string[]) => openPaths(paths))
-  ipcMain.handle('open-sheets', (_e, path: string, choices: SheetChoice[]) => openSheets(path, choices))
+  ipcMain.handle('open-paths', (e, paths: string[]) => imported(e, paths.length, (op) => openPaths(paths, op)))
+  ipcMain.handle('open-sheets', (e, path: string, choices: SheetChoice[]) => imported(e, choices.length, (op) => openSheets(path, choices, op)))
   ipcMain.handle('profile', (_e, id: string) => db.profile(id))
   // A request that names a channel replaces the one still running on it (see queryChannels.ts); without one it just runs.
   const onChannel = <T>(e: IpcMainInvokeEvent, channel: unknown, fn: () => Promise<T>): Promise<T> =>

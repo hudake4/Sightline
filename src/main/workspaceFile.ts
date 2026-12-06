@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as db from './db'
+import type { DatasetInfo, SheetChoice } from '../shared/types'
 import { setCalculatedFields } from './calcFields'
 import { createJoin } from './join'
 import { isFileSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
@@ -76,8 +77,15 @@ const failure = (id: string, status: 'missing' | 'unsupported' | 'error', e: unk
   message: (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 })
 
+/**
+ * How a workspace file is imported. The window passes one that reports progress and can be cancelled (importIpc.ts); after a
+ * cancel every remaining file fails with "Import canceled", so those datasets stay in the workspace as not loaded (Locate
+ * brings them back) instead of being lost.
+ */
+export type FileLoader = (path: string, sheet?: SheetChoice) => Promise<DatasetInfo>
+
 /** Loads one workspace dataset: a file is imported, a join is rebuilt from the datasets that are already loaded. */
-async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): Promise<OpenedEntry> {
+async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, load: FileLoader): Promise<OpenedEntry> {
   if (d.source.kind === 'join') {
     const def = joinDefOf(d.source)
     if (!def) return failure(d.id, 'error', 'The saved join is not valid.')
@@ -95,7 +103,7 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): P
   try {
     // An Excel source names its worksheet and the header row the user picked; other files have neither. A file saved
     // before the header row was remembered (or with an unusable value) falls back to the suggested row.
-    const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await db.importFile(d.source.path, sheetChoiceOf(d.source) ?? undefined) }
+    const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await load(d.source.path, sheetChoiceOf(d.source) ?? undefined) }
     await restoreCalculatedFields(d, entry)
     return entry
   } catch (e) {
@@ -107,10 +115,10 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>): P
  * Loads every dataset the workspace names. A file that is missing or fails to import never stops the others.
  * Files load first, then joins, since a join reads the datasets its files produced.
  */
-export async function loadEntries(ws: Workspace, found: Record<string, boolean>): Promise<OpenedEntry[]> {
+export async function loadEntries(ws: Workspace, found: Record<string, boolean>, load: FileLoader = (path, sheet) => db.importFile(path, sheet)): Promise<OpenedEntry[]> {
   const byId = new Map<string, OpenedEntry>()
   for (const joins of [false, true]) {
-    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found))
+    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found, load))
   }
   return ws.datasets.map((d) => byId.get(d.id)!)
 }

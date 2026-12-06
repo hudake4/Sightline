@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
+import { beginImport } from './importIpc'
 import { loadEntries, loadWorkspaceFile, saveSessionFile, saveWorkspaceFile } from './workspaceFile'
 import {
+  isFileSource,
   validateWorkspace,
   WORKSPACE_EXT,
   type OpenedWorkspace,
@@ -27,7 +29,7 @@ function windowFor(sender: Electron.WebContents): BrowserWindow | undefined {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-async function openWorkspace(file: string, restored = false): Promise<OpenedWorkspace> {
+async function openWorkspace(file: string, sender: Electron.WebContents, restored = false): Promise<OpenedWorkspace> {
   const { workspace, warnings, found } = await loadWorkspaceFile(file)
   let linked: string | null = restored ? null : file
   if (restored) {
@@ -36,7 +38,13 @@ async function openWorkspace(file: string, restored = false): Promise<OpenedWork
     if (typeof session?.file === 'string' && existsSync(session.file)) linked = session.file
     delete workspace['session']
   }
-  return { file: linked, restored, workspace, entries: await loadEntries(workspace, found), warnings }
+  // Loading the files is an import operation: progress goes to the window, Cancel skips the files not loaded yet.
+  const op = beginImport(sender, workspace.datasets.filter((d) => isFileSource(d.source)).length)
+  try {
+    return { file: linked, restored, workspace, entries: await loadEntries(workspace, found, (path, sheet) => op.importFile(path, sheet)), warnings }
+  } finally {
+    op.end()
+  }
 }
 
 /** The .sightline file passed on the command line (double-click / "Open with"), if any. */
@@ -56,18 +64,18 @@ export function registerWorkspaceIpc(): void {
         if (res.canceled || res.filePaths.length === 0) return { opened: null }
         target = res.filePaths[0]
       }
-      return { opened: await openWorkspace(target) }
+      return { opened: await openWorkspace(target, event.sender) }
     } catch (e) {
       return { opened: null, error: `Could not open the workspace: ${message(e)}` }
     }
   })
 
   // Called once at launch when no data file was passed: a workspace argument wins, otherwise the last session returns.
-  ipcMain.handle('workspace-startup', async (): Promise<WorkspaceOpenResult> => {
+  ipcMain.handle('workspace-startup', async (event): Promise<WorkspaceOpenResult> => {
     const launch = launchWorkspace()
     try {
-      if (launch) return { opened: await openWorkspace(launch) }
-      if (existsSync(sessionFile())) return { opened: await openWorkspace(sessionFile(), true) }
+      if (launch) return { opened: await openWorkspace(launch, event.sender) }
+      if (existsSync(sessionFile())) return { opened: await openWorkspace(sessionFile(), event.sender, true) }
     } catch (e) {
       // A damaged autosave must never keep the app from starting.
       if (launch) return { opened: null, error: `Could not open the workspace: ${message(e)}` }

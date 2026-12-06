@@ -1,6 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { SightlineApi } from '../shared/types'
 
+/** A typed subscription to a main-to-window event; the returned function unsubscribes. */
+const subscribe =
+  <T>(channel: string) =>
+  (listener: (payload: T) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: T): void => listener(payload)
+    ipcRenderer.on(channel, handler)
+    return () => void ipcRenderer.removeListener(channel, handler)
+  }
+
 const api: SightlineApi = {
   openDialog: () => ipcRenderer.invoke('open-dialog'),
   launchPaths: () => ipcRenderer.invoke('launch-paths'),
@@ -27,7 +36,9 @@ const api: SightlineApi = {
   joinPreview: (def) => ipcRenderer.invoke('join-preview', def),
   createJoin: (def) => ipcRenderer.invoke('create-join', def),
   exportTable: (table, format, name) => ipcRenderer.invoke('export-table', table, format, name),
-  exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name)
+  exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name),
+  onImportProgress: subscribe('import-progress'),
+  cancelImport: (op) => ipcRenderer.send('cancel-import', op)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)

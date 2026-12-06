@@ -1,3 +1,4 @@
+import type { ImportEvent } from './import'
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
 
 export type ColumnKind = 'numeric' | 'temporal' | 'boolean' | 'text'
@@ -68,6 +69,8 @@ export interface OpenResult {
   errors: string[]
   /** Workbooks with several sheets that still need the user to choose; nothing is imported for them yet. */
   workbooks?: WorkbookInfo[]
+  /** The user cancelled the import: the files before the cancel are in datasets, the rest were not loaded. */
+  canceled?: boolean
 }
 
 export interface SheetPreviewRow {
@@ -372,5 +375,12 @@ export interface SightlineApi {
   exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
   /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */
   exportDataset(datasetId: string, filters: Filter[], format: ExportFormat, defaultName: string): Promise<ExportResult>
+  /**
+   * Progress of imports (open files, sheets, workspace), sent while they run; see shared/import.ts. Returns the function
+   * that removes the listener. This is the app's first main-to-window event, a pattern later events can follow.
+   */
+  onImportProgress(listener: (event: ImportEvent) => void): () => void
+  /** Cancels the operation named by ImportEvent.op: the running import is interrupted and the rest of its files are skipped. */
+  cancelImport(op: string): void
 }
 
