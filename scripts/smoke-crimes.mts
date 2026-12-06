@@ -6,8 +6,14 @@ import { existsSync } from 'node:fs'
 import * as db from '../src/main/db.ts'
 
 const file = process.argv[2] ?? process.env.SIGHTLINE_EXAMPLE_CSV
-if (!file || !existsSync(file)) {
-  console.error(file ? `Example dataset not found: ${file}` : 'Pass a CSV path or set SIGHTLINE_EXAMPLE_CSV.')
+// The dataset is too large to commit, so a run with no path (CI, `npm test` on a fresh clone) has nothing to check:
+// skip it. A path that was given but does not exist is still an error.
+if (!file) {
+  console.log('SKIP  no example dataset: pass a CSV path or set SIGHTLINE_EXAMPLE_CSV to run this smoke test.')
+  process.exit(0)
+}
+if (!existsSync(file)) {
+  console.error(`Example dataset not found: ${file}`)
   process.exit(1)
 }
 
