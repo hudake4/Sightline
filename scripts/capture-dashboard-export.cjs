@@ -95,7 +95,6 @@ async function run() {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode })
     await sleep(250)
   }
-  const click = (sel) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return 'missing:' + ${JSON.stringify(sel)}; b.click(); return 'ok' })()`)
   const tab = (name) => js(`[...document.querySelectorAll('.tabs button')].find(b => b.textContent.startsWith(${JSON.stringify(name)})).click()`)
   const status = () => js(`document.querySelector('.dash-bar [role="status"]')?.textContent ?? null`)
   const isPaper = () => js(`document.querySelector('.dashboard').classList.contains('paper')`)
