@@ -33,7 +33,7 @@ const BOUND_MS = 3000
 
 // --- the raw server: one behaviour per request path, written byte by byte ------------------------------------------------------
 const sockets = new Set<Socket>()
-let closedByUs = 0 // how many connections the server saw closed by the client (cancel / timeout / our own refusal)
+/** The paths whose connection the server saw close (cancel, timer, or our own refusal). */
 const closedPaths: string[] = []
 const behaviours: Record<string, (s: Socket) => void> = {
   '/ok.csv': (s) => s.end(`HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: ${CSV.length}\r\nConnection: close\r\n\r\n${CSV}`),
@@ -63,7 +63,6 @@ const tcp = createTcpServer((s) => {
   let path: string | null = null
   s.on('close', () => {
     sockets.delete(s)
-    closedByUs++
     if (path) closedPaths.push(path)
   })
   let buf = ''
