@@ -108,15 +108,16 @@ export function kindOf(type: string): ColumnKind {
 // ---------------------------------------------------------------------------
 
 /**
- * Options of `importFile`. This is the one pipeline every way of loading a file goes through (Open data, sheets,
- * workspace restore, and later Refresh and Open from URL), so each knob below exists for one of those callers.
+ * Options of `importFile(path, sheet?, options?)`. This is the one pipeline every way of loading a file goes through (Open
+ * data, sheets, workspace restore, Refresh and Open from URL), so each knob below exists for one of those callers. Windows
+ * reach it through an import operation (importIpc.ts `beginImport`), which supplies `signal` and `onProgress`.
  *
  *  - `signal`      Aborting it cancels the import: it rejects with ImportCanceledError right away, DuckDB is interrupted,
  *                  and whatever was half built (table, view, Excel temp folder) is removed as soon as DuckDB lets go.
  *                  The import runs on a connection of its own, so the shared connection stays free throughout.
  *  - `onProgress`  Called about four times a second with the phase, a 0..1 fraction (or null: indeterminate, see
  *                  ImportProgress) and elapsed time. Never called after the returned promise has settled.
- *  - `replaceId`   Re-imports into an existing dataset id (Refresh). The new table is built under a fresh table name and
+ *  - `replaceId`   Re-imports into an existing dataset id (Refresh, also of a URL dataset). The new table is built under a fresh table name and
  *                  swapped in only when it is complete, so a failed or cancelled refresh leaves the old data untouched.
  *                  The dataset keeps its id but is otherwise new: calculated fields, cached profile and Insights state of
  *                  the old one are gone, and the caller re-applies its calculated fields with setCalculatedFields.
