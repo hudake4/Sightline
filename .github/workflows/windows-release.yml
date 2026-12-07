@@ -111,5 +111,10 @@ jobs:
             throw "latest.yml does not point at Sightline-Setup-$version.exe"
           }
 
-          gh release upload $env:RELEASE_TAG @artifacts --repo $env:GITHUB_REPOSITORY --clobber
+          # latest.yml goes up last, in a second call: an installed copy that reads it must find the installer it names.
+          # (One call may upload its files in parallel, so latest.yml could otherwise appear before the exe does.)
+          $installers = $artifacts | Where-Object { $_ -ne 'release/latest.yml' }
+          gh release upload $env:RELEASE_TAG @installers --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG release/latest.yml --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
