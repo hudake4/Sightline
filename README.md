@@ -2,6 +2,27 @@
 
 Desktop app for exploring data: import a file, profile it, build charts by dragging fields, and let the app point out outliers, relationships, trends and what drives your numbers. Combine files with joins, add your own calculated fields, lay out a dashboard, and save the whole session as a workspace. Built with Electron, React, TypeScript and DuckDB.
 
+## See it in action
+
+[![Watch the 3½-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
+
+**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (3½ minutes, no sound): open a file, profile it, build and filter charts, add a calculated field, read the Insights, and assemble a dashboard.
+
+| | |
+| --- | --- |
+| ![Profile tab: type, missing values and distribution of every column](docs/media/screenshots/02-profile.png) | ![Explore tab: a bar chart with a filter added by clicking a bar](docs/media/screenshots/06-explore-filter.png) |
+| **Profile**: every column at a glance | **Explore**: drag fields onto shelves, click a mark to drill in, stack filters |
+| ![A calculated field with a live preview](docs/media/screenshots/07-calculated-field.png) | ![Average arrest rate by crime type, with the What drives it panel](docs/media/screenshots/08-explore-arrest-rate.png) |
+| **Calculated fields** with a live preview | **What drives it?** ranks the fields that explain a measure |
+| ![Calendar heatmap of crimes per day](docs/media/screenshots/10-explore-calendar.png) | ![Scatter plot of longitude against latitude, drawing the map of Chicago](docs/media/screenshots/11-explore-scatter.png) |
+| **Calendar heatmap**, one square per day | **Scatter**: latitude against longitude draws the city |
+| ![Insights tab: data quality findings with the numbers behind them](docs/media/screenshots/12-insights.png) | ![Dashboard with pinned charts, a heading and renamed cards](docs/media/screenshots/13-dashboard.png) |
+| **Insights**: findings with the numbers and what to do next | **Dashboard**: pin, rename, arrange and export to PDF |
+| ![Dashboard in the dark theme](docs/media/screenshots/14-dashboard-dark.png) | ![Explore in the dark theme](docs/media/screenshots/15-explore-dark.png) |
+| **Dark theme** (or follow Windows) | Charts follow the theme |
+
+The video and screenshots use the City of Chicago's public crimes data (the export described under [Run it from source](#run-it-from-source)). Regenerate them with `scripts/record-howto.cjs` and `scripts/encode-howto.mjs` after a UI change (see [Tests and scripts](#tests-and-scripts)).
+
 ## Install (Windows)
 
 Windows x64 builds are attached to each [GitHub release](../../releases):
@@ -115,7 +136,7 @@ This has been checked against the DOM (roles, names and the table's structure) a
 - `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified) and `insightExport.ts` (the findings as a table, and their labels).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions; `lib/resultTable.ts` builds the Table view's data, which both the view and the export use; `lib/chartSummary.ts` turns that data into the chart's text alternative (see Accessibility).
 - **Cancellable queries.** The shared DuckDB connection runs one statement at a time, so a stale query used to make every newer one wait. A chart (and the "What drives it?" panel) now sends its requests on a channel of its own (`window.sightline.chart(spec, channel)`). A new request on a channel interrupts the previous one, which rejects with a `[superseded]` message that the UI ignores; the chart also cancels when it goes away. Such requests run on a connection borrowed from a small pool (not the shared one), so an interrupt never reaches other work. Requests without a channel behave as before. Insights, profiles, filter values and previews are not cancellable.
-- `scripts/`: sample data generators, the tests below, and the driver scripts.
+- `scripts/`: sample data generators, the tests below, and the driver scripts (`record-howto.cjs` and `encode-howto.mjs` make the media in `docs/media/`).
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
 ## Tests and scripts
@@ -163,6 +184,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture-data.cjs <data> <out>` | The Data tab: sort cycle, search, paging, jump to page, empty result and column resizing. Uses its own profile and session. |
 | `capture-export.cjs <data> <out>` | The export menu, success, failure and cancelled-dialog messages, and the findings export, with the save dialog answered by a file in `<out>/files`. Uses its own profile. |
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
+| `record-howto.cjs <data> <out>` then `node scripts/encode-howto.mjs <out>/frames <out>/sightline-how-to.mp4` | The guided tour behind the README's video and screenshots: opens the file, drives Explore, Insights and the dashboard with a visible cursor and captions, writes frames to `<out>/frames` and clean stills to `<out>/stills`. Written for the Chicago crimes export (it uses its column names). Encoding needs ffmpeg (on PATH, or `SIGHTLINE_FFMPEG`); it is not a project dependency. Uses its own profile and session. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
 
