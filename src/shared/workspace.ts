@@ -4,8 +4,11 @@
 // Compatibility rules:
 // - `version` only changes for breaking changes. New features add optional fields instead; every object keeps the
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
-// - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
-//   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
+// - A dataset `source` is a discriminated union on `kind`. `file`, `join` and `url` are loaded; a later kind is kept by
+//   older builds (as an unresolved dataset) instead of rejecting the file. `url` was added without a version bump this
+//   way: a build that predates it lists the dataset under "Not loaded" ("Needs a newer version of Sightline") and
+//   writes the entry back unchanged.
+import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
 import { JOIN_TYPES } from './join'
@@ -20,6 +23,13 @@ type Extra = { [key: string]: unknown }
 export type DatasetSource = { kind: string } & Extra
 /** A data file. `path` is relative to the workspace file when saved on disk; absolute while the app holds it. */
 export type FileSource = { kind: 'file'; path: string; absolutePath?: string; sheet?: string } & Extra
+
+/**
+ * A file at a web address (Open from URL, #49). `url` is stored exactly as the user entered it (trimmed): never made
+ * relative or absolute, and it is the dataset's `path` while the app holds it, so pins and shared filters follow it
+ * like a file path. Anything in it, including a token in the query string, is saved in the workspace file.
+ */
+export type UrlSource = { kind: 'url'; url: string } & Extra
 
 export type SavedSpec = Omit<ChartSpec, 'datasetId'>
 
@@ -119,6 +129,10 @@ export function isFileSource(source: DatasetSource): source is FileSource {
   return source.kind === 'file' && isString(source.path)
 }
 
+export function isUrlSource(source: DatasetSource): source is UrlSource {
+  return source.kind === 'url' && isString(source.url)
+}
+
 /**
  * The worksheet (and remembered header row) an Excel file source reopens with, as an import choice; null for sources
  * without a worksheet. A missing or unusable header row is left out, so the import suggests one.
@@ -187,6 +201,8 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
     if (raw[k] !== undefined && typeof raw[k] !== 'string') delete out[k]
   }
   if (raw.opacity !== undefined && !(typeof raw.opacity === 'number' && raw.opacity >= 0.1 && raw.opacity <= 1)) delete out.opacity
+  // A sort this build does not know (or a damaged value) is dropped, which gives the default order.
+  if (raw.sort !== undefined && !isBarSort(raw.sort)) delete out.sort
   // Multi-field wells: lists of field names; anything else in a well is dropped, and empty wells go.
   if (raw.wells !== undefined) {
     const wells = isObject(raw.wells) ? mapWells(Object.fromEntries(Object.entries(raw.wells).map(([id, v]) => [id, Array.isArray(v) ? v.filter(isString) : []])), (f) => f) : undefined
@@ -256,6 +272,10 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
     }
     if (d.source.kind === 'file' && !isString(d.source.path)) {
       warnings.push(`Skipped dataset "${d.id}": its file path is missing.`)
+      continue
+    }
+    if (d.source.kind === 'url' && !isString(d.source.url)) {
+      warnings.push(`Skipped dataset "${d.id}": its web address is missing.`)
       continue
     }
     const entry = { ...d } as WorkspaceDataset

@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
-import { isFileSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
+import { canRefresh, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
+import { isUrlRef } from '../../shared/importUrl'
+import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ExploreView } from './components/ExploreView'
+import { ImportProgress, useImportProgress } from './components/ImportProgress'
+import { OpenUrlDialog } from './components/OpenUrlDialog'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
+import { UpdatePrompt } from './components/UpdatePrompt'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
+import { withBusyNotice } from './lib/importGuard'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
-import { defaultSpec, type DashItem, type Tab } from './lib/state'
+import { sharedKey } from './lib/sharedFilters'
+import { defaultSpec, pinMatches, type DashItem, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
 import { rovingKeyDown } from './lib/a11y'
+import './components/refresh.css'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -43,7 +51,21 @@ export function App(): React.JSX.Element {
   const [notes, setNotes] = useState<string[]>([])
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
   const [workbooks, setWorkbooks] = useState<WorkbookInfo[]>([])
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusyState] = useState(false)
+  // One import at a time (importGuard.ts). The ref is read synchronously, so two entries in one tick cannot both pass.
+  const busyRef = useRef(false)
+  const urlRunning = useRef(false) // the Open from URL dialog is downloading (it has its own progress, not the sidebar panel)
+  const setBusy = useCallback((b: boolean): void => {
+    busyRef.current = b
+    setBusyState(b)
+  }, [])
+  /** True, with a notice, when an import (or a refresh) is already running: the caller must not start another. */
+  const importBlocked = useCallback((): boolean => {
+    if (!busyRef.current && !urlRunning.current) return false
+    setNotes((n) => withBusyNotice(n))
+    return true
+  }, [])
+  const imports = useImportProgress(busy)
   const [dragging, setDragging] = useState(false)
   // Workspace: what the file on disk would contain, plus where it came from.
   const [unresolved, setUnresolved] = useState<Unresolved[]>([])
@@ -53,7 +75,14 @@ export function App(): React.JSX.Element {
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
   const [joining, setJoining] = useState(false)
+  const [openingUrl, setOpeningUrl] = useState(false)
   const [coloring, setColoring] = useState(false)
+  // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
+  // Profile / Insights views remount on a new count), and the columns the Explore chart lost, shown until it is edited.
+  const [refreshing, setRefreshing] = useState<string | null>(null)
+  const [refreshed, setRefreshed] = useState<string | null>(null)
+  const [revisions, setRevisions] = useState<Record<string, number>>({})
+  const [removed, setRemoved] = useState<Record<string, string[]>>({})
   useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
@@ -65,12 +94,13 @@ export function App(): React.JSX.Element {
   const workspace = useMemo(() => toWorkspace({ datasets, specs, calcs, pins, unresolved, tab, activeId, base }), [datasets, specs, calcs, pins, unresolved, tab, activeId, base])
   const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
   // Handlers that run after an await read the latest values from here instead of a stale closure.
-  const live = useRef({ unresolved, pins, base, workspace, wsFile })
-  live.current = { unresolved, pins, base, workspace, wsFile }
+  const live = useRef({ unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters })
+  live.current = { unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters }
 
   const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
     const warnings = res.datasets.flatMap((d) => (d.warnings ?? []).map((w) => `${d.name}: ${w}`))
+    if (res.canceled) warnings.push(res.datasets.length > 0 ? 'Import canceled. The files loaded before it stay open; the rest were not loaded.' : 'Import canceled. Nothing was added.')
     setNotes(warnings)
     if (res.workbooks?.length) setWorkbooks((prev) => [...prev, ...res.workbooks!])
     if (res.datasets.length === 0) return
@@ -110,13 +140,14 @@ export function App(): React.JSX.Element {
   }, [])
 
   const openDialog = useCallback(async () => {
+    if (importBlocked()) return
     setBusy(true)
     try {
       await receive(await window.sightline.openDialog())
     } finally {
       setBusy(false)
     }
-  }, [receive])
+  }, [receive, importBlocked, setBusy])
 
   const openPaths = useCallback(
     async (paths: string[]) => {
@@ -128,10 +159,17 @@ export function App(): React.JSX.Element {
         setBusy(false)
       }
     },
-    [receive]
+    [receive, setBusy]
   )
 
+  /** A file dropped on the window: ignored, with a notice, while an import is running. */
+  const openDropped = (paths: string[]): void => {
+    if (paths.length === 0 || importBlocked()) return
+    void openPaths(paths)
+  }
+
   const importSheets = async (book: WorkbookInfo, choices: SheetChoice[]): Promise<void> => {
+    if (importBlocked()) return // the picker stays open
     setWorkbooks((w) => w.slice(1))
     setBusy(true)
     try {
@@ -162,6 +200,7 @@ export function App(): React.JSX.Element {
   }, [])
 
   const openWorkspace = async (file?: string): Promise<void> => {
+    if (importBlocked()) return // also the Ctrl+Shift+O shortcut, which the disabled button does not cover
     if (dirty && !window.confirm('Opening a workspace replaces what is open now. Unsaved changes will be lost.\n\nContinue?')) return
     setBusy(true)
     try {
@@ -188,8 +227,9 @@ export function App(): React.JSX.Element {
 
   /** Load a file that a missing dataset in the workspace should be reconnected to. */
   const reconnect = async (u: Unresolved): Promise<void> => {
+    if (importBlocked()) return
     const path = await window.sightline.locateFile(refOf(u.entry))
-    if (!path) return
+    if (!path || importBlocked()) return
     setBusy(true)
     try {
       // An Excel source goes back to its own worksheet and the header row the workspace remembered; if the located
@@ -202,6 +242,17 @@ export function App(): React.JSX.Element {
         if (res.datasets.length === 0 && res.errors.some((e) => /has no sheet named/.test(e))) res = null
       }
       await receive(res ?? (await window.sightline.openPaths([path])), u)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** A web address that was saved in the workspace but could not be downloaded: try it again. */
+  const retryUrl = async (u: Unresolved): Promise<void> => {
+    if (!isUrlSource(u.entry.source) || importBlocked()) return
+    setBusy(true)
+    try {
+      await receive(await window.sightline.openUrl(u.entry.source.url), u)
     } finally {
       setBusy(false)
     }
@@ -233,7 +284,7 @@ export function App(): React.JSX.Element {
         setReady(true)
       }
     })()
-  }, [openPaths, applyOpened])
+  }, [openPaths, applyOpened, setBusy])
 
   // Autosave the session so closing the app never loses work.
   useEffect(() => {
@@ -289,7 +340,72 @@ export function App(): React.JSX.Element {
     if (activeId === id) setActiveId(rest[rest.length - 1]?.id ?? null)
   }
 
-  const setSpec = (spec: ChartSpec): void => setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+  const setSpec = (spec: ChartSpec): void => {
+    setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+    setRemoved(({ [spec.datasetId]: _edited, ...others }) => others)
+  }
+
+  /**
+   * Re-reads a dataset's file into the same dataset id (main/refresh.ts) and brings the session along: the Explore chart
+   * and every pin stay as they were except for columns the file no longer has, calculated fields come back where they
+   * still work, dashboard filters stay. One notice reports what changed. Any failure leaves the old data on screen.
+   */
+  const refresh = async (id: string): Promise<void> => {
+    const old = live.current.datasets.find((d) => d.id === id)
+    if (!old || importBlocked()) return
+    setBusy(true)
+    setRefreshing(id)
+    setRefreshed(null)
+    try {
+      const res = await window.sightline.refreshDataset(id)
+      if (!res.ok) {
+        if (res.canceled) setNotes([res.error])
+        else setErrors([res.error])
+        return
+      }
+      const { datasets: all, specs: allSpecs, pins: pinned, sharedFilters: shared } = live.current
+      const next = res.dataset
+      const uses: ChartUse[] = []
+      const explore = allSpecs[id] ? fitSpecToColumns(allSpecs[id], next.columns) : null
+      if (explore && explore.removed.length > 0) uses.push({ where: 'The Explore chart', removed: explore.removed })
+      for (const p of pinned) {
+        if (isTextBlock(p) || !pinMatches(p, next)) continue
+        const fit = fitSpecToColumns(p.spec, next.columns)
+        if (fit.removed.length > 0) uses.push({ where: `Dashboard chart "${p.title}"`, removed: fit.removed })
+      }
+      setDatasets((prev) => prev.map((d) => (d.id === id ? next : d)))
+      setCalcs((prev) => {
+        const { [id]: _old, ...others } = prev
+        return res.calcFields.length > 0 ? { ...others, [id]: res.calcFields } : others
+      })
+      if (explore) {
+        setSpecs((s) => ({ ...s, [id]: explore.spec }))
+        setRemoved(({ [id]: _old, ...others }) => (explore.removed.length > 0 ? { ...others, [id]: explore.removed } : others))
+      }
+      setRevisions((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }))
+      setErrors([])
+      setNotes(
+        summarizeRefresh({
+          name: old.name,
+          rowsBefore: old.rowCount,
+          rowsAfter: next.rowCount,
+          changes: res.changes,
+          calcFailures: res.calcFailures,
+          uses,
+          ignoredFilters: [...new Set(filtersWithout(shared[sharedKey(next)] ?? [], next.columns).map((f) => f.field))],
+          staleJoins: staleJoins(next, all).map((d) => d.name),
+          fromUrl: isUrlRef(next.path)
+        })
+      )
+      setRefreshed(id)
+      setTimeout(() => setRefreshed((r) => (r === id ? null : r)), 3000)
+    } catch (e) {
+      setErrors([(e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')])
+    } finally {
+      setBusy(false)
+      setRefreshing(null)
+    }
+  }
 
   const saveCalcs = async (id: string, fields: CalcField[], rename?: [string, string]): Promise<Extract<CalcResult, { ok: false }> | null> => {
     const res = await window.sightline.setCalculatedFields(id, fields)
@@ -346,7 +462,7 @@ export function App(): React.JSX.Element {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setDragging(false)
-        void openPaths([...e.dataTransfer.files].map((f) => window.sightline.pathForFile(f)).filter(Boolean))
+        openDropped([...e.dataTransfer.files].map((f) => window.sightline.pathForFile(f)).filter(Boolean))
       }}
     >
       <aside className="sidebar no-print">
@@ -357,9 +473,13 @@ export function App(): React.JSX.Element {
           </svg>
           Sightline
         </div>
-        <button className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
+        <button id="open-data" className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
           {busy ? 'Loading…' : 'Open data…'}
         </button>
+        <button className="btn block" onClick={() => setOpeningUrl(true)} disabled={busy}>
+          Open from URL…
+        </button>
+        <ImportProgress state={imports} />
         <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
         <ul className="dataset-list">
@@ -371,7 +491,19 @@ export function App(): React.JSX.Element {
                   {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
                 </span>
               </button>
-              <button className="ds-close" aria-label={`Close ${d.name}`} onClick={() => void close(d.id)}>
+              {canRefresh(d) && (
+                <button
+                  className={`ds-refresh${refreshing === d.id ? ' working' : ''}${refreshed === d.id ? ' done' : ''}`}
+                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} ${isUrlRef(d.path) ? 'by downloading it again' : 'from disk'}`}
+                  title={refreshing === d.id ? 'Refreshing…' : isUrlRef(d.path) ? 'Refresh by downloading again' : 'Refresh from disk'}
+                  // Not `disabled`: a disabled button drops keyboard focus, and this one has it while it works.
+                  aria-disabled={busy}
+                  onClick={() => void refresh(d.id)}
+                >
+                  <span aria-hidden>{refreshed === d.id ? '✓' : '↻'}</span>
+                </button>
+              )}
+              <button className="ds-close" aria-label={`Close ${d.name}`} disabled={refreshing === d.id} onClick={() => void close(d.id)}>
                 ×
               </button>
             </li>
@@ -385,6 +517,7 @@ export function App(): React.JSX.Element {
           items={unresolved}
           busy={busy}
           onLocate={(u) => void reconnect(u)}
+          onRetry={(u) => void retryUrl(u)}
           onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
         />
         <h3 className="side-title">Appearance</h3>
@@ -423,6 +556,8 @@ export function App(): React.JSX.Element {
           )}
         </nav>
 
+        <UpdatePrompt />
+
         {errors.length > 0 && (
           <div className="notice error" role="alert">
             {errors.map((e) => (
@@ -458,11 +593,12 @@ export function App(): React.JSX.Element {
                 onRecreateJoin={(def) => void recreateJoin(def)}
               />
             ) : !active ? (
-              <Welcome onOpen={() => void openDialog()} />
+              <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} />
             ) : tab === 'data' ? (
-              <DataView dataset={active} />
+              <DataView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} />
             ) : tab === 'profile' ? (
               <ProfileView
+                key={`${active.id}:${revisions[active.id] ?? 0}`}
                 dataset={active}
                 onExplore={(c) => {
                   setSpec({
@@ -477,13 +613,14 @@ export function App(): React.JSX.Element {
               <ExploreView
                 dataset={active}
                 spec={specs[active.id]}
+                removed={removed[active.id]}
                 setSpec={setSpec}
                 onPin={pin}
                 calcs={calcs[active.id] ?? []}
                 onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
               />
             ) : (
-              <InsightsView dataset={active} onOpen={openInsight} />
+              <InsightsView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} onOpen={openInsight} />
             )}
           </ErrorBoundary>
         </div>
@@ -493,12 +630,27 @@ export function App(): React.JSX.Element {
         <SheetPicker
           key={workbooks[0].path}
           workbook={workbooks[0]}
+          busy={busy}
           onImport={(choices) => void importSheets(workbooks[0], choices)}
           onCancel={() => setWorkbooks((w) => w.slice(1))}
         />
       )}
 
       {joining && <JoinDialog datasets={datasets} leftId={activeId} onCancel={() => setJoining(false)} onCreated={addJoined} />}
+
+      {openingUrl && (
+        <OpenUrlDialog
+          blocked={busy}
+          onWorking={(working) => {
+            urlRunning.current = working
+          }}
+          onClose={() => setOpeningUrl(false)}
+          onOpened={(res) => {
+            setOpeningUrl(false)
+            void receive(res)
+          }}
+        />
+      )}
 
       {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
 
@@ -511,7 +663,7 @@ export function App(): React.JSX.Element {
   )
 }
 
-function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+function Welcome({ onOpen, onOpenUrl }: { onOpen: () => void; onOpenUrl: () => void }): React.JSX.Element {
   return (
     <div className="empty-state">
       <h1>See what’s in your data</h1>
@@ -521,6 +673,9 @@ function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
       </p>
       <button className="btn primary" onClick={onOpen}>
         Open data…
+      </button>
+      <button className="btn" onClick={onOpenUrl}>
+        Open from URL…
       </button>
       <p className="muted small-text">or drag a file anywhere onto this window</p>
     </div>

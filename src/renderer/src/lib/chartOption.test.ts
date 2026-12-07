@@ -1,0 +1,292 @@
+// Structure of the ECharts options built for each legacy chart type. Deliberately does not pin the ORDER of bar
+// categories: that is decided by the chart sort (issue #48) and is covered where the sort is implemented.
+import { describe, expect, it } from 'vitest'
+import type { ChartResult, ChartRow, ChartSpec, ChartType } from '../../../shared/types.ts'
+import { buildOption } from './chartOption.ts'
+import type { ChartContext } from './chartKit.ts'
+import { CHROME } from './theme.ts'
+
+const spec = (patch: Partial<ChartSpec>): ChartSpec => ({ datasetId: 'd', chart: 'bar', timeBin: 'none', agg: 'sum', filters: [], limit: 30, ...patch })
+const result = (rows: ChartRow[]): ChartResult => ({ rows, truncated: false, matched: rows.length })
+const light: ChartContext = { dark: false, xKind: 'text' }
+const dark: ChartContext = { dark: true, xKind: 'text' }
+
+type Series = { type: string; name: string; data: unknown[]; stack?: string; [k: string]: unknown }
+type Axis = { type: string; data?: string[]; name?: string; inverse?: boolean; [k: string]: unknown }
+const seriesOf = (o: object): Series[] => (o as { series: Series[] }).series
+const axis = (o: object, which: 'xAxis' | 'yAxis'): Axis => (o as Record<string, Axis>)[which]
+const textOf = (o: object): string => JSON.stringify(o, (_k, v) => (typeof v === 'function' ? undefined : v))
+const categories = (o: object): string[] => {
+  const a = [axis(o, 'xAxis'), axis(o, 'yAxis')].find((x) => x?.type === 'category')
+  return a?.data ?? []
+}
+
+const regionRows: ChartRow[] = [
+  { x: 'West', y: 30 },
+  { x: 'East', y: 10 },
+  { x: 'North', y: 20 }
+]
+
+describe('bar', () => {
+  const s = spec({ x: 'Region', y: 'Sales' })
+
+  it('draws one bar series with a category axis holding every category exactly once', () => {
+    const o = buildOption(s, result(regionRows), light)
+    const series = seriesOf(o)
+    expect(series).toHaveLength(1)
+    expect(series[0].type).toBe('bar')
+    expect(series[0].name).toBe('Sum of Sales')
+    expect([...categories(o)].sort()).toEqual(['East', 'North', 'West'])
+    expect(axis(o, 'xAxis').type).toBe('category')
+    expect(axis(o, 'yAxis').type).toBe('value')
+  })
+
+  it('keeps each value with its own category, whatever order the categories are drawn in', () => {
+    const o = buildOption(s, result(regionRows), light)
+    const cats = categories(o)
+    const data = seriesOf(o)[0].data
+    expect(data).toHaveLength(cats.length)
+    const byCat = Object.fromEntries(cats.map((c, i) => [c, data[i]]))
+    expect(byCat).toEqual({ West: 30, East: 10, North: 20 })
+  })
+
+  it('switches to horizontal bars for many categories, with the value axis along the bottom', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ x: `Cat ${i}`, y: i + 1 }))
+    const o = buildOption(s, result(many), light)
+    expect(axis(o, 'yAxis').type).toBe('category')
+    expect(axis(o, 'xAxis').type).toBe('value')
+    expect(categories(o)).toHaveLength(12)
+  })
+
+  it('splits by color into one series per value and stacks additive measures', () => {
+    const rows: ChartRow[] = [
+      { x: 'West', c: 'A', y: 1 },
+      { x: 'West', c: 'B', y: 2 },
+      { x: 'East', c: 'A', y: 3 }
+    ]
+    const stacked = seriesOf(buildOption(spec({ x: 'Region', y: 'Sales', color: 'Seg' }), result(rows), light))
+    expect(stacked.map((x) => x.name)).toEqual(['A', 'B'])
+    expect(stacked.every((x) => x.stack === 's')).toBe(true)
+    // A series with no row for a category has a gap, not a zero.
+    const cats = categories(buildOption(spec({ x: 'Region', y: 'Sales', color: 'Seg' }), result(rows), light))
+    const b = stacked[1].data
+    expect(b[cats.indexOf('East')]).toBeNull()
+    expect(b[cats.indexOf('West')]).toBe(2)
+    // An average is not stacked.
+    const avg = seriesOf(buildOption(spec({ x: 'Region', y: 'Sales', color: 'Seg', agg: 'avg' }), result(rows), light))
+    expect(avg.every((x) => x.stack === undefined)).toBe(true)
+  })
+
+  it('shows a legend only when there are two or more series', () => {
+    expect((buildOption(s, result(regionRows), light) as { legend: { show?: boolean } }).legend.show).toBe(false)
+    const two = buildOption(spec({ x: 'Region', y: 'Sales', color: 'Seg' }), result([{ x: 'West', c: 'A', y: 1 }, { x: 'West', c: 'B', y: 2 }]), light)
+    expect((two as { legend: { show?: boolean } }).legend.show).toBeUndefined()
+  })
+
+  it('names the unnamed series after the measure and the "Other" group last', () => {
+    const rows: ChartRow[] = [{ x: 'a', c: 'Other', y: 1 }, { x: 'a', c: 'Zed', y: 1 }, { x: 'a', c: 'Alpha', y: 1 }]
+    expect(seriesOf(buildOption(spec({ x: 'R', y: 'S', color: 'C' }), result(rows), light)).map((x) => x.name)).toEqual(['Alpha', 'Zed', 'Other'])
+    expect(seriesOf(buildOption(spec({ x: 'R' }), result([{ x: 'a', y: 1 }]), light))[0].name).toBe('Count of records')
+  })
+
+  it('labels a null category "(null)"', () => {
+    const o = buildOption(s, result([{ x: null, y: 4 }, { x: 'East', y: 1 }]), light)
+    expect(categories(o)).toContain('(null)')
+  })
+
+  it('builds an empty bar chart for no rows without throwing', () => {
+    const o = buildOption(s, result([]), light)
+    expect(seriesOf(o)).toHaveLength(0)
+    expect(categories(o)).toEqual([])
+  })
+
+})
+
+describe('theming', () => {
+  it('uses the dark or light chrome and palette for the same data', () => {
+    const l = buildOption(spec({ x: 'Region', y: 'Sales' }), result(regionRows), light) as { tooltip: { backgroundColor: string }; color: string[] }
+    const d = buildOption(spec({ x: 'Region', y: 'Sales' }), result(regionRows), dark) as { tooltip: { backgroundColor: string }; color: string[] }
+    expect(l.tooltip.backgroundColor).toBe(CHROME.light.surface)
+    expect(d.tooltip.backgroundColor).toBe(CHROME.dark.surface)
+    expect(l.tooltip.backgroundColor).not.toBe(d.tooltip.backgroundColor)
+    expect(l.color.length).toBeGreaterThan(1)
+  })
+})
+
+describe('line and area', () => {
+  const rows: ChartRow[] = [
+    { x: '2024-01', y: 1 },
+    { x: '2024-02', y: 4 },
+    { x: '2024-03', y: 2 }
+  ]
+
+  it('draws a line series in the order of the rows', () => {
+    const o = buildOption(spec({ chart: 'line', x: 'Month', y: 'Sales' }), result(rows), { ...light, xKind: 'text' })
+    const [line] = seriesOf(o)
+    expect(line.type).toBe('line')
+    expect(categories(o)).toEqual(['2024-01', '2024-02', '2024-03'])
+    expect(line.data).toEqual([1, 4, 2])
+    expect(line.areaStyle).toBeUndefined()
+  })
+
+  it('adds an area fill for area charts and uses a time axis for dates', () => {
+    const o = buildOption(spec({ chart: 'area', x: 'Date', y: 'Sales' }), result(rows), { ...light, xKind: 'temporal' })
+    expect(seriesOf(o)[0].areaStyle).toBeTruthy()
+    expect(axis(o, 'xAxis').type).toBe('time')
+    expect(seriesOf(o)[0].data).toEqual([['2024-01', 1], ['2024-02', 4], ['2024-03', 2]])
+  })
+
+  it('shows markers only while there are few points', () => {
+    const few = seriesOf(buildOption(spec({ chart: 'line', x: 'N', y: 'Y' }), result(rows), { ...light, xKind: 'numeric' }))[0]
+    const manyRows = Array.from({ length: 100 }, (_, i) => ({ x: i, y: i }))
+    const many = seriesOf(buildOption(spec({ chart: 'line', x: 'N', y: 'Y' }), result(manyRows), { ...light, xKind: 'numeric' }))[0]
+    expect(few.showSymbol).toBe(true)
+    expect(many.showSymbol).toBe(false)
+  })
+})
+
+describe('scatter, bubble, density', () => {
+  it('scatter plots [x, y] pairs on two value axes', () => {
+    const o = buildOption(spec({ chart: 'scatter', x: 'Cost', y: 'Price' }), result([{ x: 1, y: 2 }, { x: 3, y: 4 }]), { ...light, xKind: 'numeric' })
+    expect(seriesOf(o)[0].type).toBe('scatter')
+    expect(seriesOf(o)[0].data).toEqual([[1, 2], [3, 4]])
+    expect(axis(o, 'xAxis').name).toBe('Cost')
+    expect(axis(o, 'yAxis').name).toBe('Price')
+  })
+
+  it('bubble carries the size as a third value and draws the biggest first', () => {
+    const o = buildOption(spec({ chart: 'bubble', x: 'Cost', y: 'Price', size: 'Qty' }), result([{ x: 1, y: 2, s: 5 }, { x: 3, y: 4, s: 50 }, { x: 5, y: 6, s: 20 }]), { ...light, xKind: 'numeric' })
+    expect(seriesOf(o)[0].data).toEqual([[3, 4, 50], [5, 6, 20], [1, 2, 5]])
+    expect(textOf(o)).toContain('Size: Qty')
+  })
+
+  it('bubble with no rows has no size note', () => {
+    const o = buildOption(spec({ chart: 'bubble', x: 'a', y: 'b', size: 'c' }), result([]), light)
+    expect((o as { graphic?: unknown }).graphic).toBeUndefined()
+  })
+
+  it('density draws a smoothed filled line named after the field', () => {
+    const [s] = seriesOf(buildOption(spec({ chart: 'density', x: 'Price' }), result([{ x: 1, y: 0.1 }, { x: 2, y: 0.3 }]), { ...light, xKind: 'numeric' }))
+    expect(s).toMatchObject({ type: 'line', name: 'Price', smooth: true })
+    expect(s.data).toEqual([[1, 0.1], [2, 0.3]])
+  })
+})
+
+describe('histogram', () => {
+  it('has one bar per bin, bins ascending by lower edge, labelled with the lower edge', () => {
+    const rows: ChartRow[] = [{ x: 10, x2: 20, y: 7 }, { x: 0, x2: 10, y: 4 }]
+    const o = buildOption(spec({ chart: 'histogram', x: 'Price' }), result(rows), { ...light, xKind: 'numeric' })
+    expect(categories(o)).toEqual(['0', '10'])
+    expect(seriesOf(o)[0].data).toEqual([4, 7])
+    expect(axis(o, 'xAxis').name).toBe('Price')
+    expect(axis(o, 'yAxis').name).toBe('Rows')
+  })
+})
+
+describe('pie', () => {
+  it('sorts slices largest first, drops non-positive values and groups the tail into Other', () => {
+    const rows: ChartRow[] = Array.from({ length: 10 }, (_, i) => ({ x: `S${i}`, y: i + 1 }))
+    rows.push({ x: 'Zero', y: 0 }, { x: 'Neg', y: -5 }, { x: 'Null', y: null })
+    const [s] = seriesOf(buildOption(spec({ chart: 'pie', x: 'S', y: 'V' }), result(rows), light))
+    const data = s.data as { name: string; value: number }[]
+    expect(s.type).toBe('pie')
+    expect(data).toHaveLength(8)
+    expect(data.slice(0, 7).map((d) => d.value)).toEqual([10, 9, 8, 7, 6, 5, 4])
+    expect(data[7]).toMatchObject({ name: 'Other', value: 3 + 2 + 1 })
+    expect(data.map((d) => d.name)).not.toContain('Zero')
+  })
+
+  it('has no Other slice when there are seven or fewer', () => {
+    const [s] = seriesOf(buildOption(spec({ chart: 'pie', x: 'S', y: 'V' }), result(regionRows), light))
+    expect((s.data as { name: string }[]).map((d) => d.name)).toEqual(['West', 'North', 'East'])
+  })
+})
+
+describe('waterfall and funnel', () => {
+  it('waterfall adds a total step and per-kind series', () => {
+    const o = buildOption(spec({ chart: 'waterfall', x: 'Item', y: 'Amt' }), result([{ x: 'Sales', y: 100 }, { x: 'Costs', y: -40 }]), light)
+    expect(categories(o)).toContain('Total')
+    expect(categories(o)).toHaveLength(3)
+    const names = seriesOf(o).map((s) => s.name)
+    expect(names).toContain('Increase')
+    expect(names).toContain('Decrease')
+    expect(names).toContain('Total')
+  })
+
+  it('funnel has a single funnel series of named stages', () => {
+    const o = buildOption(spec({ chart: 'funnel', x: 'Stage', y: 'Users' }), result([{ x: 'Visit', y: 100 }, { x: 'Signup', y: 40 }, { x: 'Pay', y: 10 }]), light)
+    const [s] = seriesOf(o)
+    expect(s.type).toBe('funnel')
+    const names = (s.data as { name: string; value: number }[]).map((d) => d.name)
+    expect([...names].sort()).toEqual(['Pay', 'Signup', 'Visit'])
+  })
+})
+
+describe('heatmap and calendar', () => {
+  it('heatmap places every row at an x and y category index', () => {
+    const rows: ChartRow[] = [
+      { x: 'Mon', c: 'AM', y: 1 },
+      { x: 'Mon', c: 'PM', y: 2 },
+      { x: 'Tue', c: 'AM', y: 3 }
+    ]
+    const o = buildOption(spec({ chart: 'heatmap', x: 'Day', y: 'V', color: 'Part' }), result(rows), light)
+    const xs = axis(o, 'xAxis').data as string[]
+    const ys = axis(o, 'yAxis').data as string[]
+    expect([...xs].sort()).toEqual(['Mon', 'Tue'])
+    expect([...ys].sort()).toEqual(['AM', 'PM'])
+    const cells = seriesOf(o)[0].data as [number, number, number][]
+    expect(cells.map(([xi, yi, v]) => [xs[xi], ys[yi], v])).toEqual([['Mon', 'AM', 1], ['Mon', 'PM', 2], ['Tue', 'AM', 3]])
+  })
+
+  it('calendar draws one calendar and one heatmap series per year', () => {
+    const rows: ChartRow[] = [
+      { x: '2023-12-31', y: 5 },
+      { x: '2024-01-01', y: 2 },
+      { x: '2024-06-15', y: 9 },
+      { x: '2024-07-01', y: null }
+    ]
+    const o = buildOption(spec({ chart: 'calendar', x: 'Date', y: 'V' }), result(rows), { ...light, xKind: 'temporal' })
+    expect((o as { calendar: unknown[] }).calendar).toHaveLength(2)
+    const series = seriesOf(o)
+    expect(series).toHaveLength(2)
+    expect(series[0].data).toEqual([['2023-12-31', 5]])
+    expect(series[1].data).toEqual([['2024-01-01', 2], ['2024-06-15', 9]])
+  })
+})
+
+describe('every legacy chart type', () => {
+  const types: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel', 'calendar']
+
+  it.each(types)('%s builds an option object from no rows, in light and dark', (chart) => {
+    for (const ctx of [light, dark]) {
+      const o = buildOption(spec({ chart, x: 'X', y: 'Y', color: 'C', size: 'S' }), result([]), ctx)
+      expect(typeof o).toBe('object')
+      expect(o).not.toBeNull()
+    }
+  })
+})
+
+describe('escaping', () => {
+  it('escapes HTML in a waterfall tooltip, which is rendered as HTML', () => {
+    const o = buildOption(spec({ chart: 'waterfall', x: 'Item', y: 'Amt' }), result([{ x: '<img src=x onerror=alert(1)>', y: 5 }]), light)
+    const tooltip = (o as { tooltip: { formatter: (p: unknown) => string } }).tooltip
+    const html = tooltip.formatter([{ dataIndex: 0 }])
+    expect(html).not.toContain('<img')
+    expect(html).toContain('&lt;img')
+  })
+
+  it('escapes HTML in a funnel tooltip', () => {
+    const o = buildOption(spec({ chart: 'funnel', x: 'Stage', y: 'N' }), result([{ x: '<b>A&B</b>', y: 10 }, { x: 'Next', y: 5 }]), light)
+    const html = (seriesOf(o)[0] && (o as { tooltip: { formatter: (p: unknown) => string } }).tooltip.formatter({ dataIndex: 0 })) as string
+    expect(html).toContain('&lt;b&gt;A&amp;B&lt;/b&gt;')
+    expect(html).not.toContain('<b>A')
+  })
+})
+
+describe('extended charts', () => {
+  it('delegates to the chart’s own module and returns an option', () => {
+    const rows: ChartRow[] = [{ x: null, y: 5, path: ['West', 'Online'] }, { x: null, y: 2, path: ['East', 'Store'] }]
+    const o = buildOption(spec({ chart: 'sankey', wells: { levels: ['Region', 'Channel'] } }), result(rows), light)
+    expect(seriesOf(o)[0].type).toBe('sankey')
+  })
+})

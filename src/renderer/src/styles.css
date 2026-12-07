@@ -311,6 +311,8 @@ textarea.text-input { field-sizing: content; min-height: 3em; line-height: 1.5; 
 .dashboard.paper .text-card.blank { display: none; }
 .dashboard.paper .text-input { border: 0; padding: 0; resize: none; }
 .dashboard.paper .title-input { border: 0; }
+/* The filter line is shown on paper as well as in print, so the PNG / HTML exports (which read this layout) include it. */
+.dashboard.paper .print-only { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .ws-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }

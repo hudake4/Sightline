@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DatasetInfo, JoinDef } from '../../../shared/types'
+import type { DashboardExportFormat, DatasetInfo, JoinDef } from '../../../shared/types'
 import { parseJoinKey, sourceLabel } from '../../../shared/join'
+import { snapshotName, type DashboardSnapshot } from '../../../shared/dashboardSnapshot.ts'
+import { fitSpecToColumns } from '../../../shared/refresh'
 import {
   HEIGHTS,
   WIDTHS,
@@ -26,6 +28,9 @@ import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 import { ErrorBoundary } from './ErrorBoundary'
+import { ExportMenu } from './ExportMenu'
+import { collectSnapshot, settleCharts } from '../lib/snapshotDom'
+import { RemovedNote } from './RemovedNote'
 
 interface Props {
   pins: DashItem[]
@@ -56,15 +61,24 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   // Paper mode: the PDF export lays the dashboard out at the printed page width in the light theme, so the
   // capture is the on-screen layout rather than a re-flow done at print time (see the export-pdf handler).
   const [paper, setPaper] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
-    const host = window as unknown as { __sightlinePrepare?: (on: boolean) => Promise<void> }
+    const host = window as unknown as { __sightlinePrepare?: (on: boolean) => Promise<void>; __sightlineSnapshot?: () => Promise<DashboardSnapshot> }
     host.__sightlinePrepare = async (on) => {
       setPaper(on)
       await new Promise((r) => setTimeout(r, on ? 1200 : 0))
     }
+    // The PNG and HTML exports read the dashboard while it is in paper mode (the main process switches it on first).
+    host.__sightlineSnapshot = async () => {
+      const el = root.current
+      if (!el) throw new Error('The dashboard is not showing')
+      await settleCharts(el)
+      return collectSnapshot(el)
+    }
     return () => {
       delete host.__sightlinePrepare
+      delete host.__sightlineSnapshot
     }
   }, [])
 
@@ -75,12 +89,27 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     root.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(want.id)}"] [data-control="${want.control}"]`)?.focus()
   }, [pins])
 
-  const exportPdf = async (): Promise<void> => {
+  const exportAs = async (format: 'pdf' | DashboardExportFormat): Promise<void> => {
+    setExporting(true)
+    setStatus(null)
     try {
-      const path = await window.sightline.exportPdf('Sightline dashboard.pdf')
-      if (path) setStatus(`Saved ${path}`)
+      const name = snapshotName(new Date())
+      if (format === 'pdf') {
+        const path = await window.sightline.exportPdf(`${name}.pdf`)
+        if (path) setStatus(`Saved ${path}`)
+      } else {
+        const r = await window.sightline.exportDashboard(format, name)
+        if (r.status === 'saved') setStatus(`Saved ${r.file}${r.notes.length > 0 ? ` (${r.notes.join(' ')})` : ''}`)
+        else if (r.status === 'failed') setStatus(`Export failed: ${r.error}`)
+      }
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : String(e))
+      setStatus(`Export failed: ${(e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+    } finally {
+      setExporting(false)
+      // The menu button was disabled while exporting, which drops keyboard focus; give it back.
+      setTimeout(() => {
+        if (document.activeElement === document.body) root.current?.querySelector<HTMLElement>('.export-menu > button')?.focus()
+      }, 0)
     }
   }
 
@@ -251,7 +280,10 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     const join = ds ? null : parseJoinKey(pin.path)
     const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
     const inherit = pin.inheritFilters !== false
-    const merged = ds ? mergeFilters(shared, pin.spec.filters, ds.columns.map((c) => c.name), inherit) : null
+    // Columns the data no longer has (a refreshed file, a file edited since the workspace was saved) are left out of the chart and named on the card; the pin itself keeps them.
+    const fitted = ds ? fitSpecToColumns(pin.spec, ds.columns) : null
+    const spec = fitted?.spec ?? pin.spec
+    const merged = ds ? mergeFilters(shared, spec.filters, ds.columns.map((c) => c.name), inherit) : null
     const patch = (fields: Partial<Pin>): void => onChange((items) => items.map((x) => (x.id === pin.id && !isTextBlock(x) ? { ...x, ...fields } : x)))
     return (
       <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...dragProps(pin)}>
@@ -264,7 +296,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           />
         </header>
         {controls(pin)}
-        {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map((f) => describeFilter(f, ds?.columns)).join(' · ')}</p>}
+        {fitted && fitted.removed.length > 0 && <RemovedNote names={fitted.removed} what="This chart" />}
+        {spec.filters.length > 0 && <p className="muted small-text">Filtered: {spec.filters.map((f) => describeFilter(f, ds?.columns)).join(' · ')}</p>}
         {merged && merged.inherited.length > 0 && (
           <p className="muted small-text inherited">
             <span className="marker">Dashboard</span> {merged.inherited.map((f) => describeFilter(f, ds?.columns)).join(' · ')}
@@ -275,6 +308,9 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             Dashboard filter on {[...new Set(merged.overridden.map((f) => f.field))].join(', ')} overridden by this chart’s own filter
           </p>
         )}
+        {merged && merged.ignored.length > 0 && (
+          <p className="muted small-text">Dashboard filter on {[...new Set(merged.ignored.map((f) => f.field))].join(', ')} ignored: not in this data anymore</p>
+        )}
         {shared.length > 0 && !inherit && <p className="muted small-text">Dashboard filters are off for this chart</p>}
         {(shared.length > 0 || !inherit) && (
           <label className="check small-text no-print">
@@ -283,9 +319,9 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           </label>
         )}
         {ds && merged ? (
-          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(pin.spec), JSON.stringify(merged.effective), ds.id, ds.columns]}>
+          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), JSON.stringify(merged.effective), ds.id, ds.columns]}>
             <ChartView
-              spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
+              spec={{ ...spec, datasetId: ds.id, filters: merged.effective }}
               dataset={ds}
               paper={paper}
               view={tables.has(pin.id) && !paper ? 'table' : 'chart'}
@@ -293,7 +329,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
               onPick={
                 cross
                   ? (pick) => {
-                      const fresh = pickFilters(pin.spec, ds.columns, pick)
+                      const fresh = pickFilters(spec, ds.columns, pick)
                       if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
                     }
                   : undefined
@@ -354,18 +390,29 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           {texts > 0 && ` · ${texts} text block${texts === 1 ? '' : 's'}`}
         </span>
         <div className="spacer" />
-        {status && <span className="muted small-text">{status}</span>}
+        {status && (
+          <span className="muted small-text" role="status">
+            {status}
+          </span>
+        )}
         <button className="btn small" onClick={() => addText('heading')}>
           Add heading
         </button>
         <button className="btn small" onClick={() => addText('text')}>
           Add text
         </button>
-        <button className="btn small primary" onClick={() => void exportPdf()}>
-          Export PDF
-        </button>
+        <ExportMenu
+          busy={exporting}
+          items={[
+            { label: 'PDF document', hint: 'A4 landscape; a card is never split across pages', onSelect: () => void exportAs('pdf') },
+            { label: 'PNG image', hint: 'One picture of the whole dashboard, at 2x', onSelect: () => void exportAs('png') },
+            { label: 'HTML page', hint: 'One self-contained file that opens offline', onSelect: () => void exportAs('html') }
+          ]}
+        />
       </div>
-      <p className="hint no-print">Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF follows this layout.</p>
+      <p className="hint no-print">
+        Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF, PNG and HTML exports follow this layout.
+      </p>
       {files.length > 0 && (
         <div className="shared-filters no-print">
           <div className="shared-head">

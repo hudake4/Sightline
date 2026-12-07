@@ -58,7 +58,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Runs every Node-only script in scripts/ (see scripts/run-tests.mjs) and fails if any did.
+      # Runs every test script in scripts/ (node, see scripts/run-tests.mjs) and then the Vitest unit tests, and fails if either failed.
       - name: Test
         run: npm test
 

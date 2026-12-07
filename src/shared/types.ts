@@ -1,4 +1,7 @@
+import type { ImportEvent } from './import'
+import type { ColumnChanges } from './refresh'
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
+import type { UpdateState } from './updateState'
 
 export type ColumnKind = 'numeric' | 'temporal' | 'boolean' | 'text'
 
@@ -68,6 +71,8 @@ export interface OpenResult {
   errors: string[]
   /** Workbooks with several sheets that still need the user to choose; nothing is imported for them yet. */
   workbooks?: WorkbookInfo[]
+  /** The user cancelled the import: the files before the cancel are in datasets, the rest were not loaded. */
+  canceled?: boolean
 }
 
 export interface SheetPreviewRow {
@@ -142,6 +147,8 @@ export type LegacyChartType = 'bar' | 'line' | 'area' | 'scatter' | 'bubble' | '
 export type ExtendedChartType = 'sankey' | 'sunburst' | 'radar' | 'candlestick' | 'parallel' | 'scatterMatrix' | 'kpi' | 'map'
 export type ChartType = LegacyChartType | ExtendedChartType
 export type TimeBin = 'none' | 'year' | 'quarter' | 'month' | 'week' | 'day'
+/** How a bar chart orders its categories: by measure (high to low, low to high) or by name. */
+export type BarSort = 'value-desc' | 'value-asc' | 'alpha'
 
 export interface Filter {
   field: string
@@ -174,6 +181,8 @@ export interface ChartSpec {
   wells?: Record<string, string[]>
   /** Per-chart settings of the extended chart types (comparison period, map region...), keyed by the chart's own names. */
   options?: Record<string, string | number | boolean>
+  /** Order of a bar chart's categories, applied in the query before the top-N cut. Unset means value, high to low. */
+  sort?: BarSort
   filters: Filter[]
   limit: number
 }
@@ -306,6 +315,15 @@ export type CalcCheck =
 
 export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error: string; field: string }
 
+/**
+ * How a Refresh ended (#50). On success the dataset keeps its id; `dataset` is the new data with the calculated fields
+ * that still work applied, and `calcFields` are exactly those (the rest are in `calcFailures`, with why). Otherwise nothing
+ * changed: the old data is still loaded.
+ */
+export type RefreshResult =
+  | { ok: true; dataset: DatasetInfo; changes: ColumnChanges; calcFields: CalcField[]; calcFailures: { name: string; error: string }[] }
+  | { ok: false; canceled: boolean; error: string }
+
 /** File formats of the data exports. */
 export type ExportFormat = 'csv' | 'xlsx'
 
@@ -330,10 +348,24 @@ export type ExportResult =
   | { status: 'canceled' }
   | { status: 'failed'; error: string }
 
+/** Picture and page exports of the dashboard (the PDF has its own call). */
+export type DashboardExportFormat = 'png' | 'html'
+
+/** How a dashboard export ended; the file always comes from the save dialog and `canceled` means the user closed it. */
+export type DashboardExportResult =
+  | { status: 'saved'; file: string; bytes: number; notes: string[] }
+  | { status: 'canceled' }
+  | { status: 'failed'; error: string }
+
 export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
   openPaths(paths: string[]): Promise<OpenResult>
+  /**
+   * Downloads the file at an https address and opens it as a dataset whose path is that address (#49). Progress arrives as
+   * import events (phase `downloading`) and `cancelImport` stops it; a problem comes back in `errors`, a cancel as `canceled`.
+   */
+  openUrl(url: string): Promise<OpenResult>
   /** Import the chosen sheets of a workbook returned in `OpenResult.workbooks`, one dataset per sheet. */
   openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string
@@ -352,6 +384,8 @@ export interface SightlineApi {
   /** A sorted, searched page of rows for the Data tab, with the total number of matching rows. */
   dataPage(req: DataPageRequest): Promise<DataPageResult>
   exportPdf(defaultName: string): Promise<string | null>
+  /** Saves the dashboard as one PNG or a self-contained HTML page after asking where; `defaultName` has no extension. */
+  exportDashboard(format: DashboardExportFormat, defaultName: string): Promise<DashboardExportResult>
   closeDataset(datasetId: string): Promise<void>
   /** Opens a workspace file, or asks for one when `file` is omitted. Loads its datasets. */
   workspaceOpen(file?: string): Promise<WorkspaceOpenResult>
@@ -372,5 +406,26 @@ export interface SightlineApi {
   exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
   /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */
   exportDataset(datasetId: string, filters: Filter[], format: ExportFormat, defaultName: string): Promise<ExportResult>
+  /** Auto-update (issue #52). The current state, for a renderer that mounted after the main process announced it. */
+  updateState(): Promise<UpdateState>
+  /** Called on every state change; returns the unsubscribe function. */
+  onUpdateState(cb: (state: UpdateState) => void): () => void
+  /** Restarts into the downloaded update; false when there is none. */
+  installUpdate(): Promise<boolean>
+  /** Opens the release page of the newer version (portable build); the page is chosen in the main process. */
+  openReleasePage(): Promise<boolean>
+  /**
+   * Progress of imports (open files, sheets, workspace), sent while they run; see shared/import.ts. Returns the function
+   * that removes the listener. Like `onUpdateState`, it is made by the one `subscribe` helper in preload/index.ts, the
+   * pattern for any further main-to-window event.
+   */
+  onImportProgress(listener: (event: ImportEvent) => void): () => void
+  /** Cancels the operation named by ImportEvent.op: the running import is interrupted and the rest of its files are skipped. */
+  cancelImport(op: string): void
+  /**
+   * Re-reads the dataset's file (same sheet and header row) into the same id, keeping its calculated fields where they still
+   * work. Reports progress and can be cancelled like any import; a failure or cancel leaves the old data loaded.
+   */
+  refreshDataset(datasetId: string): Promise<RefreshResult>
 }
 

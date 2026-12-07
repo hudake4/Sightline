@@ -79,7 +79,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-      - name: Upload installer and portable exe to release
+      - name: Upload installer, portable exe and update metadata to release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-please.outputs.tag_name }}
@@ -87,12 +87,34 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:RELEASE_VERSION -replace '^v', ''
-          $artifacts = @("release/Sightline-Setup-$version.exe", "release/Sightline-Portable-$version.exe")
+          # latest.yml and the installer's blockmap are what the in-app updater (electron-updater, GitHub provider)
+          # reads from the latest release. Their names must stay exactly as built: latest.yml names the installer by
+          # file name, and the differential download looks for "<installer>.blockmap" next to it.
+          $artifacts = @(
+            "release/Sightline-Setup-$version.exe",
+            "release/Sightline-Portable-$version.exe",
+            "release/Sightline-Setup-$version.exe.blockmap",
+            "release/latest.yml"
+          )
           foreach ($artifact in $artifacts) {
             if (-not (Test-Path -LiteralPath $artifact)) {
               throw "Expected artifact was not created: $artifact"
             }
           }
 
-          gh release upload $env:RELEASE_TAG @artifacts --repo $env:GITHUB_REPOSITORY --clobber
+          # latest.yml must describe this release's installer, or installed copies would never update (or fetch a missing file).
+          $latest = Get-Content -LiteralPath release/latest.yml -Raw
+          if ($latest -notmatch "(?m)^version: $([regex]::Escape($version))\s*$") {
+            throw "latest.yml does not say version $version"
+          }
+          if ($latest -notmatch "(?m)^path: Sightline-Setup-$([regex]::Escape($version))\.exe\s*$") {
+            throw "latest.yml does not point at Sightline-Setup-$version.exe"
+          }
+
+          # latest.yml goes up last, in a second call: an installed copy that reads it must find the installer it names.
+          # (One call may upload its files in parallel, so latest.yml could otherwise appear before the exe does.)
+          $installers = $artifacts | Where-Object { $_ -ne 'release/latest.yml' }
+          gh release upload $env:RELEASE_TAG @installers --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG release/latest.yml --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

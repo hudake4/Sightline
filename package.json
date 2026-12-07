@@ -12,13 +12,15 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node scripts/run-tests.mjs",
+    "test:unit": "vitest run",
     "lint:install": "npm ci --prefix tools/lint",
-    "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs src scripts electron.vite.config.ts",
+    "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs src scripts electron.vite.config.ts vitest.config.mts",
     "dist": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
     "echarts": "^6.1.0",
+    "electron-updater": "^6.8.11",
     "exceljs": "^4.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -32,12 +34,18 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.hudake4.sightline",
     "productName": "Sightline",
     "copyright": "Copyright (c) Ethan Hudak",
+    "publish": {
+      "provider": "github",
+      "owner": "hudake4",
+      "repo": "Sightline"
+    },
     "directories": {
       "output": "release",
       "buildResources": "build"

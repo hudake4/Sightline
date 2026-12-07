@@ -26,7 +26,16 @@ app.whenReady().then(async () => {
   const js = (code) => win.webContents.executeJavaScript(code)
   const shot = async (name, wait = 1500) => {
     await sleep(wait)
-    writeFileSync(join(outDir, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+    // capturePage is occasionally refused for a moment right after a reload (UnknownVizError): try again.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        writeFileSync(join(outDir, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        break
+      } catch (e) {
+        if (attempt >= 4) throw e
+        await sleep(800)
+      }
+    }
     console.log('saved', name)
   }
   const click = (sel) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return 'missing:' + ${JSON.stringify(sel)}; b.click(); return 'ok' })()`)
@@ -121,11 +130,14 @@ app.whenReady().then(async () => {
   await tab('Dashboard')
   await sleep(500)
   console.log('persisted order identical:', before === JSON.stringify(await order()))
-  console.log('stored:', await js(`localStorage.getItem('sightline.pins').slice(0, 900)`))
+  // Since workspaces the app moves legacy pins out of local storage once it has read them, so the key may be gone.
+  console.log('stored (legacy key):', await js(`(localStorage.getItem('sightline.pins') ?? 'none: migrated into the session').slice(0, 900)`))
   await shot('5-after-reload')
 
   // PDF export through the real button / IPC handler.
-  console.log(await click('.dash-bar .primary'))
+  // The Export control is a menu (PDF / PNG / HTML); capture-dashboard-export.cjs covers the PNG and HTML items.
+  console.log(await click('.dash-bar .export-menu > button'))
+  console.log(await js(`(() => { const i = [...document.querySelectorAll('.export-item')].find((b) => b.textContent.startsWith('PDF')); if (!i) return 'missing PDF item'; i.click(); return 'ok' })()`))
   await sleep(6000)
   console.log('status:', await js(`document.querySelector('.dash-bar .small-text')?.textContent`))
   const bytes = readFileSync(pdfPath)
