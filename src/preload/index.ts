@@ -1,11 +1,16 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { ImportEvent } from '../shared/import'
 import type { SightlineApi } from '../shared/types'
+import type { UpdateState } from '../shared/updateState'
 
-/** A typed subscription to a main-to-window event; the returned function unsubscribes. */
+/**
+ * A typed subscription to a main-to-window event, the one pattern every such event follows (`onImportProgress`,
+ * `onUpdateState`): the listener gets the payload only, never the IpcRendererEvent, and the returned function unsubscribes.
+ */
 const subscribe =
   <T>(channel: string) =>
   (listener: (payload: T) => void): (() => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, payload: T): void => listener(payload)
+    const handler = (_e: IpcRendererEvent, payload: T): void => listener(payload)
     ipcRenderer.on(channel, handler)
     return () => void ipcRenderer.removeListener(channel, handler)
   }
@@ -40,15 +45,10 @@ const api: SightlineApi = {
   exportTable: (table, format, name) => ipcRenderer.invoke('export-table', table, format, name),
   exportDataset: (id, filters, format, name) => ipcRenderer.invoke('export-dataset', id, filters, format, name),
   updateState: () => ipcRenderer.invoke('update-state'),
-  // Main -> renderer events: subscribe and get the unsubscribe function back (the listener never sees the IpcRendererEvent).
-  onUpdateState: (cb) => {
-    const listener = (_e: IpcRendererEvent, state: Parameters<typeof cb>[0]): void => cb(state)
-    ipcRenderer.on('update-state', listener)
-    return () => ipcRenderer.removeListener('update-state', listener)
-  },
+  onUpdateState: subscribe<UpdateState>('update-state'),
   installUpdate: () => ipcRenderer.invoke('update-install'),
   openReleasePage: () => ipcRenderer.invoke('update-open-release'),
-  onImportProgress: subscribe('import-progress'),
+  onImportProgress: subscribe<ImportEvent>('import-progress'),
   cancelImport: (op) => ipcRenderer.send('cancel-import', op),
   refreshDataset: (id) => ipcRenderer.invoke('refresh-dataset', id)
 }

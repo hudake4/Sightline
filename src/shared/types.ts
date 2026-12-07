@@ -416,7 +416,8 @@ export interface SightlineApi {
   openReleasePage(): Promise<boolean>
   /**
    * Progress of imports (open files, sheets, workspace), sent while they run; see shared/import.ts. Returns the function
-   * that removes the listener. This is the app's first main-to-window event, a pattern later events can follow.
+   * that removes the listener. Like `onUpdateState`, it is made by the one `subscribe` helper in preload/index.ts, the
+   * pattern for any further main-to-window event.
    */
   onImportProgress(listener: (event: ImportEvent) => void): () => void
   /** Cancels the operation named by ImportEvent.op: the running import is interrupted and the rest of its files are skipped. */
