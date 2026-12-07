@@ -24,7 +24,7 @@ const snap = (items: unknown[], filters: unknown = null): unknown => ({ filters,
 /** The tags of an HTML file with their attributes: enough of a parser to check what the file can load. */
 function tags(html: string): { name: string; attrs: Record<string, string> }[] {
   const out: { name: string; attrs: Record<string, string> }[] = []
-  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>/g)) {
+  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>][^\s>]*))?)*)\s*\/?>/g)) {
     const attrs: Record<string, string> = {}
     for (const a of m[2].matchAll(/([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? a[4] ?? ''
     out.push({ name: m[1].toLowerCase(), attrs })

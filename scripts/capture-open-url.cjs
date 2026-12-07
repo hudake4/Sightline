@@ -9,6 +9,7 @@ const { app, BrowserWindow, nativeTheme } = require('electron')
 const { createServer } = require('node:http')
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
+const { jsLiteral } = require('./js-literal.cjs')
 
 const [dataFile, outDir, theme = 'light', mode = 'dialog'] = process.argv.slice(2)
 mkdirSync(outDir, { recursive: true })
@@ -120,10 +121,10 @@ app.whenReady().then(async () => {
         busy: document.getElementById('open-data').disabled
       })
     })()`).then(JSON.parse)
-  const click = (sel) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
-  const clickText = (sel, text) => js(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.trim() === ${JSON.stringify(text)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  const click = (sel) => js(`(() => { const b = document.querySelector(${jsLiteral(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  const clickText = (sel, text) => js(`(() => { const b = [...document.querySelectorAll(${jsLiteral(sel)})].find((x) => x.textContent.trim() === ${jsLiteral(text)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
   const setUrl = (v) =>
-    js(`(() => { const i = document.querySelector('.url-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(v)}); i.dispatchEvent(new Event('input', { bubbles: true })); return 'ok' })()`)
+    js(`(() => { const i = document.querySelector('.url-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${jsLiteral(v)}); i.dispatchEvent(new Event('input', { bubbles: true })); return 'ok' })()`)
   const until = async (fn, ms, what) => {
     const t = Date.now()
     while (Date.now() - t < ms) {

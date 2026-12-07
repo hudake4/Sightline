@@ -71,7 +71,7 @@ const tcp = createTcpServer((s) => {
     buf += d.toString('latin1')
     if (!buf.includes('\r\n\r\n')) return
     path = /^GET (\S+) /.exec(buf)?.[1] ?? '/'
-    ;(behaviours[path] ?? ((x: Socket) => x.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')))(s)
+    ;(Object.hasOwn(behaviours, path) ? behaviours[path] : (x: Socket) => x.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'))(s)
   })
 })
 await new Promise<void>((r) => tcp.listen(0, '127.0.0.1', r))

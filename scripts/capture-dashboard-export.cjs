@@ -239,7 +239,7 @@ async function run() {
   await shot('6-status-after-html', 200)
   check('HTML: status text says where the file went', typeof htmlStatus === 'string' && htmlStatus.startsWith(`Saved ${htmlFile}`), htmlStatus ?? 'none')
   const html = readFileSync(htmlFile, 'utf8')
-  const tagList = [...html.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>/g)].map((m) => ({ name: m[1].toLowerCase(), attrs: m[2] }))
+  const tagList = [...html.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>][^\s>]*))?)*)\s*\/?>/g)].map((m) => ({ name: m[1].toLowerCase(), attrs: m[2] }))
   const external = tagList.filter((t) => /\b(href|src|srcset|action|poster|data)\s*=/i.test(t.attrs) && !(t.name === 'img' && /\bsrc\s*=\s*"data:image\/png;base64,/.test(t.attrs)))
   check('HTML: one file with inline CSS, no <script>, no link/iframe/form', tagList.filter((t) => t.name === 'style').length === 1 && !tagList.some((t) => ['script', 'link', 'iframe', 'form', 'object', 'embed', 'base'].includes(t.name)), `${html.length} chars`)
   check('HTML: every picture is a data: image and nothing else references a URL', external.length === 0 && tagList.filter((t) => t.name === 'img').length === paperLayout.cards.filter((c) => !/^(Regional overview|Profit is)/.test(c.title)).length, `${tagList.filter((t) => t.name === 'img').length} images`)

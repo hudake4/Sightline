@@ -9,6 +9,7 @@
 const { app, BrowserWindow, dialog, nativeTheme } = require('electron')
 const { copyFileSync, mkdirSync, rmSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
+const { jsLiteral } = require('./js-literal.cjs')
 
 const [dataFile, outDir, theme = 'light'] = process.argv.slice(2)
 mkdirSync(outDir, { recursive: true })
@@ -93,7 +94,7 @@ app.whenReady().then(async () => {
   }
   // Exact label, or (for tabs) the label followed by a count badge such as "Dashboard 5".
   const clickText = (text) =>
-    js(`(() => { const t = ${JSON.stringify(text)}; const all = [...document.querySelectorAll('button')]; const b = all.find((b) => b.textContent.trim() === t) ?? all.find((b) => b.getAttribute('role') === 'tab' && b.textContent.trim().startsWith(t)); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+    js(`(() => { const t = ${jsLiteral(text)}; const all = [...document.querySelectorAll('button')]; const b = all.find((b) => b.textContent.trim() === t) ?? all.find((b) => b.getAttribute('role') === 'tab' && b.textContent.trim().startsWith(t)); if (!b) return 'missing'; b.click(); return 'ok' })()`)
   // A real key press: Chromium turns Enter on a focused button into a click only when the char event follows the keyDown.
   const key = async (keyCode) => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode })
@@ -168,7 +169,7 @@ app.whenReady().then(async () => {
   copyFileSync(file, join(work, 'original.csv'))
   check(await until(async () => (await dom()).datasets.length === 1 && (await dom()).cards.length >= 6, 15000, 'session restore'), 'the saved session restored: one dataset, a heading and five pins')
   // A dashboard filter on a column that will disappear (and one that stays): shared filters live in localStorage.
-  await js(`localStorage.setItem('sightline.sharedFilters', JSON.stringify({ [${JSON.stringify(file)}]: [{ field: 'segment', op: 'in', values: ['Consumer'] }, { field: 'region', op: 'in', values: ['West', 'East'] }] }))`)
+  await js(`localStorage.setItem('sightline.sharedFilters', JSON.stringify({ [${jsLiteral(file)}]: [{ field: 'segment', op: 'in', values: ['Consumer'] }, { field: 'region', op: 'in', values: ['West', 'East'] }] }))`)
   win.webContents.reload()
   await sleep(1500)
   check(await until(async () => (await dom()).cards.length >= 6, 15000, 'session restore after reload'), 'the session restored again after a reload with the dashboard filters in place')

@@ -9,6 +9,7 @@
 const { app, BrowserWindow, dialog, nativeTheme } = require('electron')
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
+const { jsLiteral } = require('./js-literal.cjs')
 
 const [phase, scratch, outDir, dataFile] = process.argv.slice(2)
 mkdirSync(outDir, { recursive: true })
@@ -23,7 +24,7 @@ process.argv.splice(2, process.argv.length, ...(phase === 'open' ? [] : [dataFil
 require('../out/main/index.js')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const q = JSON.stringify
+const q = jsLiteral
 
 app.whenReady().then(async () => {
   await sleep(500)

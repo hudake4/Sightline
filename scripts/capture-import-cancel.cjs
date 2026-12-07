@@ -10,6 +10,7 @@
 const { app, BrowserWindow, dialog, nativeTheme } = require('electron')
 const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
+const { jsLiteral } = require('./js-literal.cjs')
 
 const [smallFile, outDir, theme = 'light', mode = 'open'] = process.argv.slice(2)
 mkdirSync(outDir, { recursive: true })
@@ -94,7 +95,7 @@ app.whenReady().then(async () => {
         notices: [...document.querySelectorAll('.notice')].map(txt)
       })
     })()`).then(JSON.parse)
-  const click = (sel) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  const click = (sel) => js(`(() => { const b = document.querySelector(${jsLiteral(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
   const until = async (fn, ms, what) => {
     const t = Date.now()
     while (Date.now() - t < ms) {
