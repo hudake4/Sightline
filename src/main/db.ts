@@ -24,6 +24,8 @@ import type {
   SheetChoice,
   TimeBin
 } from '../shared/types'
+import { ImportCanceledError, type ImportProgress } from '../shared/import.ts'
+import { isSuperseded } from '../shared/queryChannel.ts'
 import { encodeText } from './calcFields.ts'
 import { isBarSort, sortApplies } from '../shared/barSort.ts'
 import { latestYears } from '../shared/calendar.ts'
@@ -31,7 +33,7 @@ import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
 import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
-import { currentLease, outsideLease, withChannel } from './queryChannels.ts'
+import { cancelChannel, currentLease, outsideLease, withChannel } from './queryChannels.ts'
 
 const MAX_COLOR_SERIES = 7
 const MAX_PROFILE_TOP = 8
@@ -105,67 +107,202 @@ export function kindOf(type: string): ColumnKind {
 // Import
 // ---------------------------------------------------------------------------
 
-/** `sheet` picks the worksheet (and header row) of an Excel workbook; without it the first sheet with data is read. */
-export async function importFile(path: string, sheet?: SheetChoice): Promise<DatasetInfo> {
-  const ext = extname(path).toLowerCase()
-  const id = `ds${++counter}`
-  const table = `t_${counter}`
-  let tempDir: string | null = null
-  let excel: ExtractedSheet | null = null
-  try {
-    let source: string
-    switch (ext) {
-      case '.csv':
-      case '.tsv':
-      case '.txt':
-        source = `read_csv(${lit(path)}, sample_size=-1)`
-        break
-      case '.parquet':
-        source = `read_parquet(${lit(path)})`
-        break
-      case '.json':
-      case '.ndjson':
-      case '.jsonl':
-        source = `read_json_auto(${lit(path)})`
-        break
-      case '.xlsx':
-      case '.xlsm': {
+/**
+ * Options of `importFile`. This is the one pipeline every way of loading a file goes through (Open data, sheets,
+ * workspace restore, and later Refresh and Open from URL), so each knob below exists for one of those callers.
+ *
+ *  - `signal`      Aborting it cancels the import: it rejects with ImportCanceledError right away, DuckDB is interrupted,
+ *                  and whatever was half built (table, view, Excel temp folder) is removed as soon as DuckDB lets go.
+ *                  The import runs on a connection of its own, so the shared connection stays free throughout.
+ *  - `onProgress`  Called about four times a second with the phase, a 0..1 fraction (or null: indeterminate, see
+ *                  ImportProgress) and elapsed time. Never called after the returned promise has settled.
+ *  - `replaceId`   Re-imports into an existing dataset id (Refresh). The new table is built under a fresh table name and
+ *                  swapped in only when it is complete, so a failed or cancelled refresh leaves the old data untouched.
+ *                  The dataset keeps its id but is otherwise new: calculated fields, cached profile and Insights state of
+ *                  the old one are gone, and the caller re-applies its calculated fields with setCalculatedFields.
+ *  - `origin`      What the dataset is *called* and where it *came from*, when that differs from the file being read,
+ *                  e.g. a download in a temp folder whose origin is a URL. Becomes `name`/`path` of the DatasetInfo.
+ *  - `format`      File extension to treat `path` as (".csv", ".parquet" ...), for temp files without a useful name.
+ *
+ * `sheet` picks the worksheet (and header row) of an Excel workbook; without it the first sheet with data is read.
+ * Excel is written out as CSV by exceljs first, a step DuckDB cannot interrupt: cancelling then takes effect when that
+ * step ends (the cancel flag is checked before and after it).
+ */
+export interface ImportOptions {
+  signal?: AbortSignal
+  onProgress?: (p: ImportProgress) => void
+  replaceId?: string
+  origin?: { path?: string; name?: string }
+  format?: string
+}
+
+const PROGRESS_POLL_MS = 250
+/** Imports that were cancelled and are still stopping, so tests and shutdown can wait for the clean-up. */
+const stopping = new Set<Promise<unknown>>()
+
+/** Resolves once every cancelled import has really stopped and removed what it built (the import itself rejects sooner). */
+export async function importsSettled(): Promise<void> {
+  while (stopping.size > 0) await Promise.allSettled([...stopping])
+}
+
+function importSource(ext: string, path: string): string | null {
+  switch (ext) {
+    case '.csv':
+    case '.tsv':
+    case '.txt':
+      return `read_csv(${lit(path)}, sample_size=-1)`
+    case '.parquet':
+      return `read_parquet(${lit(path)})`
+    case '.json':
+    case '.ndjson':
+    case '.jsonl':
+      return `read_json_auto(${lit(path)})`
+    default:
+      return null
+  }
+}
+
+async function dropTables(ds: Dataset): Promise<void> {
+  if (ds.base) await run(`DROP VIEW IF EXISTS ${ds.table}`)
+  await run(`DROP TABLE IF EXISTS ${ds.base ?? ds.table}`)
+}
+
+export async function importFile(path: string, sheet?: SheetChoice, opts: ImportOptions = {}): Promise<DatasetInfo> {
+  const { signal, onProgress, replaceId, origin } = opts
+  const ext = (opts.format ?? extname(path)).toLowerCase()
+  const isExcel = ext === '.xlsx' || ext === '.xlsm'
+  const shown = origin?.path ?? path
+  if (!isExcel && importSource(ext, path) === null) throw new Error(`Unsupported file type "${ext || basename(path)}"`)
+  if (signal?.aborted) throw new ImportCanceledError()
+  const replacing = replaceId === undefined ? undefined : get(replaceId)
+  const n = ++counter
+  const id = replaceId ?? `ds${n}`
+  const table = `t_${n}`
+  const key = `import:${n}` // one channel per import: a second import must never replace (cancel) this one
+  const t0 = performance.now()
+  let best = 0
+  let known = false // DuckDB has given a percentage at least once
+  let finished = false // set the moment the caller learns the outcome (or cancels): no progress after that
+  const report = (phase: ImportProgress['phase'], fraction: number | null = null, rows: number | null = null): void => {
+    if (finished) return
+    if (fraction !== null) {
+      known = true
+      best = Math.max(best, fraction)
+    }
+    // Once DuckDB has given a percentage, never fall back to "unknown" or go backwards (later pipelines restart at 0).
+    onProgress?.({ phase, fraction: known ? (phase === 'finishing' ? 1 : best) : null, rows, elapsedMs: performance.now() - t0 })
+  }
+  const aborted = (): void => {
+    if (signal?.aborted) throw new ImportCanceledError()
+  }
+  /** Removes everything a half-finished import can have created. Safe to repeat; runs on the shared connection. */
+  const dropStaged = (): Promise<void> =>
+    outsideLease(async () => {
+      await run(`DROP VIEW IF EXISTS ${table}_calc`)
+      await run(`DROP TABLE IF EXISTS ${table}`)
+    }).catch(() => undefined)
+
+  /** The whole load, on the import's own leased connection. Resolves with a dataset that is not registered yet. */
+  const stage = async (): Promise<Dataset> => {
+    const lease = currentLease()!
+    let tempDir: string | null = null
+    let excel: ExtractedSheet | null = null
+    let timer: ReturnType<typeof setInterval> | undefined
+    try {
+      aborted()
+      let source: string
+      if (isExcel) {
+        report('preparing')
         tempDir = await mkdtemp(join(tmpdir(), 'sightline-'))
         excel = await extractSheet(path, sheet, tempDir)
+        aborted() // exceljs cannot be interrupted; check once it is done, before DuckDB starts
         source = `read_csv(${lit(excel.csv)}, header=true, sample_size=-1)`
-        break
+      } else source = importSource(ext, path)!
+      // DuckDB tracks progress per connection when asked; without it `progress` stays at -1. Silence its console bar.
+      await run('PRAGMA enable_progress_bar')
+      await run('PRAGMA disable_print_progress_bar')
+      await run('PRAGMA progress_bar_time=0')
+      report('reading')
+      timer = setInterval(() => {
+        try {
+          const p = lease.conn?.progress
+          report('reading', p && p.percentage >= 0 ? Math.min(p.percentage / 100, 1) : null, p && p.percentage >= 0 ? Number(p.rows_processed) : null)
+        } catch {
+          // Progress is a courtesy; never let it break an import.
+        }
+      }, PROGRESS_POLL_MS)
+      await run(`CREATE TABLE ${table} AS SELECT * FROM ${source}`)
+      clearInterval(timer)
+      report('finishing')
+      // Excel stores dates as timestamps; narrow columns that are all midnight back to DATE.
+      for (const r of await run(`DESCRIBE ${table}`)) {
+        if (String(r.column_type) !== 'TIMESTAMP') continue
+        const c = ident(String(r.column_name))
+        const [chk] = await run(`SELECT coalesce(bool_and(${c} = date_trunc('day', ${c})), false) ok FROM ${table}`)
+        if (chk.ok) await run(`ALTER TABLE ${table} ALTER ${c} TYPE DATE`)
       }
-      default:
-        throw new Error(`Unsupported file type "${ext || basename(path)}"`)
+      const described = await run(`DESCRIBE ${table}`)
+      const columns: ColumnInfo[] = described.map((r) => ({
+        name: String(r.column_name),
+        type: String(r.column_type),
+        kind: kindOf(String(r.column_type))
+      }))
+      const [{ n: rowCount }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
+      const ds: Dataset = { id, table, name: origin?.name ?? basename(shown), path: shown, rowCount: Number(rowCount), columns }
+      if (excel) {
+        ds.sheet = excel.sheet
+        ds.sheetIndex = excel.sheetIndex
+        ds.headerRow = excel.headerRow
+        if (excel.warnings.length > 0) ds.warnings = excel.warnings
+        if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
+      }
+      await encodeText(ds)
+      return ds
+    } catch (e) {
+      await dropStaged()
+      throw e
+    } finally {
+      if (timer) clearInterval(timer)
+      // The pooled connection goes back to chart queries: leave it as it was. Plain `run` would refuse (the lease may be cancelled).
+      await lease.conn?.run('PRAGMA disable_progress_bar').catch(() => undefined)
+      if (tempDir) await rm(tempDir, { recursive: true, force: true })
     }
-    await run(`CREATE TABLE ${table} AS SELECT * FROM ${source}`)
-  } finally {
-    if (tempDir) await rm(tempDir, { recursive: true, force: true })
   }
-  // Excel stores dates as timestamps; narrow columns that are all midnight back to DATE.
-  for (const r of await run(`DESCRIBE ${table}`)) {
-    if (String(r.column_type) !== 'TIMESTAMP') continue
-    const c = ident(String(r.column_name))
-    const [chk] = await run(`SELECT coalesce(bool_and(${c} = date_trunc('day', ${c})), false) ok FROM ${table}`)
-    if (chk.ok) await run(`ALTER TABLE ${table} ALTER ${c} TYPE DATE`)
+
+  type Outcome = { ds: Dataset } | { error: unknown }
+  const settled: Promise<Outcome> = cancellable(key, stage).then(
+    (ds) => ({ ds }),
+    (error: unknown) => ({ error })
+  )
+  let cancelRequested = false
+  let onAbort = (): void => undefined
+  const cancelled = new Promise<'canceled'>((resolve) => {
+    onAbort = () => {
+      cancelRequested = true
+      finished = true
+      cancelChannel(key) // interrupts the statement running on this import's own connection, nothing else
+      resolve('canceled')
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  // A cancelled lease never delivers a result, but the table may exist by now (finished just as it was interrupted).
+  const tail = settled.then(() => (cancelRequested ? dropStaged() : undefined))
+  stopping.add(tail)
+  void tail.finally(() => stopping.delete(tail))
+
+  const first = await Promise.race([settled, cancelled])
+  finished = true
+  signal?.removeEventListener('abort', onAbort)
+  if (first === 'canceled') throw new ImportCanceledError()
+  if ('error' in first) throw isSuperseded(first.error) || signal?.aborted ? new ImportCanceledError() : first.error
+  if (signal?.aborted) {
+    await dropStaged()
+    throw new ImportCanceledError()
   }
-  const described = await run(`DESCRIBE ${table}`)
-  const columns: ColumnInfo[] = described.map((r) => ({
-    name: String(r.column_name),
-    type: String(r.column_type),
-    kind: kindOf(String(r.column_type))
-  }))
-  const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
-  const ds: Dataset = { id, table, name: basename(path), path, rowCount: Number(n), columns }
-  if (excel) {
-    ds.sheet = excel.sheet
-    ds.sheetIndex = excel.sheetIndex
-    ds.headerRow = excel.headerRow
-    if (excel.warnings.length > 0) ds.warnings = excel.warnings
-    if (sheet) ds.name = `${ds.name} / ${excel.sheet}`
-  }
+  // Complete: register it, then retire the dataset it replaces (if any).
+  const ds = first.ds
   datasets.set(id, ds)
-  await encodeText(ds)
+  if (replacing) await dropTables(replacing).catch(() => undefined)
   const { table: _t, base: _b, profile: _p, ...info } = ds
   return info
 }
@@ -173,8 +310,7 @@ export async function importFile(path: string, sheet?: SheetChoice): Promise<Dat
 export async function closeDataset(id: string): Promise<void> {
   const ds = datasets.get(id)
   if (!ds) return
-  if (ds.base) await run(`DROP VIEW IF EXISTS ${ds.table}`)
-  await run(`DROP TABLE IF EXISTS ${ds.base ?? ds.table}`)
+  await dropTables(ds)
   datasets.delete(id)
 }
 
