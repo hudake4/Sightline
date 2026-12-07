@@ -4,7 +4,10 @@ import type { ChartSpec, ColumnInfo, DatasetInfo, Filter } from '../../../shared
 /** Dashboard-level filters, keyed by `sharedKey` (like pins, so they outlive the in-memory dataset id). */
 export type SharedFilters = Record<string, Filter[]>
 
-/** Which shared filters a dataset follows: its file, plus the worksheet for Excel, since sheets of one workbook share a path. */
+/**
+ * Which shared filters a dataset follows: its file, plus the worksheet for Excel, since sheets of one workbook share a path.
+ * A dataset from a web address (#49) is keyed by its address, verbatim, the same way.
+ */
 export function sharedKey(ds: Pick<DatasetInfo, 'path' | 'sheet'>): string {
   return ds.sheet === undefined ? ds.path : `${ds.path}#${ds.sheet}`
 }

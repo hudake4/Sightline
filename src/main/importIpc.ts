@@ -1,7 +1,7 @@
 import { ipcMain, type WebContents } from 'electron'
 import { basename } from 'node:path'
 import type { DatasetInfo, SheetChoice } from '../shared/types'
-import type { ImportEvent } from '../shared/import'
+import type { ImportEvent, ImportProgress } from '../shared/import'
 import * as db from './db'
 
 // Progress and cancel for imports, between db.importFile and the window.
@@ -26,7 +26,13 @@ export interface ImportOperation {
    * Imports the next file of the operation. `label` is the name shown in the progress panel (default: the file name);
    * other options are db.importFile's. Rejects with ImportCanceledError after a cancel, immediately for later files.
    */
-  importFile(path: string, sheet?: SheetChoice, options?: db.ImportOptions & { label?: string }): Promise<DatasetInfo>
+  importFile(path: string, sheet?: SheetChoice, options?: db.ImportOptions & { label?: string; afterDownload?: boolean }): Promise<DatasetInfo>
+  /**
+   * Progress of work that comes before a db.importFile call (the download of Open from URL, #49). `startsFile` marks the
+   * first report for a file: it takes the next place in the batch (even if the download then fails), and the `importFile`
+   * that follows says `afterDownload` to keep that place.
+   */
+  report(progress: ImportProgress, label: string, startsFile?: boolean): void
   cancel(): void
   /** Call once the operation is over (in a `finally`). */
   end(): void
@@ -44,8 +50,9 @@ export function beginImport(owner: WebContents | null, count: number): ImportOpe
     id,
     signal: controller.signal,
     importFile(path, sheet, options = {}) {
-      const { label, onProgress, ...rest } = options
-      const event = { op: id, file: label ?? options.origin?.name ?? basename(path), index: Math.min(++index, Math.max(count, 1)), count: Math.max(count, 1) }
+      const { label, onProgress, afterDownload, ...rest } = options
+      if (!afterDownload) index++
+      const event = { op: id, file: label ?? options.origin?.name ?? basename(path), index: Math.min(index, Math.max(count, 1)), count: Math.max(count, 1) }
       return db.importFile(path, sheet, {
         ...rest,
         signal: controller.signal,
@@ -54,6 +61,12 @@ export function beginImport(owner: WebContents | null, count: number): ImportOpe
           if (owner && !owner.isDestroyed()) owner.send(IMPORT_EVENT, { ...event, ...p } satisfies ImportEvent)
         }
       })
+    },
+    report(progress, label, startsFile = false) {
+      if (startsFile) index++
+      if (controller.signal.aborted || !owner || owner.isDestroyed()) return
+      const event = { op: id, file: label, index: Math.min(index, Math.max(count, 1)), count: Math.max(count, 1) }
+      owner.send(IMPORT_EVENT, { ...event, ...progress } satisfies ImportEvent)
     },
     cancel: () => controller.abort(),
     end: () => {

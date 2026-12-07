@@ -8,7 +8,8 @@ import * as db from './db'
 import type { DatasetInfo, SheetChoice } from '../shared/types'
 import { setCalculatedFields } from './calcFields'
 import { createJoin } from './join'
-import { isFileSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
+import { openUrlDataset } from './openUrl'
+import { isFileSource, isUrlSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
   workspace: Workspace
@@ -83,9 +84,11 @@ const failure = (id: string, status: 'missing' | 'unsupported' | 'error', e: unk
  * brings them back) instead of being lost.
  */
 export type FileLoader = (path: string, sheet?: SheetChoice) => Promise<DatasetInfo>
+/** How a `url` source is loaded: downloaded again, every time the workspace opens (see openUrl.ts). */
+export type UrlLoader = (url: string) => Promise<DatasetInfo>
 
-/** Loads one workspace dataset: a file is imported, a join is rebuilt from the datasets that are already loaded. */
-async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, load: FileLoader): Promise<OpenedEntry> {
+/** Loads one workspace dataset: a file is imported, a web address is downloaded, a join is rebuilt from the datasets that are already loaded. */
+async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, load: FileLoader, loadUrl: UrlLoader): Promise<OpenedEntry> {
   if (d.source.kind === 'join') {
     const def = joinDefOf(d.source)
     if (!def) return failure(d.id, 'error', 'The saved join is not valid.')
@@ -95,6 +98,16 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
       return entry
     } catch (e) {
       // Typically one of the files it joins is not open; the entry stays so the join can be re-created.
+      return failure(d.id, 'error', e)
+    }
+  }
+  if (isUrlSource(d.source)) {
+    // No "missing" check: the address is tried. A failure (offline, 404, not data) leaves the entry under "Not loaded" with the reason.
+    try {
+      const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await loadUrl(d.source.url) }
+      await restoreCalculatedFields(d, entry)
+      return entry
+    } catch (e) {
       return failure(d.id, 'error', e)
     }
   }
@@ -115,10 +128,15 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
  * Loads every dataset the workspace names. A file that is missing or fails to import never stops the others.
  * Files load first, then joins, since a join reads the datasets its files produced.
  */
-export async function loadEntries(ws: Workspace, found: Record<string, boolean>, load: FileLoader = (path, sheet) => db.importFile(path, sheet)): Promise<OpenedEntry[]> {
+export async function loadEntries(
+  ws: Workspace,
+  found: Record<string, boolean>,
+  load: FileLoader = (path, sheet) => db.importFile(path, sheet),
+  loadUrl: UrlLoader = (url) => openUrlDataset(url)
+): Promise<OpenedEntry[]> {
   const byId = new Map<string, OpenedEntry>()
   for (const joins of [false, true]) {
-    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found, load))
+    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found, load, loadUrl))
   }
   return ws.datasets.map((d) => byId.get(d.id)!)
 }

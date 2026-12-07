@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import { canRefresh, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
-import { isFileSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
+import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ExploreView } from './components/ExploreView'
 import { ImportProgress, useImportProgress } from './components/ImportProgress'
+import { OpenUrlDialog } from './components/OpenUrlDialog'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
@@ -59,6 +60,7 @@ export function App(): React.JSX.Element {
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
   const [joining, setJoining] = useState(false)
+  const [openingUrl, setOpeningUrl] = useState(false)
   const [coloring, setColoring] = useState(false)
   // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
   // Profile / Insights views remount on a new count), and the columns the Explore chart lost, shown until it is edited.
@@ -215,6 +217,17 @@ export function App(): React.JSX.Element {
         if (res.datasets.length === 0 && res.errors.some((e) => /has no sheet named/.test(e))) res = null
       }
       await receive(res ?? (await window.sightline.openPaths([path])), u)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** A web address that was saved in the workspace but could not be downloaded: try it again. */
+  const retryUrl = async (u: Unresolved): Promise<void> => {
+    if (!isUrlSource(u.entry.source)) return
+    setBusy(true)
+    try {
+      await receive(await window.sightline.openUrl(u.entry.source.url), u)
     } finally {
       setBusy(false)
     }
@@ -437,6 +450,9 @@ export function App(): React.JSX.Element {
         <button id="open-data" className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
           {busy ? 'Loading…' : 'Open data…'}
         </button>
+        <button className="btn block" onClick={() => setOpeningUrl(true)} disabled={busy}>
+          Open from URL…
+        </button>
         <ImportProgress state={imports} />
         <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
@@ -475,6 +491,7 @@ export function App(): React.JSX.Element {
           items={unresolved}
           busy={busy}
           onLocate={(u) => void reconnect(u)}
+          onRetry={(u) => void retryUrl(u)}
           onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
         />
         <h3 className="side-title">Appearance</h3>
@@ -550,7 +567,7 @@ export function App(): React.JSX.Element {
                 onRecreateJoin={(def) => void recreateJoin(def)}
               />
             ) : !active ? (
-              <Welcome onOpen={() => void openDialog()} />
+              <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} />
             ) : tab === 'data' ? (
               <DataView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} />
             ) : tab === 'profile' ? (
@@ -594,6 +611,16 @@ export function App(): React.JSX.Element {
 
       {joining && <JoinDialog datasets={datasets} leftId={activeId} onCancel={() => setJoining(false)} onCreated={addJoined} />}
 
+      {openingUrl && (
+        <OpenUrlDialog
+          onClose={() => setOpeningUrl(false)}
+          onOpened={(res) => {
+            setOpeningUrl(false)
+            void receive(res)
+          }}
+        />
+      )}
+
       {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
 
       {dragging && (
@@ -605,7 +632,7 @@ export function App(): React.JSX.Element {
   )
 }
 
-function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+function Welcome({ onOpen, onOpenUrl }: { onOpen: () => void; onOpenUrl: () => void }): React.JSX.Element {
   return (
     <div className="empty-state">
       <h1>See what’s in your data</h1>
@@ -615,6 +642,9 @@ function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
       </p>
       <button className="btn primary" onClick={onOpen}>
         Open data…
+      </button>
+      <button className="btn" onClick={onOpenUrl}>
+        Open from URL…
       </button>
       <p className="muted small-text">or drag a file anywhere onto this window</p>
     </div>

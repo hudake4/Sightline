@@ -361,6 +361,11 @@ export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
   openPaths(paths: string[]): Promise<OpenResult>
+  /**
+   * Downloads the file at an https address and opens it as a dataset whose path is that address (#49). Progress arrives as
+   * import events (phase `downloading`) and `cancelImport` stops it; a problem comes back in `errors`, a cancel as `canceled`.
+   */
+  openUrl(url: string): Promise<OpenResult>
   /** Import the chosen sheets of a workbook returned in `OpenResult.workbooks`, one dataset per sheet. */
   openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string
