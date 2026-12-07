@@ -10,6 +10,7 @@ import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
+import { UpdatePrompt } from './components/UpdatePrompt'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
@@ -422,6 +423,8 @@ export function App(): React.JSX.Element {
             </span>
           )}
         </nav>
+
+        <UpdatePrompt />
 
         {errors.length > 0 && (
           <div className="notice error" role="alert">
