@@ -1,0 +1,75 @@
+import { stat } from 'node:fs/promises'
+import type { DatasetInfo, SheetChoice, RefreshResult } from '../shared/types'
+import { isImportCanceled } from '../shared/import.ts'
+import { diffColumns, refreshSource } from '../shared/refresh.ts'
+import { calculatedFieldsOf, restoreCalculatedFields } from './calcFields.ts'
+import * as db from './db.ts'
+import { releaseWorkbook } from './excel.ts'
+
+// Refresh a dataset from disk (#50): re-import its file into the same dataset id.
+//
+// The import itself is db.importFile with `replaceId` (#51): the new table is built next to the old one and swapped in
+// when it is complete, so a missing file, an unreadable file, a sheet that is gone, or a Cancel leaves the old data exactly
+// as it was. What this module adds is what `importFile` deliberately leaves to its caller:
+//  - the same file, worksheet and header row as the dataset was opened with (shared/refresh.ts `refreshSource`);
+//  - the dataset's calculated fields, re-applied one by one so a field whose input column vanished is reported and the others
+//    still work (calcFields.ts `restoreCalculatedFields`), inside importFile's `prepare` hook so the id never answers with a
+//    half-restored dataset;
+//  - the dataset's name (Excel sheets add " / sheet" on import) and a report of added / removed / retyped columns.
+// What the session keeps (charts, filters, pins) lives in the renderer and is reconciled there.
+
+/** The importer to use: `db.importFile`, or `op.importFile` of an import operation (progress and Cancel, importIpc.ts). */
+export type Importer = (path: string, sheet: SheetChoice | undefined, options: db.ImportOptions) => Promise<DatasetInfo>
+
+/** Datasets being refreshed right now; a second request for the same one is refused, not queued. */
+const running = new Set<string>()
+
+/** DuckDB's message as one readable line, without the error class it prefixes ("IO Error: …"). */
+const reason = (e: unknown): string =>
+  (e instanceof Error ? e.message : String(e))
+    .split('\n')[0]
+    .replace(/^[\w ]*Error: /, '')
+    .slice(0, 240)
+    .trim()
+
+const unchanged = ' The data on screen is unchanged.'
+
+export async function refreshDataset(id: string, importer: Importer = db.importFile): Promise<RefreshResult> {
+  let old: db.Dataset
+  try {
+    old = db.get(id)
+  } catch (e) {
+    return { ok: false, canceled: false, error: reason(e) }
+  }
+  const source = refreshSource(old)
+  if (!source.ok) return { ok: false, canceled: false, error: source.error }
+  if (running.has(id)) return { ok: false, canceled: false, error: `${old.name} is already being refreshed.` }
+  running.add(id)
+  try {
+    try {
+      if (!(await stat(source.path)).isFile()) throw Object.assign(new Error('not a file'), { code: 'EISDIR' })
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      return { ok: false, canceled: false, error: `Could not refresh ${old.name}: ${code === 'ENOENT' || code === 'ENOTDIR' ? `the file is no longer at ${source.path}` : `the file cannot be read (${reason(e)})`}.${unchanged}` }
+    }
+    const fields = calculatedFieldsOf(old)
+    let outcome: Awaited<ReturnType<typeof restoreCalculatedFields>> = { applied: [], failures: [] }
+    releaseWorkbook() // never serve a parsed workbook from before the edit
+    const dataset = await importer(source.path, source.sheet, {
+      replaceId: id,
+      prepare: async (fresh) => {
+        fresh.name = old.name
+        outcome = await restoreCalculatedFields(fresh, fields)
+        // Closed while it was loading: do not bring it back.
+        if (!db.loadedDatasets().some((d) => d.id === id)) throw new Error(`${old.name} was closed`)
+      }
+    })
+    return { ok: true, dataset, changes: diffColumns(old.columns, dataset.columns), calcFields: outcome.applied, calcFailures: outcome.failures }
+  } catch (e) {
+    if (isImportCanceled(e)) return { ok: false, canceled: true, error: `Refresh of ${old.name} was canceled.${unchanged}` }
+    return { ok: false, canceled: false, error: `Could not refresh ${old.name}: ${reason(e)}.${unchanged}` }
+  } finally {
+    running.delete(id)
+    releaseWorkbook()
+  }
+}

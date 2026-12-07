@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
+import { canRefresh, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
 import { isFileSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
@@ -16,9 +17,11 @@ import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
-import { defaultSpec, type DashItem, type Tab } from './lib/state'
+import { sharedKey } from './lib/sharedFilters'
+import { defaultSpec, pinMatches, type DashItem, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
 import { rovingKeyDown } from './lib/a11y'
+import './components/refresh.css'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -57,6 +60,12 @@ export function App(): React.JSX.Element {
   const legacyIds = useRef<string[]>([])
   const [joining, setJoining] = useState(false)
   const [coloring, setColoring] = useState(false)
+  // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
+  // Profile / Insights views remount on a new count), and the columns the Explore chart lost, shown until it is edited.
+  const [refreshing, setRefreshing] = useState<string | null>(null)
+  const [refreshed, setRefreshed] = useState<string | null>(null)
+  const [revisions, setRevisions] = useState<Record<string, number>>({})
+  const [removed, setRemoved] = useState<Record<string, string[]>>({})
   useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
@@ -68,8 +77,8 @@ export function App(): React.JSX.Element {
   const workspace = useMemo(() => toWorkspace({ datasets, specs, calcs, pins, unresolved, tab, activeId, base }), [datasets, specs, calcs, pins, unresolved, tab, activeId, base])
   const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
   // Handlers that run after an await read the latest values from here instead of a stale closure.
-  const live = useRef({ unresolved, pins, base, workspace, wsFile })
-  live.current = { unresolved, pins, base, workspace, wsFile }
+  const live = useRef({ unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters })
+  live.current = { unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters }
 
   const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
@@ -293,7 +302,71 @@ export function App(): React.JSX.Element {
     if (activeId === id) setActiveId(rest[rest.length - 1]?.id ?? null)
   }
 
-  const setSpec = (spec: ChartSpec): void => setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+  const setSpec = (spec: ChartSpec): void => {
+    setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+    setRemoved(({ [spec.datasetId]: _edited, ...others }) => others)
+  }
+
+  /**
+   * Re-reads a dataset's file into the same dataset id (main/refresh.ts) and brings the session along: the Explore chart
+   * and every pin stay as they were except for columns the file no longer has, calculated fields come back where they
+   * still work, dashboard filters stay. One notice reports what changed. Any failure leaves the old data on screen.
+   */
+  const refresh = async (id: string): Promise<void> => {
+    const old = live.current.datasets.find((d) => d.id === id)
+    if (!old || busy) return
+    setBusy(true)
+    setRefreshing(id)
+    setRefreshed(null)
+    try {
+      const res = await window.sightline.refreshDataset(id)
+      if (!res.ok) {
+        if (res.canceled) setNotes([res.error])
+        else setErrors([res.error])
+        return
+      }
+      const { datasets: all, specs: allSpecs, pins: pinned, sharedFilters: shared } = live.current
+      const next = res.dataset
+      const uses: ChartUse[] = []
+      const explore = allSpecs[id] ? fitSpecToColumns(allSpecs[id], next.columns) : null
+      if (explore && explore.removed.length > 0) uses.push({ where: 'The Explore chart', removed: explore.removed })
+      for (const p of pinned) {
+        if (isTextBlock(p) || !pinMatches(p, next)) continue
+        const fit = fitSpecToColumns(p.spec, next.columns)
+        if (fit.removed.length > 0) uses.push({ where: `Dashboard chart "${p.title}"`, removed: fit.removed })
+      }
+      setDatasets((prev) => prev.map((d) => (d.id === id ? next : d)))
+      setCalcs((prev) => {
+        const { [id]: _old, ...others } = prev
+        return res.calcFields.length > 0 ? { ...others, [id]: res.calcFields } : others
+      })
+      if (explore) {
+        setSpecs((s) => ({ ...s, [id]: explore.spec }))
+        setRemoved(({ [id]: _old, ...others }) => (explore.removed.length > 0 ? { ...others, [id]: explore.removed } : others))
+      }
+      setRevisions((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }))
+      setErrors([])
+      setNotes(
+        summarizeRefresh({
+          name: old.name,
+          rowsBefore: old.rowCount,
+          rowsAfter: next.rowCount,
+          changes: res.changes,
+          calcFailures: res.calcFailures,
+          uses,
+          ignoredFilters: [...new Set(filtersWithout(shared[sharedKey(next)] ?? [], next.columns).map((f) => f.field))],
+          staleJoins: staleJoins(next, all).map((d) => d.name)
+        })
+      )
+      setRefreshed(id)
+      setTimeout(() => setRefreshed((r) => (r === id ? null : r)), 3000)
+    } catch (e) {
+      setErrors([(e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')])
+    } finally {
+      setBusy(false)
+      setRefreshing(null)
+    }
+  }
 
   const saveCalcs = async (id: string, fields: CalcField[], rename?: [string, string]): Promise<Extract<CalcResult, { ok: false }> | null> => {
     const res = await window.sightline.setCalculatedFields(id, fields)
@@ -376,7 +449,19 @@ export function App(): React.JSX.Element {
                   {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
                 </span>
               </button>
-              <button className="ds-close" aria-label={`Close ${d.name}`} onClick={() => void close(d.id)}>
+              {canRefresh(d) && (
+                <button
+                  className={`ds-refresh${refreshing === d.id ? ' working' : ''}${refreshed === d.id ? ' done' : ''}`}
+                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} from disk`}
+                  title={refreshing === d.id ? 'Refreshing…' : 'Refresh from disk'}
+                  // Not `disabled`: a disabled button drops keyboard focus, and this one has it while it works.
+                  aria-disabled={busy}
+                  onClick={() => void refresh(d.id)}
+                >
+                  <span aria-hidden>{refreshed === d.id ? '✓' : '↻'}</span>
+                </button>
+              )}
+              <button className="ds-close" aria-label={`Close ${d.name}`} disabled={refreshing === d.id} onClick={() => void close(d.id)}>
                 ×
               </button>
             </li>
@@ -467,9 +552,10 @@ export function App(): React.JSX.Element {
             ) : !active ? (
               <Welcome onOpen={() => void openDialog()} />
             ) : tab === 'data' ? (
-              <DataView dataset={active} />
+              <DataView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} />
             ) : tab === 'profile' ? (
               <ProfileView
+                key={`${active.id}:${revisions[active.id] ?? 0}`}
                 dataset={active}
                 onExplore={(c) => {
                   setSpec({
@@ -484,13 +570,14 @@ export function App(): React.JSX.Element {
               <ExploreView
                 dataset={active}
                 spec={specs[active.id]}
+                removed={removed[active.id]}
                 setSpec={setSpec}
                 onPin={pin}
                 calcs={calcs[active.id] ?? []}
                 onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
               />
             ) : (
-              <InsightsView dataset={active} onOpen={openInsight} />
+              <InsightsView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} onOpen={openInsight} />
             )}
           </ErrorBoundary>
         </div>

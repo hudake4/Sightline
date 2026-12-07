@@ -154,6 +154,38 @@ export async function setCalculatedFields(id: string, fields: CalcField[]): Prom
   return { ok: true, dataset: info(ds) }
 }
 
+/** The definitions of a dataset's calculated fields in dependency order, as last applied (the code columns are not included). */
+export function calculatedFieldsOf(ds: Dataset): CalcField[] {
+  return (states.get(ds)?.fields ?? []).map(({ name, expression }) => ({ name, expression }))
+}
+
+/**
+ * Applies calculated fields to a dataset whose data was just replaced (Refresh), the forgiving way: a field that no longer
+ * works on the new data (an input column is gone, a conversion fails, its name is now taken by a column of the file) is
+ * skipped and reported, and the others still apply. Later fields that read a skipped one fail with it. Unlike
+ * setCalculatedFields, which refuses the whole list on the first bad definition.
+ */
+export async function restoreCalculatedFields(ds: Dataset, fields: CalcField[]): Promise<{ applied: CalcField[]; failures: { name: string; error: string }[] }> {
+  const st = state(ds)
+  const compiled: Compiled[] = []
+  const failures: { name: string; error: string }[] = []
+  for (const raw of fields.slice(0, MAX_FIELDS)) {
+    const label = typeof raw?.name === 'string' ? raw.name : ''
+    try {
+      const f = plain(raw)
+      const available = [...fixedNames(st), ...compiled.map((c) => c.name)]
+      const name = checkName(f.name, available)
+      const { sql } = compile(f.expression, available)
+      await evaluate(sql, layers(st.base, [...st.coded, ...compiled]))
+      compiled.push({ name, expression: f.expression, sql })
+    } catch (e) {
+      failures.push({ name: label, error: friendly(e) })
+    }
+  }
+  if (compiled.length > 0) await rebuild(ds, st, compiled)
+  return { applied: compiled.map(({ name, expression }) => ({ name, expression })), failures }
+}
+
 /** Points the dataset at a view of its table with the code layers and then `fields`, and refreshes its columns. */
 async function rebuild(ds: Dataset, st: State, fields: Compiled[]): Promise<void> {
   const view = `${st.base}_calc`

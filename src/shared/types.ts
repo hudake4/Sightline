@@ -1,4 +1,5 @@
 import type { ImportEvent } from './import'
+import type { ColumnChanges } from './refresh'
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
 import type { UpdateState } from './updateState'
 
@@ -314,6 +315,15 @@ export type CalcCheck =
 
 export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error: string; field: string }
 
+/**
+ * How a Refresh ended (#50). On success the dataset keeps its id; `dataset` is the new data with the calculated fields
+ * that still work applied, and `calcFields` are exactly those (the rest are in `calcFailures`, with why). Otherwise nothing
+ * changed: the old data is still loaded.
+ */
+export type RefreshResult =
+  | { ok: true; dataset: DatasetInfo; changes: ColumnChanges; calcFields: CalcField[]; calcFailures: { name: string; error: string }[] }
+  | { ok: false; canceled: boolean; error: string }
+
 /** File formats of the data exports. */
 export type ExportFormat = 'csv' | 'xlsx'
 
@@ -406,5 +416,10 @@ export interface SightlineApi {
   onImportProgress(listener: (event: ImportEvent) => void): () => void
   /** Cancels the operation named by ImportEvent.op: the running import is interrupted and the rest of its files are skipped. */
   cancelImport(op: string): void
+  /**
+   * Re-reads the dataset's file (same sheet and header row) into the same id, keeping its calculated fields where they still
+   * work. Reports progress and can be cancelled like any import; a failure or cancel leaves the old data loaded.
+   */
+  refreshDataset(datasetId: string): Promise<RefreshResult>
 }
 

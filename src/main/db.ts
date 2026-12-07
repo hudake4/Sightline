@@ -123,6 +123,9 @@ export function kindOf(type: string): ColumnKind {
  *  - `origin`      What the dataset is *called* and where it *came from*, when that differs from the file being read,
  *                  e.g. a download in a temp folder whose origin is a URL. Becomes `name`/`path` of the DatasetInfo.
  *  - `format`      File extension to treat `path` as (".csv", ".parquet" ...), for temp files without a useful name.
+ *  - `prepare`     Called with the finished dataset right before it is registered (and the one it replaces is dropped), so
+ *                  Refresh can re-apply calculated fields and keep the name without a moment where the id answers with a
+ *                  half-restored dataset. If it throws, or the import is cancelled meanwhile, nothing is registered.
  *
  * `sheet` picks the worksheet (and header row) of an Excel workbook; without it the first sheet with data is read.
  * Excel is written out as CSV by exceljs first, a step DuckDB cannot interrupt: cancelling then takes effect when that
@@ -134,6 +137,7 @@ export interface ImportOptions {
   replaceId?: string
   origin?: { path?: string; name?: string }
   format?: string
+  prepare?: (ds: Dataset) => Promise<void>
 }
 
 const PROGRESS_POLL_MS = 250
@@ -301,6 +305,18 @@ export async function importFile(path: string, sheet?: SheetChoice, opts: Import
   }
   // Complete: register it, then retire the dataset it replaces (if any).
   const ds = first.ds
+  if (opts.prepare) {
+    try {
+      await opts.prepare(ds)
+    } catch (e) {
+      await dropStaged()
+      throw e
+    }
+    if (signal?.aborted) {
+      await dropStaged()
+      throw new ImportCanceledError()
+    }
+  }
   datasets.set(id, ds)
   if (replacing) await dropTables(replacing).catch(() => undefined)
   const { table: _t, base: _b, profile: _p, ...info } = ds

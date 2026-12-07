@@ -44,6 +44,16 @@ The "What drives it?" panel in Explore ranks each category field by the share of
 
 Formats: CSV, TSV, TXT, Excel (`.xlsx`, `.xlsm`), Parquet, JSON / JSONL.
 
+### Refreshing a dataset from disk
+
+When a file changed, the **↻** button next to a dataset's **×** in the sidebar (labelled "Refresh *name* from disk") reads it again. The dataset keeps its identity, so the open tab, the Explore chart, filters, calculated fields, the dashboard (pins, layout, dashboard filters) and the workspace's saved state stay as they were. Excel files are re-read from the same worksheet and header row they were opened with. Refresh is not automatic: there is no file watcher.
+
+- **One notice** says what happened: the row counts, columns added, removed or retyped, calculated fields that no longer work (with the reason), the charts that used removed columns, dashboard filters that are now ignored, and joined datasets that are now out of date.
+- **Removed columns stay visible.** A chart that used a column the file no longer has is drawn from what is left (a missing measure becomes a row count) and says which columns it lost, in Explore and on each dashboard card. The pin itself is not changed, so the chart comes back if the column returns in a later refresh.
+- **Calculated fields** are applied again one by one: one whose input column vanished is reported and dropped, the others keep working. Text-as-number codes are derived from the new data.
+- **Failures are harmless.** A missing or unreadable file, a sheet that is gone, or **Cancel** leaves the old data exactly as it was and shows one readable message. Refresh uses the same progress panel and Cancel as opening a file.
+- **Not everything can be refreshed.** A joined dataset is a snapshot and has no button (refresh the files it was built from, then create the join again); neither does a dataset that did not come from a file on this computer.
+
 ### Workspaces
 
 The sidebar's **Open**, **Save** and **Save as…** (Ctrl+Shift+O, Ctrl+S, Ctrl+Shift+S) store the session in a `.sightline` file: the open datasets, each one's chart and filters, calculated fields, joins, the dashboard (charts, text blocks and their layout) and the active tab. A `.sightline` file passed on the command line opens directly (the installer does not register the `.sightline` extension).
@@ -80,7 +90,7 @@ Text columns can't go where a number is needed (a scatter axis, an average, a co
 
 With two datasets loaded, **Join datasets…** in the sidebar combines them on one or more key columns (inner, left, right or full). The dialog previews the result and shows how many rows matched and how many exist on only one side. It warns when duplicate keys would inflate the row count and when columns are renamed (a column on both sides gets the dataset name as a suffix), and it refuses key columns of different types or a join with no matching rows instead of casting silently. The result is a new dataset that works in every tab.
 
-A joined dataset is a snapshot taken when it was created, and an existing join cannot be edited (create a new one). It is saved in a workspace as its definition, never as rows, and rebuilt from the files when the workspace opens; if a file it reads is not open, the join stays in the workspace under **Not loaded** and the dashboard offers **Re-create join**. A join is capped at 50 million rows.
+A joined dataset is a snapshot taken when it was created, and an existing join cannot be edited (create a new one). Refreshing one of its input files does not rebuild it: the notice lists joins that are now out of date, and you create the join again. It is saved in a workspace as its definition, never as rows, and rebuilt from the files when the workspace opens; if a file it reads is not open, the join stays in the workspace under **Not loaded** and the dashboard offers **Re-create join**. A join is capped at 50 million rows.
 
 ### Dashboard
 
@@ -164,6 +174,8 @@ node --experimental-strip-types scripts/test-map.mts           # map: geo detect
 node --experimental-strip-types scripts/test-query-cancel.mts  # stale chart queries are interrupted, not queued (builds a table of up to 60M rows)
 node --experimental-strip-types scripts/test-import-cancel.mts  # import progress and Cancel on a generated 6M-row CSV and an 18M-row Parquet file (SIGHTLINE_TEST_ROWS=n to resize): no leftovers, concurrent imports, Excel, workspace restore
 node --experimental-strip-types scripts/test-import-progress.mts  # the renderer's progress helper (percent, label, indeterminate)
+node --experimental-strip-types scripts/test-refresh-helpers.mts  # Refresh: column diff, what to re-read, chart specs fitted to new columns, the notice text
+node --experimental-strip-types scripts/test-refresh.mts       # Refresh on real DuckDB: same id, calculated fields, codes, missing or unreadable file, Excel sheet and header row, cancel, a chart reading the old table
 node --experimental-strip-types scripts/test-export.mts        # CSV / xlsx export: quoting, filters, formula injection, round trips, Excel's row limit (EXPORT_BIG=1 adds a 1.1M-row run)
 node --experimental-strip-types scripts/test-bar-sort.mts      # bar chart sort: order and top-N in the query, drawing order, Table view / export order, workspace round trip
 node --experimental-strip-types scripts/test-updater.mts       # auto-update flow: a real electron-updater against a local feed (available, downloaded, error, portable, one check per launch)
@@ -190,6 +202,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `capture-update.cjs <data> <out>` | The "update ready" prompt (installed build) and the release-page link (portable build) in light and dark, with the keyboard and dismissal checked. Plays the main process, so no release is needed. |
 | `capture-import-cancel.cjs <data> <out> [light or dark]` | Opens a generated 14M-row CSV, checks and photographs the progress panel (progressbar role, status region, focus on Cancel), cancels it, checks that no dataset is left and focus returns to Open data, then opens `<data>` to show the app still works. Exit code 1 on a failure. Uses its own profile. |
+| `capture-refresh.cjs <data> <out> [light or dark]` | Restores a session (calculated fields, five pins, a dashboard filter), then edits a copy of `<data>` and refreshes it by keyboard: rows added, columns removed / added / retyped, a large file with Cancel, a deleted file. Checks the notice, the per-card notes, that the tab, dashboard layout and workspace state survive; saves screenshots. Exit code 1 on a failure. Uses its own profile. |
 | `smoke-packaged.mjs [exe] [out] [files...]` | Launches a packaged exe with a data file and checks that it loads, profiles and draws a chart. Windows only. |
 | `smoke-update-packaged.mjs [exe] [out]` | Launches a packaged exe against a local update feed and checks that it finds, downloads and offers the update (installed variant), or only links to the release page (portable variant), and that an empty or broken feed is silent. Never installs. Windows only. |
 
@@ -234,7 +247,8 @@ To rehearse without touching the real repository, change `build.publish.owner` /
 
 - Shared dashboard filters are remembered in the app's local storage, not in the workspace file.
 - Excel exports stop at Excel's 1,048,576-row sheet limit (CSV has no limit), and an exported chart result is what the chart returns (top categories, sampled points), not the underlying rows; use *Data rows* for those.
-- Calculated fields are row-level only (see above), and a join cannot be edited after it is created.
+- Calculated fields are row-level only (see above), and a join cannot be edited after it is created. A join is a snapshot: refreshing its input files does not rebuild it, and a joined dataset has no Refresh button.
+- Refresh re-reads the file in place; it does not watch it for changes, and it cannot refresh a dataset that did not come from a file on this computer.
 - Only chart and drivers queries are cancelled when superseded, and imports can be cancelled by the user. A running Insights analysis or profile still runs to the end, and anything on the shared connection waits for it.
 - Cancelling an import frees the app at once, but DuckDB cannot interrupt CSV type detection (it reads the whole file first), so it keeps scanning in the background until that step ends (about as long as that part of the import would have taken: seconds for a few hundred MB) and then discards the result; quitting during that window can end the process with a native crash code instead of a clean exit. The CSV step shows no percentage for the same reason. An Excel workbook is first converted to CSV by a step that cannot be interrupted either; a cancel is honoured when it ends.
 - The Windows builds are unsigned (so automatic updates are not signature-checked, see Packaging), and the portable exe registers no file associations and cannot update itself. Each "Open with" starts a new window.

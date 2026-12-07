@@ -48,7 +48,8 @@ const api: SightlineApi = {
   installUpdate: () => ipcRenderer.invoke('update-install'),
   openReleasePage: () => ipcRenderer.invoke('update-open-release'),
   onImportProgress: subscribe('import-progress'),
-  cancelImport: (op) => ipcRenderer.send('cancel-import', op)
+  cancelImport: (op) => ipcRenderer.send('cancel-import', op),
+  refreshDataset: (id) => ipcRenderer.invoke('refresh-dataset', id)
 }
 
 contextBridge.exposeInMainWorld('sightline', api)
