@@ -218,7 +218,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
       setError(`This chart couldn’t be drawn: ${cleanError(e)}`)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
+  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
   const shown = resultKey.current === key ? result : null

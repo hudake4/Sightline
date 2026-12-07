@@ -36,7 +36,7 @@ If the app exits immediately with `Cannot read properties of undefined (reading 
 | --- | --- |
 | Data | The whole dataset, 100 rows per page: click a column header to sort (ascending, descending, off; empty values always last), search every column at once (ignores case), page with Previous / Next or jump to a page, drag a header edge to resize a column |
 | Profile | Per-column type, missing values, distinct counts, distribution, quartiles, outliers, top values; duplicate rows |
-| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, bubble (third numeric field sets point size, with an opacity slider), histogram, density (smoothed distribution, optionally split by a field), pie, heatmap, waterfall, funnel, calendar heatmap (daily, one calendar per year); aggregation, date grouping, filters; click a mark to drill in; Chart / Table view; PNG, CSV and Excel export; calculated fields |
+| Explore | Drag fields to X / Y / Color shelves; bar, line, area, scatter, bubble (third numeric field sets point size, with an opacity slider), histogram, density (smoothed distribution, optionally split by a field), pie, heatmap, waterfall, funnel, calendar heatmap (daily, one calendar per year); aggregation, date grouping, filters; sort a bar chart's categories by value (high to low or low to high) or by name (A to Z), saved with the chart, and the top-N is taken in that order (so low to high shows the smallest N); click a mark to drill in; Chart / Table view; PNG, CSV and Excel export; calculated fields |
 | Insights | Automatic findings, each with the numbers behind it, examples and what to do next: duplicates, missing data (and where it clusters), numbers or dates stored as text, placeholder text, inconsistent spellings, outliers and skew, statistically tested correlations, differences between groups, trends and gaps over time. Filter by importance or type; checks that fail are reported instead of hiding the rest; export the list to CSV |
 | Dashboard | Pin charts, arrange and resize them, add headings and notes, filter them together, export to PDF |
 
@@ -144,6 +144,7 @@ node --experimental-strip-types scripts/test-ohlc-multi.mts    # candlestick, pa
 node --experimental-strip-types scripts/test-map.mts           # map: geo detection, region matching, queries, options
 node --experimental-strip-types scripts/test-query-cancel.mts  # stale chart queries are interrupted, not queued (builds a table of up to 60M rows)
 node --experimental-strip-types scripts/test-export.mts        # CSV / xlsx export: quoting, filters, formula injection, round trips, Excel's row limit (EXPORT_BIG=1 adds a 1.1M-row run)
+node --experimental-strip-types scripts/test-bar-sort.mts      # bar chart sort: order and top-N in the query, drawing order, Table view / export order, workspace round trip
 ```
 
 `npm test` runs all of them (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure and exits non-zero if any failed. Pass substrings to run a subset: `npm test -- calc join`. CI runs it on every pull request.

@@ -25,6 +25,7 @@ import type {
   TimeBin
 } from '../shared/types'
 import { encodeText } from './calcFields.ts'
+import { isBarSort, sortApplies } from '../shared/barSort.ts'
 import { latestYears } from '../shared/calendar.ts'
 import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
@@ -525,14 +526,20 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
 
   // Aggregated charts: bar, line, area, pie, heatmap.
   const xe =xCol ? dimExpr(xCol, spec.timeBin) : lit('All')
-  const ordered = !xCol || xCol.kind !== 'text' && xCol.kind !== 'boolean'
+  // A bar chart's categories can be sorted by the user: the sort then picks the top-N as well as the order.
+  const sort = sortApplies(spec.chart, spec.x, xCol) && isBarSort(spec.sort) ? spec.sort : undefined
+  const ordered = !xCol || (xCol.kind !== 'text' && xCol.kind !== 'boolean' && !sort)
   const isHeat = spec.chart === 'heatmap'
   if (isHeat && (!xCol || !cCol)) throw new Error('A heatmap needs an X field and a Color field')
   const ce = cCol ? await colorExpr(ds, cCol, filters, yAgg, !isHeat) : undefined
 
+  // Category order for a sort, as ORDER BY terms over the grouped category (`xe`) and its measure (`yAgg`).
+  // Value sorts break ties by name; names compare case-insensitively, then by exact text, so the order is stable.
+  const byCategory = sort === 'alpha' ? `lower(${xe}), ${xe}` : `${yAgg} ${sort === 'value-asc' ? 'ASC' : 'DESC'} NULLS LAST, ${xe}`
+
   // With a color split, keep only the top X categories overall so each series stays comparable.
   let w = filters
-  if (xCol && cCol && !ordered) {
+  if (xCol && cCol && !ordered && !sort) {
     w = and(
       filters,
       `${xe} IN (SELECT ${xe} FROM ${ds.table} ${filters} GROUP BY 1 ORDER BY ${yAgg} DESC, 1 LIMIT ${limit})`
@@ -541,12 +548,18 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
   // Position of the measure in the select list: x, [c], y
   const group = ce ? '1, 2' : '1'
   // Code labels sort by their code (Low, Medium, High), not alphabetically.
-  const rank = xCol?.coded ? `min(CAST(${ident(xCol.name)} AS INTEGER))` : null
-  const order = rank ? (ce ? `${rank}, 2` : rank) : ordered || ce ? group : '2 DESC, 1'
+  const rank = xCol?.coded && !sort ? `min(CAST(${ident(xCol.name)} AS INTEGER))` : null
+  const order = rank ? (ce ? `${rank}, 2` : rank) : sort ? byCategory : ordered || ce ? group : '2 DESC, 1'
   const cap = ce ? 2000 : ordered ? 500 : limit
+  const grouped = `SELECT ${xe} x, ${ce ? `${ce} c,` : ''} ${yAgg} y FROM ${ds.table} ${w} GROUP BY ${group}`
+  // A sorted color split ranks whole categories (the sort over their overall measure), keeps the first `limit` of them,
+  // and lists each category's series together, in that rank order.
   const rows = await run(
-    `SELECT ${xe} x, ${ce ? `${ce} c,` : ''} ${yAgg} y FROM ${ds.table} ${w}
-     GROUP BY ${group} ORDER BY ${order} LIMIT ${cap + 1}`
+    sort && ce
+      ? `SELECT g.x, g.c, g.y FROM (${grouped}) g
+         JOIN (SELECT cat, pos FROM (SELECT ${xe} cat, row_number() OVER (ORDER BY ${byCategory}) pos FROM ${ds.table} ${filters} GROUP BY 1) WHERE pos <= ${limit}) r ON g.x = r.cat
+         ORDER BY r.pos, g.c LIMIT ${cap + 1}`
+      : `${grouped} ORDER BY ${order} LIMIT ${cap + 1}`
   )
   let cut = rows.length > cap
   if (ce && xCol && !ordered) {

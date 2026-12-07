@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { BAR_SORT_LABEL, BAR_SORTS, fitSort, sortApplies } from '../../../shared/barSort.ts'
 import { codeOf } from '../../../shared/codes'
-import type { Agg, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, ExportFormat, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
+import type { Agg, BarSort, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, ExportFormat, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
 import { CHART_DEFS, chartDef, EXTENDED_CHART_TYPES, hasColorWell, isExtendedChart, type WellDef } from '../../../shared/charts/index.ts'
 import { fitWells, wellColumns, wellFields, withWell } from '../../../shared/charts/wells.ts'
 import { mapDefaults } from '../../../shared/charts/map.ts'
@@ -72,7 +73,7 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   const coded = (n?: string): boolean => !!ds.columns.find((c) => c.name === n)?.coded
   // Extended chart types are fitted from their well definitions.
   const def = chartDef(spec.chart)
-  if (def) return fitWells(spec, def, ds.columns)
+  if (def) return fitSort(fitWells(spec, def, ds.columns), undefined)
   const next = { ...spec }
   if (next.chart === 'scatter') {
     if (kind(next.x) !== 'numeric') next.x = undefined
@@ -95,7 +96,8 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
     next.color = undefined
   }
   if (kind(next.y) !== 'numeric' && next.agg !== 'count' && next.agg !== 'countd') next.y = undefined
-  return next
+  // Only a bar chart of categories can be sorted; any other chart or X field drops the choice.
+  return fitSort(next, ds.columns.find((c) => c.name === next.x))
 }
 
 /** Choosing the calendar picks the first date field for X when the current one is not a date. */
@@ -124,6 +126,9 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
   const showAgg = def ? !!def.agg : !['scatter', 'bubble', 'histogram', 'density'].includes(spec.chart)
   // A calendar is always daily, so it has no time bin to choose.
   const showBin = xCol?.kind === 'temporal' && (def ? !!def.timeBin : showAgg && spec.chart !== 'calendar')
+  // Bars of categories can be put in order of value or name; the query picks the top-N by the same order.
+  const showSort = !def && sortApplies(spec.chart, spec.x, xCol)
+  const cutWord = spec.sort === 'value-asc' ? 'lowest' : spec.sort === 'alpha' ? 'first' : 'top'
   const labels = isExtendedChart(spec.chart) ? null : SHELF_LABELS[spec.chart]
   // Choosing a measure switches Count to Sum, and clearing it goes back to Count (as on the legacy Y shelf).
   const setY = (y?: string): void => update({ y, agg: y ? (spec.agg === 'count' ? 'sum' : spec.agg) : 'count' })
@@ -297,6 +302,18 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
               </select>
             </label>
           )}
+          {showSort && (
+            <label className="field-label compact">
+              Sort categories
+              <select value={spec.sort ?? 'value-desc'} onChange={(e) => update({ sort: e.target.value === 'value-desc' ? undefined : (e.target.value as BarSort) })}>
+                {BAR_SORTS.map((s) => (
+                  <option key={s} value={s}>
+                    {BAR_SORT_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {showBin && (
             <label className="field-label compact">
               Group dates by
@@ -320,7 +337,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             {result && (
               <span className="muted small-text" aria-live="polite">
                 {result.matched.toLocaleString()} of {dataset.rowCount.toLocaleString()} rows
-                {result.truncated && (def ? (def.truncatedNote ?? ' · some data not shown') : spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'calendar' ? ` · latest ${CALENDAR_MAX_YEARS} years shown` : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · top ${spec.limit} shown`)}
+                {result.truncated && (def ? (def.truncatedNote ?? ' · some data not shown') : spec.chart === 'scatter' || spec.chart === 'bubble' ? ' · sampled 5,000 points' : spec.chart === 'calendar' ? ` · latest ${CALENDAR_MAX_YEARS} years shown` : spec.chart === 'waterfall' || spec.chart === 'funnel' ? (xCol?.kind === 'text' || xCol?.kind === 'boolean' ? ` · top ${spec.limit} shown, the rest grouped as Other` : ' · first 500 shown') : ` · ${cutWord} ${spec.limit} shown`)}
               </span>
             )}
             <div className="segmented" role="group" aria-label="View">
