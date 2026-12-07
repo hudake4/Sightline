@@ -140,7 +140,7 @@ export function OpenUrlDialog({ onClose, onOpened, blocked = false, onWorking }:
         />
         <p id={hintId} className="muted small-text">
           Only https:// addresses on the public internet work, and the file must be public: Sightline sends no cookies or passwords. Addresses on this
-          computer or a private network (localhost, 127.x, 10.x, 172.16-31.x, 192.168.x, 169.254.x, internal names) are refused, also when a name points there. Up to
+          computer or a private network (localhost, 127.x, 10.x, 172.16-31.x, 192.168.x, 169.254.x, internal names) are refused, also when a name points there. Up to{' '}
           {formatBytes(MAX_DOWNLOAD_BYTES)}; a server that does not answer for {DOWNLOAD_TIMEOUT_MS / 1000} seconds is given up on.
         </p>
         <p className="url-note small-text">
