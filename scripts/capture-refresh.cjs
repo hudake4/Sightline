@@ -91,9 +91,13 @@ app.whenReady().then(async () => {
     console.log('timed out waiting for', what)
     return false
   }
-  const clickText = (text) => js(`(() => { const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  // Exact label, or (for tabs) the label followed by a count badge such as "Dashboard 5".
+  const clickText = (text) =>
+    js(`(() => { const t = ${JSON.stringify(text)}; const all = [...document.querySelectorAll('button')]; const b = all.find((b) => b.textContent.trim() === t) ?? all.find((b) => b.getAttribute('role') === 'tab' && b.textContent.trim().startsWith(t)); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  // A real key press: Chromium turns Enter on a focused button into a click only when the char event follows the keyDown.
   const key = async (keyCode) => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+    if (keyCode === 'Enter') win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' })
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode })
     await sleep(80)
   }
@@ -288,4 +292,7 @@ app.whenReady().then(async () => {
   await sleep(Number(process.env.SIGHTLINE_CAPTURE_EXIT_WAIT) || 9000)
   console.log(failures.length ? `${failures.length} check(s) failed` : 'all checks passed')
   app.exit(failures.length ? 1 : 0)
+}).catch((e) => {
+  console.log('FAIL the capture script stopped:', e)
+  app.exit(1)
 })
