@@ -4,8 +4,10 @@
 // Compatibility rules:
 // - `version` only changes for breaking changes. New features add optional fields instead; every object keeps the
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
-// - A dataset `source` is a discriminated union on `kind`. Today only `file` is loaded; a later join or calculated
-//   dataset adds a new kind and older builds keep it (as an unresolved dataset) instead of rejecting the file.
+// - A dataset `source` is a discriminated union on `kind`. `file`, `join` and `url` are loaded; a later kind is kept by
+//   older builds (as an unresolved dataset) instead of rejecting the file. `url` was added without a version bump this
+//   way: a build that predates it lists the dataset under "Not loaded" ("Needs a newer version of Sightline") and
+//   writes the entry back unchanged.
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
 import { JOIN_TYPES } from './join'
@@ -20,6 +22,13 @@ type Extra = { [key: string]: unknown }
 export type DatasetSource = { kind: string } & Extra
 /** A data file. `path` is relative to the workspace file when saved on disk; absolute while the app holds it. */
 export type FileSource = { kind: 'file'; path: string; absolutePath?: string; sheet?: string } & Extra
+
+/**
+ * A file at a web address (Open from URL, #49). `url` is stored exactly as the user entered it (trimmed): never made
+ * relative or absolute, and it is the dataset's `path` while the app holds it, so pins and shared filters follow it
+ * like a file path. Anything in it, including a token in the query string, is saved in the workspace file.
+ */
+export type UrlSource = { kind: 'url'; url: string } & Extra
 
 export type SavedSpec = Omit<ChartSpec, 'datasetId'>
 
@@ -117,6 +126,10 @@ const isString = (v: unknown): v is string => typeof v === 'string' && v.length 
 
 export function isFileSource(source: DatasetSource): source is FileSource {
   return source.kind === 'file' && isString(source.path)
+}
+
+export function isUrlSource(source: DatasetSource): source is UrlSource {
+  return source.kind === 'url' && isString(source.url)
 }
 
 /**
@@ -256,6 +269,10 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
     }
     if (d.source.kind === 'file' && !isString(d.source.path)) {
       warnings.push(`Skipped dataset "${d.id}": its file path is missing.`)
+      continue
+    }
+    if (d.source.kind === 'url' && !isString(d.source.url)) {
+      warnings.push(`Skipped dataset "${d.id}": its web address is missing.`)
       continue
     }
     const entry = { ...d } as WorkspaceDataset

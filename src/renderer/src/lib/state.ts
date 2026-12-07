@@ -1,3 +1,4 @@
+import { isUrlRef, urlDisplayName } from '../../../shared/importUrl.ts'
 import type { ChartSpec, DatasetInfo } from '../../../shared/types'
 import type { CardLayout, TextBlock } from './dashLayout.ts'
 
@@ -17,7 +18,11 @@ export interface Pin {
   layout?: CardLayout
 }
 
-/** Whether a pin belongs to a dataset: same file, and the same sheet for Excel (old pins match the first sheet). */
+/**
+ * Whether a pin belongs to a dataset: same file, and the same sheet for Excel (old pins match the first sheet). A dataset
+ * opened from a web address has the address as its `path` (compared exactly, query string included), so its pins match
+ * the same way.
+ */
 export function pinMatches(pin: Pick<Pin, 'path' | 'sheet'>, ds: Pick<DatasetInfo, 'path' | 'sheet' | 'sheetIndex'>): boolean {
   if (pin.path !== ds.path) return false
   if (pin.sheet === undefined) return ds.sheet === undefined || ds.sheetIndex === 0
@@ -26,7 +31,7 @@ export function pinMatches(pin: Pick<Pin, 'path' | 'sheet'>, ds: Pick<DatasetInf
 
 /** Human label for what a pin needs opened, e.g. `book.xlsx / Q1`. */
 export function pinSource(pin: Pick<Pin, 'path' | 'sheet'>): string {
-  const file = pin.path.split(/[\\/]/).pop() ?? pin.path
+  const file = isUrlRef(pin.path) ? urlDisplayName(pin.path) : (pin.path.split(/[\\/]/).pop() ?? pin.path)
   return pin.sheet === undefined ? file : `${file} / ${pin.sheet}`
 }
 

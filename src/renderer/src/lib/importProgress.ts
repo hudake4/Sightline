@@ -1,4 +1,5 @@
 import type { ImportEvent } from '../../../shared/import.ts'
+import { formatBytes } from '../../../shared/importUrl.ts'
 
 // Pure helpers behind the import progress panel (ImportProgress.tsx), kept free of React so Node tests can run them.
 
@@ -34,6 +35,7 @@ export function foldImportEvent(prev: ImportEvent | null, next: ImportEvent): Im
 }
 
 const PHASE: Record<ImportEvent['phase'], string> = {
+  downloading: 'Downloading',
   preparing: 'Reading the workbook',
   reading: 'Loading the file',
   finishing: 'Finishing up'
@@ -51,6 +53,11 @@ export function describeImport(e: ImportEvent | null, canceling: boolean): Impor
   if (canceling) {
     detail = 'Canceling… the file is released as soon as the database stops reading it'
     spoken = `Canceling the import of ${e.file}`
+  } else if (e.phase === 'downloading') {
+    // Bytes are always known; a percentage only when the server announced the size. Otherwise the bar is indeterminate.
+    const got = formatBytes(e.bytes ?? 0)
+    detail = `Downloading… ${e.totalBytes ? `${got} of ${formatBytes(e.totalBytes)}` : got}${percent === null ? '' : ` · ${percent}%`} · ${elapsed}`
+    spoken = `Downloading ${e.file}`
   } else if (percent === null) {
     // Nothing from DuckDB: say so honestly instead of inventing a percentage.
     detail = e.phase === 'reading' ? `${PHASE.reading}, detecting column types… ${elapsed}` : `${PHASE[e.phase]}… ${elapsed}`

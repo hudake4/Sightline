@@ -1,5 +1,5 @@
 import { sourceLabel } from '../../../shared/join'
-import { isFileSource } from '../../../shared/workspace'
+import { isFileSource, isUrlSource } from '../../../shared/workspace'
 import { refOf, type Unresolved } from '../lib/workspaceState'
 
 interface BarProps {
@@ -38,11 +38,13 @@ interface MissingProps {
   items: Unresolved[]
   busy: boolean
   onLocate: (u: Unresolved) => void
+  /** For a web address that could not be downloaded. */
+  onRetry: (u: Unresolved) => void
   onDismiss: (u: Unresolved) => void
 }
 
 /** Datasets the workspace refers to that could not be loaded. Skipping them leaves the rest of the workspace usable. */
-export function MissingFiles({ items, busy, onLocate, onDismiss }: MissingProps): React.JSX.Element | null {
+export function MissingFiles({ items, busy, onLocate, onRetry, onDismiss }: MissingProps): React.JSX.Element | null {
   const shown = items.filter((u) => !u.skipped)
   if (shown.length === 0) return null
   return (
@@ -54,6 +56,8 @@ export function MissingFiles({ items, busy, onLocate, onDismiss }: MissingProps)
           const label = sourceLabel(ref) || ref
           // A join is rebuilt from the files it reads (open them, then use Re-create join); there is nothing to browse for.
           const canLocate = u.status !== 'unsupported' && isFileSource(u.entry.source)
+          // A web address has no file to browse for: it can only be downloaded again.
+          const canRetry = u.status !== 'unsupported' && isUrlSource(u.entry.source)
           return (
             <li key={u.entry.id}>
               <div className="ds-name" title={ref}>
@@ -64,6 +68,11 @@ export function MissingFiles({ items, busy, onLocate, onDismiss }: MissingProps)
                 {canLocate && (
                   <button className="btn small" onClick={() => onLocate(u)} disabled={busy}>
                     Locate…
+                  </button>
+                )}
+                {canRetry && (
+                  <button className="btn small" onClick={() => onRetry(u)} disabled={busy}>
+                    Try again
                   </button>
                 )}
                 <button className="btn small ghost" onClick={() => onDismiss(u)} title="Leave it out for now; it stays in the workspace">

@@ -1,3 +1,4 @@
+import { isUrlRef, urlDisplayName } from './importUrl.ts'
 import type { DatasetInfo, JoinDef, JoinType } from './types'
 
 export const JOIN_TYPES: JoinType[] = ['inner', 'left', 'right', 'full']
@@ -45,6 +46,8 @@ export function joinName(def: JoinDef, leftName: string, rightName: string): str
 export function sourceLabel(key: string): string {
   const def = parseJoinKey(key)
   if (!def) {
+    // A web address (#49) is a source key as it is; its `#` is a fragment, not a worksheet.
+    if (isUrlRef(key)) return urlDisplayName(key)
     // `file.xlsx#Sheet`: Excel sheet names cannot contain path separators, so a `#` followed by none marks the sheet.
     const hash = key.lastIndexOf('#')
     const sheet = hash > 0 && !/[\\/]/.test(key.slice(hash + 1)) ? key.slice(hash + 1) : null

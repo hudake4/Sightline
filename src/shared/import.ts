@@ -3,6 +3,8 @@
 
 /** Which part of an import is running. Only `reading` (DuckDB loading the file) can report a fraction. */
 export type ImportPhase =
+  /** Open from URL (#49): the file is being fetched from the web, before DuckDB reads it. Reports bytes. */
+  | 'downloading'
   /** A non-DuckDB step before reading: an Excel sheet is written out as a CSV. Cannot be interrupted, only skipped. */
   | 'preparing'
   /** DuckDB loads the file into a table. Percent is reported only where DuckDB can tell (e.g. Parquet), see below. */
@@ -24,6 +26,9 @@ export interface ImportProgress {
   /** Rows DuckDB has processed so far, when it reports them. */
   rows: number | null
   elapsedMs: number
+  /** Only while `downloading`: bytes received so far, and the size the server announced (null: unknown, so no fraction). */
+  bytes?: number
+  totalBytes?: number | null
 }
 
 /**

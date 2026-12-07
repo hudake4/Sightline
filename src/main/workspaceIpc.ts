@@ -2,9 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { beginImport } from './importIpc'
+import { openUrlDataset } from './openUrl'
+import { urlPolicy } from './openUrlIpc'
 import { loadEntries, loadWorkspaceFile, saveSessionFile, saveWorkspaceFile } from './workspaceFile'
 import {
   isFileSource,
+  isUrlSource,
   validateWorkspace,
   WORKSPACE_EXT,
   type OpenedWorkspace,
@@ -39,9 +42,16 @@ async function openWorkspace(file: string, sender: Electron.WebContents, restore
     delete workspace['session']
   }
   // Loading the files is an import operation: progress goes to the window, Cancel skips the files not loaded yet.
-  const op = beginImport(sender, workspace.datasets.filter((d) => isFileSource(d.source)).length)
+  // A web address is downloaded again each time (Open from URL, #49), under the same operation.
+  const op = beginImport(sender, workspace.datasets.filter((d) => isFileSource(d.source) || isUrlSource(d.source)).length)
   try {
-    return { file: linked, restored, workspace, entries: await loadEntries(workspace, found, (path, sheet) => op.importFile(path, sheet)), warnings }
+    const entries = await loadEntries(
+      workspace,
+      found,
+      (path, sheet) => op.importFile(path, sheet),
+      (url) => openUrlDataset(url, { ...urlPolicy(), run: op })
+    )
+    return { file: linked, restored, workspace, entries, warnings }
   } finally {
     op.end()
   }

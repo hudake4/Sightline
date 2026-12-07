@@ -2,9 +2,11 @@
 // localStorage helpers at the bottom) so the round trip can be checked without a UI.
 import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
 import { joinKey } from '../../../shared/join'
+import { isUrlRef } from '../../../shared/importUrl.ts'
 import {
   isFileSource,
   isTextItem,
+  isUrlSource,
   joinDefOf,
   joinSourceOf,
   reconcileSpec,
@@ -50,9 +52,10 @@ export interface SessionState {
 
 type DefaultSpec = (ds: DatasetInfo) => ChartSpec
 
-/** Pins and sidebar entries refer to a dataset by this: the file path, or the entry id for non-file sources. */
+/** Pins and sidebar entries refer to a dataset by this: the file path, the web address (verbatim), or the entry id for other sources. */
 export function refOf(entry: WorkspaceDataset): string {
   if (isFileSource(entry.source)) return entry.source.path
+  if (isUrlSource(entry.source)) return entry.source.url
   // A joined dataset is known by its definition's key, which is also the `path` of the dataset and of its pins.
   const join = joinDefOf(entry.source)
   return join ? joinKey(join) : entry.id
@@ -60,6 +63,8 @@ export function refOf(entry: WorkspaceDataset): string {
 
 export function samePath(a: string, b: string): boolean {
   if (a === b) return true
+  // Web addresses are case-sensitive and may hold backslashes in a query: only an exact match is the same address.
+  if (isUrlRef(a) || isUrlRef(b)) return false
   const winLike = (p: string): boolean => /^[a-z]:[\\/]/i.test(p) || p.includes('\\')
   if (!winLike(a) && !winLike(b)) return false
   const norm = (p: string): string => p.replace(/\//g, '\\').toLowerCase()
@@ -92,7 +97,10 @@ export function toWorkspace(s: SessionState): Workspace {
   }
 
   for (const ds of s.datasets) {
-    const old = base?.datasets.find((d) => (ds.join ? d.source.kind === 'join' && refOf(d) === ds.path : isFileSource(d.source) && sourceMatches(d.source, ds)))
+    const fromUrl = !ds.join && isUrlRef(ds.path)
+    const old = base?.datasets.find((d) =>
+      ds.join ? d.source.kind === 'join' && refOf(d) === ds.path : fromUrl ? isUrlSource(d.source) && d.source.url === ds.path : isFileSource(d.source) && sourceMatches(d.source, ds)
+    )
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
     const spec = s.specs[ds.id]
@@ -100,7 +108,9 @@ export function toWorkspace(s: SessionState): Workspace {
     // A joined dataset is stored as its definition, never as a file path (its `path` is only a key).
     const source = ds.join
       ? { ...oldSource, ...joinSourceOf(ds.join) }
-      : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}), ...(ds.headerRow !== undefined ? { headerRow: ds.headerRow } : {}) }
+      : fromUrl
+        ? { ...oldSource, kind: 'url', url: ds.path } // the address as it was entered, never made relative or absolute
+        : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}), ...(ds.headerRow !== undefined ? { headerRow: ds.headerRow } : {}) }
     const entry: WorkspaceDataset = { ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) }
     const fields = s.calcs[ds.id]
     if (fields?.length) entry.calculatedFields = fields
@@ -130,7 +140,7 @@ export function toWorkspace(s: SessionState): Workspace {
       if (!id) {
         id = claim()
         bare.set(key, id)
-        entries.push({ id, source: { kind: 'file', path, ...(item.sheet !== undefined ? { sheet: item.sheet } : {}) } })
+        entries.push({ id, source: isUrlRef(path) ? { kind: 'url', url: path } : { kind: 'file', path, ...(item.sheet !== undefined ? { sheet: item.sheet } : {}) } })
       }
     }
     return { ...rest, dataset: id } as WorkspacePin
@@ -204,7 +214,12 @@ function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: D
  * and sheet; else (for a re-created join) the entry holding the same join definition.
  */
 export function findWaiting(info: DatasetInfo, unresolved: Unresolved[], target?: Unresolved): Unresolved | undefined {
-  return target ?? unresolved.find((u) => (isFileSource(u.entry.source) ? sourceMatches(u.entry.source, info) : info.join !== undefined && refOf(u.entry) === info.path))
+  return (
+    target ??
+    unresolved.find((u) =>
+      isFileSource(u.entry.source) ? sourceMatches(u.entry.source, info) : isUrlSource(u.entry.source) ? u.entry.source.url === info.path : info.join !== undefined && refOf(u.entry) === info.path
+    )
+  )
 }
 
 /**
