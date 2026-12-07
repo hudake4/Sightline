@@ -12,12 +12,12 @@
 // every hop is checked like the address the user typed (https only, public host, no credentials), at most MAX_REDIRECTS.
 // Every hop is also judged by what its host name RESOLVES to (hostGuard.ts): any loopback/private/link-local/... address
 // refuses the hop, and the connection goes to the addresses that were vetted, so DNS cannot change its answer in between.
-import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pipeline, type Readable } from 'node:stream'
+import { pipeline, type Duplex, type Readable } from 'node:stream'
 import { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import * as db from './db.ts'
@@ -43,6 +43,15 @@ export class UrlImportError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'UrlImportError'
+  }
+}
+
+const UNEXPECTED_MESSAGE = 'The server sent an unexpected response.'
+
+/** The server answered with something that is not a usable HTTP answer: a status outside 200-599, a protocol switch, or bytes that are not HTTP. */
+class UnexpectedResponseError extends UrlImportError {
+  constructor() {
+    super(UNEXPECTED_MESSAGE)
   }
 }
 
@@ -90,6 +99,7 @@ const hostOf = (url: string): string => {
 function networkMessage(e: unknown, host: string): string {
   const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause
   const code = cause?.code ?? (e as { code?: string } | null)?.code ?? ''
+  if (code.startsWith('HPE_')) return UNEXPECTED_MESSAGE // node's HTTP parser: the bytes are not HTTP
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `Could not find ${host}. Check the address and your internet connection.`
   if (code === 'ECONNREFUSED') return `${host} refused the connection.`
   if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') return `Could not connect to ${host}: the connection timed out.`
@@ -116,25 +126,84 @@ function decoded(res: IncomingMessage): Readable {
  */
 function httpGet(url: string, signal: AbortSignal, lookup: ReturnType<typeof vettedLookup>): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
-    const u = new URL(url)
-    const send = u.protocol === 'https:' ? httpsRequest : httpRequest
-    const req = send(u, { method: 'GET', headers: REQUEST_HEADERS, lookup, agent: false, signal }, (res) => {
-      const headers = new Headers()
-      for (const [name, value] of Object.entries(res.headers)) {
-        if (Array.isArray(value)) value.forEach((v) => headers.append(name, v))
-        else if (value !== undefined) headers.set(name, value)
+    // The promise must settle on EVERY path (an answer, a refusal, an error, a close, an upgrade, the abort of Cancel or of the
+    // timer), and nothing may throw out of a socket or response callback: an exception there would be uncaught in the main
+    // process and leave the download, and with it the import dialog, waiting forever. After the first settle later events are ignored.
+    let settled = false
+    let req: ClientRequest | undefined
+    const fail = (e: unknown): void => {
+      if (settled) return
+      settled = true
+      reject(e)
+      req?.destroy()
+    }
+    const settle = (answer: () => Response): void => {
+      if (settled) return
+      settled = true
+      try {
+        resolve(answer())
+      } catch (e) {
+        reject(e) // building the Response failed: nothing was resolved yet
+        req?.destroy()
       }
-      const status = res.statusCode ?? 0
-      if (status === 204 || status === 205 || status === 304) {
-        res.resume()
-        resolve(new Response(null, { status, headers }))
-        return
+    }
+    const guard =
+      <A extends unknown[]>(handler: (...args: A) => void) =>
+      (...args: A): void => {
+        try {
+          handler(...args)
+        } catch (e) {
+          fail(e)
+        }
       }
-      // ReadableStream.from (not Readable.toWeb): after a cancel it stops reading instead of enqueueing into a closed controller.
-      resolve(new Response(NodeWebStream.from(decoded(res)) as unknown as BodyInit, { status, headers }))
+    // Cancel and the timers: settle if still waiting for the answer, and in any case destroy the socket (after the answer this
+    // ends the body, which the reader sees as an error).
+    const onAbort = guard((): void => {
+      fail(Object.assign(new Error('The download was aborted.'), { code: 'ABORT_ERR' }))
+      req?.destroy()
     })
-    req.on('error', reject) // stays attached: an abort after the answer must not become an uncaught error
-    req.end()
+    try {
+      const u = new URL(url)
+      const send = u.protocol === 'https:' ? httpsRequest : httpRequest
+      req = send(
+        u,
+        { method: 'GET', headers: REQUEST_HEADERS, lookup, agent: false },
+        guard((res: IncomingMessage) => {
+          res.on('error', () => undefined) // a failure of the body reaches the reader; this keeps a refused answer from being uncaught
+          const status = res.statusCode ?? 0
+          // fetch cannot represent a status outside 200-599 (new Response throws); 1xx other than 101 never get here (node reads on).
+          if (status < 200 || status > 599) {
+            res.destroy()
+            return fail(new UnexpectedResponseError())
+          }
+          const headers = new Headers()
+          for (const [name, value] of Object.entries(res.headers)) {
+            if (Array.isArray(value)) value.forEach((v) => headers.append(name, v))
+            else if (value !== undefined) headers.set(name, value)
+          }
+          if (status === 204 || status === 205 || status === 304) {
+            res.resume()
+            return settle(() => new Response(null, { status, headers }))
+          }
+          // ReadableStream.from (not Readable.toWeb): after a cancel it stops reading instead of enqueueing into a closed controller.
+          settle(() => new Response(NodeWebStream.from(decoded(res)) as unknown as BodyInit, { status, headers }))
+        })
+      )
+      req.on('error', guard(fail)) // stays attached: an abort after the answer must not become an uncaught error
+      req.on('upgrade', guard((_res: IncomingMessage, socket: Duplex) => {
+        socket.on('error', () => undefined)
+        socket.destroy() // 101: a protocol switch is never a download
+        fail(new UnexpectedResponseError())
+      }))
+      // Closed before any answer (the server hung up mid-headers): no-op once the answer was resolved.
+      req.on('close', guard(() => fail(Object.assign(new Error('The connection was closed before the answer.'), { code: 'ECONNRESET' }))))
+      req.on('close', () => signal.removeEventListener('abort', onAbort))
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+      req.end()
+    } catch (e) {
+      fail(e)
+    }
   })
 }
 
@@ -159,6 +228,8 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
       ctrl.abort()
     }, limits.timeoutMs)
   }
+  const aborted = new Promise<never>((_resolve, reject) => ctrl.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+  aborted.catch(() => undefined)
   const onAbort = (): void => ctrl.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
   let current = first.url
@@ -183,12 +254,13 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
         res = await httpGet(current, ctrl.signal, lookup)
       } catch (e) {
         if (opts.signal?.aborted || timedOut) throw stopped('answer')
+        if (e instanceof UrlImportError) throw e
         // The name resolved to a non-public address: judged, like every hop, on what it resolves to.
         if (isBlockedHostError(e)) throw new UrlImportError(previous ? `${previous} redirected to an address that cannot be opened: ${PRIVATE_HOST_MESSAGE}` : PRIVATE_HOST_MESSAGE)
         throw new UrlImportError(networkMessage(e, hostOf(current)))
       }
       if (![301, 302, 303, 307, 308].includes(res.status)) break
-      await res.body?.cancel().catch(() => undefined)
+      void res.body?.cancel().catch(() => undefined) // not awaited: the abort in `finally` frees the connection either way
       const location = res.headers.get('location')
       if (!location) throw new UrlImportError(`${hostOf(current)} redirected without saying where.`)
       if (hops >= limits.maxRedirects) throw new UrlImportError(`Too many redirects (more than ${limits.maxRedirects}); the address may be in a loop.`)
@@ -212,14 +284,14 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
     arm()
 
     if (!res.ok) {
-      await res.body?.cancel().catch(() => undefined)
+      void res.body?.cancel().catch(() => undefined) // not awaited: the abort in `finally` frees the connection either way
       throw new UrlImportError(describeHttpStatus(res.status, hostOf(current)))
     }
     // The type named by the address the user gave wins; else the one named by where a redirect led.
     const finalCheck = validateImportUrl(current, policy)
     const decided = resolveFormat(first.format ?? (finalCheck.ok ? finalCheck.format : null), res.headers.get('content-type'))
     if (!decided.ok) {
-      await res.body?.cancel().catch(() => undefined)
+      void res.body?.cancel().catch(() => undefined) // not awaited: the abort in `finally` frees the connection either way
       throw new UrlImportError(decided.error)
     }
     const { format } = decided
@@ -228,7 +300,7 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
     // With a content encoding the announced length is the compressed size, so it says nothing about what we will receive.
     const total = !encoded && Number.isFinite(announced) && announced > 0 ? announced : null
     if (total !== null && total > limits.maxBytes) {
-      await res.body?.cancel().catch(() => undefined)
+      void res.body?.cancel().catch(() => undefined) // not awaited: the abort in `finally` frees the connection either way
       throw new UrlImportError(`The file is too large: ${formatBytes(total)} (the limit is ${formatBytes(limits.maxBytes)}).`)
     }
     if (!res.body) throw new UrlImportError('The server sent an empty file.')
@@ -249,7 +321,8 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
       for (;;) {
         let chunk: ReadableStreamReadResult<Uint8Array>
         try {
-          chunk = await reader.read()
+          // Raced with the abort (Cancel, the stall timer): the loop ends even if the body stream itself never reports the abort.
+          chunk = await Promise.race([reader.read(), aborted])
         } catch {
           throw stopped('data')
         }
