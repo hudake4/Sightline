@@ -76,6 +76,9 @@ async function run() {
   await sleep(500)
   const win = BrowserWindow.getAllWindows()[0]
   win.setSize(1440, 900)
+  // :focus-visible only matches in a window that has the OS focus; a capture started in the background would not have it.
+  win.focus()
+  win.webContents.focus()
   // Anything the page reports as an error ends up in the log.
   win.webContents.on('console-message', (e) => {
     const level = e.level ?? e
@@ -178,9 +181,19 @@ async function run() {
   check("paper mode shows the 'Dashboard filters:' line", /^Dashboard filters: /.test(paperFilterLine ?? ''), paperFilterLine ?? 'none')
 
   // ---- keyboard: focus ring on the export control, the open menu -------------------------------------------------------
-  await focusExport()
+  // Focus arrives a moment after the key event, and only while the window is focused: wait for it, and try again once the window is focused again.
+  const exportShowsRing = () => js(`document.activeElement.closest('.export-menu') !== null && document.activeElement.matches(':focus-visible')`)
+  let focusedIsExport = false
+  for (let attempt = 0; attempt < 3 && !focusedIsExport; attempt++) {
+    win.focus()
+    win.webContents.focus()
+    await focusExport()
+    for (let i = 0; i < 10 && !focusedIsExport; i++) {
+      focusedIsExport = await exportShowsRing()
+      if (!focusedIsExport) await sleep(100)
+    }
+  }
   const barBox = await js(`(() => { const r = document.querySelector('.dash-bar').getBoundingClientRect(); return { x: 0, y: Math.max(0, Math.floor(r.top) - 6), width: window.innerWidth, height: Math.ceil(r.height) + 12 } })()`)
-  const focusedIsExport = await js(`document.activeElement.closest('.export-menu') !== null && document.activeElement.matches(':focus-visible')`)
   check('the Export control takes keyboard focus and shows the focus ring', focusedIsExport)
   await shot('3-export-control-focus', 300)
   await shot('3-export-control-focus-bar', 100, barBox)
