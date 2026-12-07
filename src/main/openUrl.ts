@@ -95,17 +95,19 @@ const hostOf = (url: string): string => {
   }
 }
 
-/** A readable sentence for a failed connection. Node's fetch hides the reason in `error.cause.code`. */
-function networkMessage(e: unknown, host: string): string {
+const CERT_MESSAGE = "The server's certificate could not be verified, so the connection was refused."
+
+/** A readable sentence for a failed connection (the reason is in `error.code`, or in `error.cause.code`). Exported for the test. */
+export function networkMessage(e: unknown, host: string): string {
   const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause
   const code = cause?.code ?? (e as { code?: string } | null)?.code ?? ''
   if (code.startsWith('HPE_')) return UNEXPECTED_MESSAGE // node's HTTP parser: the bytes are not HTTP
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `Could not find ${host}. Check the address and your internet connection.`
   if (code === 'ECONNREFUSED') return `${host} refused the connection.`
   if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') return `Could not connect to ${host}: the connection timed out.`
-  if (/CERT|SELF_SIGNED|TLS|SSL|ALTNAME|ISSUER/i.test(code) || /certificate/i.test(cause?.message ?? '')) {
-    return `${host} has a security certificate problem (${code || 'invalid certificate'}), so the connection was refused.`
-  }
+  // Certificate verification failures, in node's and OpenSSL's spellings (Electron's node reports an untrusted server as UNABLE_TO_VERIFY_LEAF_SIGNATURE).
+  if (/CERT|SELF_SIGNED|ALTNAME|ISSUER|UNABLE_TO_(VERIFY|GET)|CHAIN/i.test(code) || /certificate|altnames/i.test(`${cause?.message ?? ''} ${(e as Error | null)?.message ?? ''}`)) return CERT_MESSAGE
+  if (/TLS|SSL|EPROTO/i.test(code)) return `Could not make a secure connection to ${host}.`
   if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' || code === 'EPIPE') return `The connection to ${host} was closed before the file arrived.`
   return `Could not connect to ${host}.`
 }
