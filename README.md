@@ -2,6 +2,27 @@
 
 Desktop app for exploring data: import a file, profile it, build charts by dragging fields, and let the app point out outliers, relationships, trends and what drives your numbers. Combine files with joins, add your own calculated fields, lay out a dashboard, and save the whole session as a workspace. Built with Electron, React, TypeScript and DuckDB.
 
+## See it in action
+
+[![Watch the 3½-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
+
+**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (3½ minutes, no sound): open a file, profile it, build and filter charts, add a calculated field, read the Insights, and assemble a dashboard.
+
+| | |
+| --- | --- |
+| ![Profile tab: type, missing values and distribution of every column](docs/media/screenshots/02-profile.png) | ![Explore tab: a bar chart with a filter added by clicking a bar](docs/media/screenshots/06-explore-filter.png) |
+| **Profile**: every column at a glance | **Explore**: drag fields onto shelves, click a mark to drill in, stack filters |
+| ![A calculated field with a live preview](docs/media/screenshots/07-calculated-field.png) | ![Average arrest rate by crime type, with the What drives it panel](docs/media/screenshots/08-explore-arrest-rate.png) |
+| **Calculated fields** with a live preview | **What drives it?** ranks the fields that explain a measure |
+| ![Calendar heatmap of crimes per day](docs/media/screenshots/10-explore-calendar.png) | ![Scatter plot of longitude against latitude, drawing the map of Chicago](docs/media/screenshots/11-explore-scatter.png) |
+| **Calendar heatmap**, one square per day | **Scatter**: latitude against longitude draws the city |
+| ![Insights tab: data quality findings with the numbers behind them](docs/media/screenshots/12-insights.png) | ![Dashboard with pinned charts, a heading and renamed cards](docs/media/screenshots/13-dashboard.png) |
+| **Insights**: findings with the numbers and what to do next | **Dashboard**: pin, rename, arrange and export to PDF |
+| ![Dashboard in the dark theme](docs/media/screenshots/14-dashboard-dark.png) | ![Explore in the dark theme](docs/media/screenshots/15-explore-dark.png) |
+| **Dark theme** (or follow Windows) | Charts follow the theme |
+
+The video and screenshots use the City of Chicago's public crimes data (the export described under [Run it from source](#run-it-from-source)). Regenerate them with `scripts/record-howto.cjs` and `scripts/encode-howto.mjs` after a UI change (see [Tests and scripts](#tests-and-scripts)).
+
 ## Install (Windows)
 
 Windows x64 builds are attached to each [GitHub release](../../releases):
@@ -144,7 +165,7 @@ This has been checked against the DOM (roles, names and the table's structure) a
 - **Cancellable queries.** The shared DuckDB connection runs one statement at a time, so a stale query used to make every newer one wait. A chart (and the "What drives it?" panel) now sends its requests on a channel of its own (`window.sightline.chart(spec, channel)`). A new request on a channel interrupts the previous one, which rejects with a `[superseded]` message that the UI ignores; the chart also cancels when it goes away. Such requests run on a connection borrowed from a small pool (not the shared one), so an interrupt never reaches other work. Requests without a channel behave as before. Insights, profiles, filter values and previews are not cancellable.
 - **Import progress and Cancel.** Loading a file (Open data, chosen sheets, the files of a workspace) is an *operation*: `importIpc.ts` gives it an id and an `AbortController`, `db.importFile(path, sheet, { signal, onProgress, ... })` does the work on a connection of its own (the same pool as above, one channel per import so two imports never cancel each other), and the window gets `import-progress` events (`window.sightline.onImportProgress`) and can call `window.sightline.cancelImport(op)`. After a short delay the sidebar shows the file, a progress bar and **Cancel**. DuckDB reports a percentage where it can (Parquet and JSON scans); for CSV it cannot during type detection, which reads the whole file first, so the bar is indeterminate and shows elapsed time. Cancel rejects the import at once with `ImportCanceledError`, skips the rest of the batch, and removes the half-built table, view and Excel temp folder as soon as DuckDB lets go. The shared connection is free throughout. In a workspace, files not loaded yet appear under **Not loaded** (Locate brings them back) instead of being lost. `importFile` also takes `replaceId` (re-import into an existing dataset id, swapped in only when complete), `origin` (name and path to record when the file read is a temp copy, e.g. of a download) and `format`; see the comment above `ImportOptions` in `db.ts`.
 - **Open from URL.** `src/shared/importUrl.ts` holds the pure rules (`validateImportUrl`, `resolveFormat`, `sniffContent`, messages); `src/main/openUrl.ts` downloads to a temp folder and imports it with `db.importFile(file, undefined, { format, origin: { path: url, name } })`, so the dataset's `path` is the address. `openUrlDataset(url, { run }, replaceId?)` is the one call for download plus import (the workspace loader uses it, and so does Refresh of a URL dataset, with `replaceId`); `openUrlIpc.ts` registers `open-url`.
-- `scripts/`: sample data generators, the Node test scripts, and the driver scripts. Vitest tests (`*.test.ts`) sit beside the code in `src/` (see Tests and scripts).
+- `scripts/`: sample data generators, the Node test scripts, and the driver scripts (`record-howto.cjs` and `encode-howto.mjs` make the media in `docs/media/`). Vitest tests (`*.test.ts`) sit beside the code in `src/` (see Tests and scripts).
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
 ## Tests and scripts
@@ -221,6 +242,7 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-dashboard-export.cjs <data> <out>` | Dashboard PNG, HTML and PDF export through the Export menu with the keyboard: checks the files (full height, light theme, filter line, offline HTML, layout against the live paper layout), cancel and failure, and saves screenshots. `SIGHTLINE_CAPTURE_THEME=dark` for the dark app theme; `SIGHTLINE_CAPTURE_STRESS=1` for a dashboard too tall for 2x. Uses its own profile. |
 | `capture-sort.cjs <phase> <scratch> <out> <data>` | The bar chart's **Sort categories** control (phases `explore`, `build`, `open`): each sort in light and dark, the Table view in the same order, the control hidden for other chart types, a keyboard-only change, and the sort restored from a saved workspace. Written for `sample-data/retail-orders.csv`. Uses its own profile. |
+| `record-howto.cjs <data> <out>` then `node scripts/encode-howto.mjs <out>/frames <out>/sightline-how-to.mp4` | The guided tour behind the README's video and screenshots: opens the file, drives Explore, Insights and the dashboard with a visible cursor and captions, writes frames to `<out>/frames` and clean stills to `<out>/stills`. Written for the Chicago crimes export (it uses its column names). Encoding needs ffmpeg (on PATH, or `SIGHTLINE_FFMPEG`); it is not a project dependency. Uses its own profile and session. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `capture-update.cjs <data> <out>` | The "update ready" prompt (installed build) and the release-page link (portable build) in light and dark, with the keyboard and dismissal checked. Plays the main process, so no release is needed. |
 | `capture-import-cancel.cjs <data> <out> [light or dark] [open or restore or drop]` | (`drop`: drops a file on the window while a large import runs and checks that it is ignored with one notice, that progress and Cancel stay, and that the Welcome Open data button and Ctrl+Shift+O are refused too.) Opens a generated 14M-row CSV, checks and photographs the progress panel (progressbar role, status region, focus on Cancel), cancels it, checks that no dataset is left and focus returns to Open data, then opens `<data>` to show the app still works. Exit code 1 on a failure. Uses its own profile. |
