@@ -7,8 +7,10 @@ import type { AddressInfo } from 'node:net'
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import * as db from '../src/main/db.ts'
 import * as channels from '../src/main/queryChannels.ts'
+import { isBlockedHostError, resolveVetted, vettedLookup, type ResolveHost } from '../src/main/hostGuard.ts'
 import { openUrlDataset, sweepStaleDownloads, TEMP_PREFIX, UrlImportError, urlCleanupsSettled, type OpenUrlOptions } from '../src/main/openUrl.ts'
 import { isImportCanceled, type ImportProgress } from '../src/shared/import.ts'
 
@@ -97,6 +99,12 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       return send(302, null, '', { Location: 'javascript:alert(1)' })
     case '/to-creds':
       return send(302, null, '', { Location: `http://user:pw@127.0.0.1:${(server.address() as AddressInfo).port}/orders.csv` })
+    case '/to-private-name': // a name that the test's stub DNS resolves to 10.0.0.5
+      return send(302, null, '', { Location: `http://inside.localhost:${(server.address() as AddressInfo).port}/orders.csv` })
+    case '/encoded.csv': // the server applies a Content-Encoding although we asked for identity: it is undone
+      return send(200, 'text/csv', gzipSync(CSV), { 'Content-Encoding': 'gzip' })
+    case '/bomb.csv': // 800 KB of text in a few KB: the limit counts decoded bytes
+      return send(200, 'text/csv', gzipSync('a,b\n' + '1,2\n'.repeat(200_000)), { 'Content-Encoding': 'gzip' })
     case '/to-nowhere':
       return send(302, null, '')
     case '/loop':
@@ -291,6 +299,97 @@ try {
     await assert.rejects(open('/loop'), /Too many redirects/)
     assert.equal(seen.length, 6, 'the first request plus 5 redirects, then it stops')
     ok('AC-49.4 redirects are limited to 5 hops')
+  }
+
+  {
+    const ds = await open('/encoded.csv')
+    assert.equal(ds.rowCount, 200)
+    await db.closeDataset(ds.id)
+    await rejects('Content-Encoding bomb (decoded bytes are counted)', open('/bomb.csv', { limits: { maxBytes: 10_000 } }), /too large: more than 10 KB/)
+    ok('a Content-Encoding the server applied anyway is undone; its decoded size is what the limit counts')
+  }
+
+  // --- D-16a: a name is judged by what it RESOLVES to (stub DNS: no real lookup, no internet), on every hop ----------------------
+  {
+    const port = (server.address() as AddressInfo).port
+    const calls: string[] = []
+    const dns = (table: Record<string, string[]>): ResolveHost => async (host) => {
+      calls.push(host)
+      return (table[host] ?? []).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+    }
+    const before = (): number => (seen = []).length
+    const refusedBy = async (label: string, table: Record<string, string[]>, url: string): Promise<void> => {
+      before()
+      calls.length = 0
+      await rejects(label, openUrlDataset(url, { resolve: dns(table) }), /^That address points to this computer or a private network\./)
+      assert.equal(seen.length, 0, `${label}: the server was never contacted`)
+      assert.deepEqual(calls, [new URL(url).hostname], `${label}: the name was resolved exactly once`)
+    }
+    const at = (host: string): string => `https://${host}:${port}/orders.csv`
+    // Production policy (no test injection): the server below is plain http on loopback, so a connection could only ever fail with
+    // "closed"/"refused"; the exact refusal message and zero server hits prove the address was vetted before connecting.
+    await refusedBy('a public-looking name that resolves to 127.0.0.1', { 'data.example.org': ['127.0.0.1'] }, at('data.example.org'))
+    await refusedBy('a public name with a public AND a private address', { 'mixed.example.org': ['93.184.216.34', '10.0.0.7'] }, at('mixed.example.org'))
+    await refusedBy('a name that resolves to cloud metadata 169.254.169.254', { 'meta.example.org': ['169.254.169.254'] }, at('meta.example.org'))
+    await refusedBy('a name that resolves to ::1', { 'six.example.org': ['::1'] }, at('six.example.org'))
+    await refusedBy('a name that resolves to IPv4-mapped ::ffff:127.0.0.1', { 'mapped.example.org': ['::ffff:7f00:1'] }, at('mapped.example.org'))
+    await refusedBy('a name that resolves to a ULA fd00::1', { 'ula.example.org': ['fd00::1'] }, at('ula.example.org'))
+    await refusedBy('a name that resolves to 192.168.1.1', { 'lan.example.org': ['192.168.1.1'] }, at('lan.example.org'))
+    await refusedBy('a name that resolves to carrier-grade NAT 100.64.0.1', { 'cgnat.example.org': ['100.64.0.1'] }, at('cgnat.example.org'))
+    await refusedBy('a name that resolves to 0.0.0.0', { 'zero.example.org': ['0.0.0.0'] }, at('zero.example.org'))
+    await refusedBy('a name that resolves to multicast 224.0.0.1', { 'multi.example.org': ['224.0.0.1'] }, at('multi.example.org'))
+    ok('D-16a names that resolve to loopback/private/link-local/CGNAT/unspecified/multicast addresses are refused before any connection')
+
+    // Spelling tricks never reach DNS or the network at all.
+    for (const host of ['localhost.', 'LOCALHOST', '127.1', '0x7f.1', '2130706433', '[::1]', '[::ffff:127.0.0.1]', '169.254.169.254', '10.1.2.3', 'router']) {
+      before()
+      calls.length = 0
+      await rejects(`spelling ${host}`, openUrlDataset(at(host), { resolve: dns({}) }), /^That address points to this computer or a private network\./)
+      assert.equal(seen.length + calls.length, 0, `${host}: no request, no lookup`)
+    }
+    ok('D-16a trailing dot, case, 127.1, 0x7f.1, 2130706433, [::1], [::ffff:127.0.0.1], 169.254.169.254, 10.x and single-label names never connect')
+
+    // A normal public answer is vetted and passed through unchanged (both address families, in order).
+    const found = await resolveVetted('ok.example.org', dns({ 'ok.example.org': ['93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946'] }))
+    assert.deepEqual(found.map((a) => a.address), ['93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946'])
+    const lookup = vettedLookup(dns({ 'ok.example.org': ['93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946'] }))
+    const viaLookup = await new Promise<unknown>((res, rej) => lookup('ok.example.org', { all: true }, ((e: unknown, a: unknown) => (e ? rej(e) : res(a))) as never))
+    assert.equal((viaLookup as { address: string }[]).length, 2, 'all vetted addresses are offered to the connection')
+    const single = await new Promise<{ address: string; family: number }>((res, rej) => lookup('ok.example.org', {}, ((e: unknown, address: string, family: number) => (e ? rej(e) : res({ address, family }))) as never))
+    assert.deepEqual(single, { address: '93.184.216.34', family: 4 })
+    const v6only = await new Promise<{ address: string; family: number }>((res, rej) => lookup('ok.example.org', { family: 6 }, ((e: unknown, address: string, family: number) => (e ? rej(e) : res({ address, family }))) as never))
+    assert.equal(v6only.family, 6)
+    await assert.rejects(resolveVetted('gone.example.org', dns({})), (e: { code?: string }) => e.code === 'ENOTFOUND')
+    await assert.rejects(resolveVetted('x.example.org', dns({ 'x.example.org': ['8.8.8.8', '192.168.0.9'] })), (e: unknown) => isBlockedHostError(e))
+    ok('D-16a a public name with public addresses is allowed; lookups answer only with vetted addresses (family filter, ENOTFOUND, mixed refused)')
+
+    // Test policy + stub DNS: the connection really goes to the vetted address, with the name as Host header, resolved once per hop.
+    {
+      const named = `http://pinned.localhost:${port}`
+      before()
+      calls.length = 0
+      const ds = await openUrlDataset(`${named}/redirect`, { ...policy, resolve: dns({ 'pinned.localhost': ['127.0.0.1'] }) })
+      await db.closeDataset(ds.id)
+      assert.equal(seen.length, 2, 'the request and its redirect arrived')
+      assert.ok(seen.every((h) => h.host === `pinned.localhost:${port}`), `Host is the name, not the address: ${seen.map((h) => h.host).join(', ')}`)
+      assert.deepEqual(calls, ['pinned.localhost', 'pinned.localhost'], 'one lookup per hop; nothing is resolved again after the check')
+      await assertClean('pinned')
+      ok('D-16a the connection goes to the vetted address (Host = the name), one lookup per hop')
+    }
+
+    // Every redirect hop is vetted again: the first hop resolves to loopback (allowed only by the test policy), the second to 10.0.0.5.
+    {
+      before()
+      calls.length = 0
+      await rejects(
+        'redirect from an allowed host to a name that resolves to a private address',
+        openUrlDataset(`http://start.localhost:${port}/to-private-name`, { ...policy, resolve: dns({ 'start.localhost': ['127.0.0.1'], 'inside.localhost': ['10.0.0.5'] }) }),
+        /^start\.localhost:\d+ redirected to an address that cannot be opened: That address points to this computer or a private network\./
+      )
+      assert.equal(seen.length, 1, 'only the first hop was contacted')
+      assert.deepEqual(calls, ['start.localhost', 'inside.localhost'], 'the second hop was resolved and refused')
+      ok('D-16a redirects are vetted per hop on their resolved address')
+    }
   }
 
   // --- cancel: during the download and during the import, with progress ---------------------------------------------------

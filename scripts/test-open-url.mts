@@ -6,8 +6,12 @@ import type { ImportEvent } from '../src/shared/import.ts'
 import {
   describeHttpStatus,
   formatBytes,
+  isLoopbackAddress,
+  isNonPublicAddress,
   isNonPublicHost,
   isUrlRef,
+  normalizeHost,
+  parseIPv4,
   resolveFormat,
   sniffContent,
   urlDisplayName,
@@ -87,6 +91,45 @@ test('rejects this computer and private networks (the test policy allows them)',
   good('http://127.0.0.1:8080/a.csv', { allowLoopbackHttp: true })
   good('https://127.0.0.1:8443/a.csv', { allowLoopbackHttp: true })
   bad('http://example.com/a.csv', /https/, { allowLoopbackHttp: true })
+})
+
+// ---- D-16a: the host is judged in every spelling (the name is also resolved and vetted: test-open-url-download.mts) ----
+test('private and loopback hosts are refused in every spelling', () => {
+  const spellings = [
+    'localhost', 'localhost.', 'localhost..', 'LocalHost.', 'LOCALHOST', 'sub.localhost.', // names and the trailing dot
+    '127.0.0.1', '127.0.0.1.', '127.1', '127.0.1', '0x7f.1', '0x7f.0.0.1', '0x7f000001', '0177.0.0.1', '017700000001', '2130706433', // IPv4 notations
+    '0', '0.0.0.0', '[::]', '[::1]', '[0:0:0:0:0:0:0:1]', '[::ffff:127.0.0.1]', '[::ffff:7f00:1]', '[::7f00:1]', '[64:ff9b::7f00:1]', '[2002:7f00:1::]', // IPv6 forms
+    '169.254.169.254', '[fe80::1]', '[fd12:3456::1]', '[fc00::1]', '[ff02::1]', // link-local and cloud metadata, ULA, multicast
+    '10.0.0.5', '10.255.255.255', '172.16.0.1', '172.31.0.9', '192.168.0.1', '100.64.0.1', '100.127.255.255', // private, carrier-grade NAT
+    '198.18.0.1', '192.0.0.8', '224.0.0.1', '239.255.255.250', '255.255.255.255', // benchmarking, multicast, broadcast
+    'router', 'printer.local', 'metadata.google.internal', 'nas.home.arpa', 'host.localdomain' // names that exist only on a local network
+  ]
+  for (const host of spellings) {
+    assert.ok(isNonPublicHost(host), `${host} is non-public`)
+    bad(`https://${host}/a.csv`, /this computer or a private network/)
+  }
+  for (const host of ['example.com', 'example.com.', 'EXAMPLE.COM', '8.8.8.8', '1.1.1.1', '172.15.0.1', '172.32.0.1', '100.63.255.255', '100.128.0.1', '169.253.0.1', '192.167.0.1', '198.17.0.1', '198.20.0.1', '223.255.255.255', '[2606:4700::1111]', '[2001:4860:4860::8888]', 'data.gov.uk', 'localhost.example.com', 'my-local.example.org']) {
+    assert.ok(!isNonPublicHost(host), `${host} is public`)
+    good(`https://${host}/a.csv`)
+  }
+})
+
+test('addresses (what a name resolves to) are judged by isNonPublicAddress', () => {
+  for (const ip of ['127.0.0.1', '127.255.255.254', '10.1.2.3', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::1', '::', '::ffff:10.0.0.1', '::ffff:a00:1', '::ffff:0:127.0.0.1', 'fe80::abcd', 'fd00::1', 'fc12::1', 'ff0e::1', '2001:db8::1', '2002:a00:1::1', '64:ff9b::a00:1', 'garbage', '']) {
+    assert.ok(isNonPublicAddress(ip), `${ip} is non-public`)
+  }
+  for (const ip of ['93.184.216.34', '8.8.8.8', '2606:2800:220:1:248:1893:25c8:1946', '::ffff:8.8.8.8', '2002:808:808::1', '64:ff9b::808:808']) {
+    assert.ok(!isNonPublicAddress(ip), `${ip} is public`)
+  }
+  assert.ok(isLoopbackAddress('127.0.0.1') && isLoopbackAddress('::1') && isLoopbackAddress('::ffff:127.0.0.1'))
+  assert.ok(!isLoopbackAddress('10.0.0.1') && !isLoopbackAddress('fe80::1') && !isLoopbackAddress('93.184.216.34') && !isLoopbackAddress('nonsense'))
+  assert.equal(normalizeHost('[FE80::1%eth0]'), 'fe80::1')
+  assert.equal(normalizeHost('LocalHost..'), 'localhost')
+  assert.deepEqual(parseIPv4('0x7f.1'), [127, 0, 0, 1])
+  assert.deepEqual(parseIPv4('2130706433'), [127, 0, 0, 1])
+  assert.equal(parseIPv4('1.2.3.4.5'), null)
+  assert.equal(parseIPv4('256.1.1.1'), null)
+  assert.equal(parseIPv4('example.com'), null)
 })
 
 test('file type comes from the path, ignoring query string and fragment', () => {

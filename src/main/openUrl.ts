@@ -7,13 +7,21 @@
 //
 // This module has no Electron imports so Node test scripts can run it (the window-facing part is openUrlIpc.ts).
 //
-// What a request carries: GET, `User-Agent: Sightline`, `Accept: */*`, `Accept-Encoding: identity`. No cookies (Node's
-// fetch has no cookie jar), no Authorization, no Referer, nothing about this computer. Redirects are followed by hand so
+// What a request carries: GET, `User-Agent: Sightline`, `Accept: */*`, `Accept-Encoding: identity`. No cookies (node's
+// http client has no cookie jar), no Authorization, no Referer, nothing about this computer. Redirects are followed by hand so
 // every hop is checked like the address the user typed (https only, public host, no credentials), at most MAX_REDIRECTS.
+// Every hop is also judged by what its host name RESOLVES to (hostGuard.ts): any loopback/private/link-local/... address
+// refuses the hop, and the connection goes to the addresses that were vetted, so DNS cannot change its answer in between.
+import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pipeline, type Readable } from 'node:stream'
+import { ReadableStream as NodeWebStream } from 'node:stream/web'
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import * as db from './db.ts'
+import { isBlockedHostError, vettedLookup, type ResolveHost } from './hostGuard.ts'
 import { ImportCanceledError, isImportCanceled, type ImportProgress } from '../shared/import.ts'
 import {
   describeHttpStatus,
@@ -21,6 +29,7 @@ import {
   formatBytes,
   isNonPublicHost,
   MAX_DOWNLOAD_BYTES,
+  PRIVATE_HOST_MESSAGE,
   MAX_REDIRECTS,
   resolveFormat,
   sniffContent,
@@ -56,6 +65,8 @@ export interface DownloadOptions extends UrlPolicy {
   onProgress?: (p: { bytes: number; totalBytes: number | null }) => void
   /** Tests only: the shipped code never passes limits. */
   limits?: Partial<DownloadLimits>
+  /** Tests only: replaces the DNS lookup (see hostGuard.ts). The window cannot pass options; main never sets this. */
+  resolve?: ResolveHost
 }
 
 export interface Downloaded {
@@ -89,6 +100,44 @@ function networkMessage(e: unknown, host: string): string {
   return `Could not connect to ${host}.`
 }
 
+/** The response body, undone from any Content-Encoding the server applied although we asked for identity (decoded bytes are what the size limit counts). */
+function decoded(res: IncomingMessage): Readable {
+  const encoding = String(res.headers['content-encoding'] ?? 'identity').trim().toLowerCase()
+  const decoder = /^(x-)?gzip$/.test(encoding) ? createGunzip() : encoding === 'deflate' ? createInflate() : encoding === 'br' ? createBrotliDecompress() : null
+  if (!decoder) return res
+  pipeline(res, decoder, () => undefined) // a failed or abandoned download destroys both ends
+  return decoder
+}
+
+/**
+ * One GET, answered as a fetch `Response` (so the caller reads status, headers and body as before). It is node's own client
+ * and not `fetch` because only here the DNS lookup can be replaced: the name is resolved and vetted by `vettedLookup` and the
+ * connection goes to the addresses that were vetted (hostGuard.ts). No redirects are followed, no cookies, no proxy.
+ */
+function httpGet(url: string, signal: AbortSignal, lookup: ReturnType<typeof vettedLookup>): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const u = new URL(url)
+    const send = u.protocol === 'https:' ? httpsRequest : httpRequest
+    const req = send(u, { method: 'GET', headers: REQUEST_HEADERS, lookup, agent: false, signal }, (res) => {
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) value.forEach((v) => headers.append(name, v))
+        else if (value !== undefined) headers.set(name, value)
+      }
+      const status = res.statusCode ?? 0
+      if (status === 204 || status === 205 || status === 304) {
+        res.resume()
+        resolve(new Response(null, { status, headers }))
+        return
+      }
+      // ReadableStream.from (not Readable.toWeb): after a cancel it stops reading instead of enqueueing into a closed controller.
+      resolve(new Response(NodeWebStream.from(decoded(res)) as unknown as BodyInit, { status, headers }))
+    })
+    req.on('error', reject) // stays attached: an abort after the answer must not become an uncaught error
+    req.end()
+  })
+}
+
 /**
  * Downloads `rawUrl` into `dir` (which the caller created and removes). Resolves with the file and the type to import it as.
  * Rejects with UrlImportError (readable) or ImportCanceledError (the signal was aborted).
@@ -113,6 +162,8 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
   const onAbort = (): void => ctrl.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
   let current = first.url
+  let previous: string | null = null // the host that sent us to `current`, once a redirect was followed
+  const lookup = vettedLookup(opts.resolve, policy.allowLoopbackHttp === true)
   const stopped = (during: 'answer' | 'data'): Error =>
     opts.signal?.aborted
       ? new ImportCanceledError()
@@ -129,9 +180,11 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
     let res: Response
     for (let hops = 0; ; hops++) {
       try {
-        res = await fetch(current, { method: 'GET', redirect: 'manual', signal: ctrl.signal, headers: REQUEST_HEADERS })
+        res = await httpGet(current, ctrl.signal, lookup)
       } catch (e) {
         if (opts.signal?.aborted || timedOut) throw stopped('answer')
+        // The name resolved to a non-public address: judged, like every hop, on what it resolves to.
+        if (isBlockedHostError(e)) throw new UrlImportError(previous ? `${previous} redirected to an address that cannot be opened: ${PRIVATE_HOST_MESSAGE}` : PRIVATE_HOST_MESSAGE)
         throw new UrlImportError(networkMessage(e, hostOf(current)))
       }
       if (![301, 302, 303, 307, 308].includes(res.status)) break
@@ -153,6 +206,7 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
         }
         throw new UrlImportError(`${hostOf(current)} redirected to an address that cannot be opened: ${check.error}`)
       }
+      previous = hostOf(current)
       current = check.url
     }
     arm()
@@ -252,6 +306,8 @@ export interface OpenUrlOptions extends UrlPolicy {
   prepare?: db.ImportOptions['prepare']
   /** Tests only. */
   limits?: Partial<DownloadLimits>
+  /** Tests only: replaces the DNS lookup (see hostGuard.ts). */
+  resolve?: ResolveHost
 }
 
 const cleanups = new Set<Promise<unknown>>()
@@ -298,6 +354,7 @@ export async function openUrlDataset(url: string, opts: OpenUrlOptions = {}, rep
     const got = await downloadUrl(check.url, dir, {
       allowLoopbackHttp: opts.allowLoopbackHttp,
       limits: opts.limits,
+      resolve: opts.resolve,
       signal,
       onProgress: ({ bytes, totalBytes }) =>
         report({ phase: 'downloading', fraction: totalBytes ? Math.min(bytes / totalBytes, 1) : null, rows: null, elapsedMs: performance.now() - t0, bytes, totalBytes })

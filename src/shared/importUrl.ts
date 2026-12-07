@@ -49,34 +49,127 @@ export function urlDisplayName(url: string): string {
   }
 }
 
-function ipv4(host: string): number[] | null {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
-  if (!m) return null
-  const parts = m.slice(1).map(Number)
-  return parts.every((n) => n <= 255) ? parts : null
+/** What the person sees when an address, or what its name resolves to, is on this computer or a private network. */
+export const PRIVATE_HOST_MESSAGE = 'That address points to this computer or a private network. Only public web addresses can be opened.'
+
+/**
+ * The host as it is compared: lower case, without IPv6 brackets, a zone (`%eth0`) or trailing dots (`localhost.` is the same
+ * host as `localhost`).
+ */
+export function normalizeHost(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '').replace(/\.+$/, '')
 }
 
-/** Loopback, private-network and link-local hosts: an address on your own machine or network, not a public data source. */
+/**
+ * An IPv4 address in any form an address bar or the DNS resolver accepts: 127.0.0.1, 127.1, 0x7f.1, 0177.0.0.1, 2130706433,
+ * 0x7f000001. Null when the text is not one (an ordinary host name).
+ */
+export function parseIPv4(host: string): number[] | null {
+  const labels = host.split('.')
+  if (labels.length > 4) return null
+  const nums: number[] = []
+  for (const label of labels) {
+    let n: number
+    if (/^0x[0-9a-f]*$/i.test(label)) n = label.length === 2 ? 0 : parseInt(label.slice(2), 16)
+    else if (/^0[0-7]*$/.test(label)) n = label.length === 1 ? 0 : parseInt(label, 8)
+    else if (/^[1-9][0-9]*$/.test(label)) n = parseInt(label, 10)
+    else return null
+    nums.push(n)
+  }
+  const last = nums.pop() as number
+  if (nums.some((n) => n > 255) || last >= 256 ** (4 - nums.length)) return null
+  let value = last
+  nums.forEach((n, i) => (value += n * 256 ** (3 - i)))
+  return [Math.floor(value / 2 ** 24) % 256, Math.floor(value / 2 ** 16) % 256, Math.floor(value / 256) % 256, value % 256]
+}
+
+/** An IPv6 address as eight 16-bit groups, or null. Understands `::` and a dotted IPv4 tail (`::ffff:127.0.0.1`). */
+export function parseIPv6(host: string): number[] | null {
+  if (!host.includes(':')) return null
+  let text = host
+  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)
+  if (tail) {
+    const v4 = parseIPv4(tail[1])
+    if (!v4) return null
+    text = `${text.slice(0, -tail[1].length)}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const groups = (s: string): string[] => (s === '' ? [] : s.split(':'))
+  const head = groups(halves[0])
+  const rest = halves.length === 2 ? groups(halves[1]) : []
+  const fill = 8 - head.length - rest.length
+  if (halves.length === 1 ? fill !== 0 : fill < 1) return null
+  const all = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...rest]
+  if (all.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null
+  return all.map((g) => parseInt(g, 16))
+}
+
+/** Loopback, private, link-local (incl. cloud metadata 169.254.169.254), carrier-grade NAT, benchmarking, multicast and reserved IPv4. */
+function isNonPublicV4([a, b, c]: number[]): boolean {
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 198 && (b === 18 || b === 19))
+  )
+}
+
+function isNonPublicV6(g: number[]): boolean {
+  const v4 = (hi: number, lo: number): number[] => [hi >> 8, hi & 255, lo >> 8, lo & 255]
+  if (g.slice(0, 5).every((x) => x === 0)) {
+    // ::, ::1, IPv4-mapped (::ffff:a.b.c.d) and the old IPv4-compatible form (::a.b.c.d): judged by the IPv4 part.
+    if (g[5] === 0xffff || g[5] === 0) return isNonPublicV4(v4(g[6], g[7]))
+  }
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return isNonPublicV4(v4(g[6], g[7])) // IPv4-translated (SIIT)
+  if (g[0] === 0x64 && g[1] === 0xff9b) return g.slice(2, 6).every((x) => x === 0) ? isNonPublicV4(v4(g[6], g[7])) : true // NAT64
+  if (g[0] === 0x2002) return isNonPublicV4(v4(g[1], g[2])) // 6to4 carries an IPv4 address
+  return (
+    (g[0] & 0xfe00) === 0xfc00 || // unique local fc00::/7
+    (g[0] & 0xffc0) === 0xfe80 || // link-local fe80::/10
+    (g[0] & 0xffc0) === 0xfec0 || // site-local (deprecated)
+    (g[0] & 0xff00) === 0xff00 || // multicast
+    (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8)) || // Teredo, documentation
+    (g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) // discard-only
+  )
+}
+
+/** True when this IP address (IPv4 in any form, or IPv6) is not a public internet address. An unparseable text counts as non-public. */
+export function isNonPublicAddress(ip: string): boolean {
+  const host = normalizeHost(ip)
+  const v4 = parseIPv4(host)
+  if (v4) return isNonPublicV4(v4)
+  const v6 = parseIPv6(host)
+  return v6 ? isNonPublicV6(v6) : true
+}
+
+/** 127.0.0.0/8, ::1 and ::ffff:127.x: this computer itself (what the test policy lets a loopback server stand in for). */
+export function isLoopbackAddress(ip: string): boolean {
+  const host = normalizeHost(ip)
+  const v4 = parseIPv4(host)
+  if (v4) return v4[0] === 127
+  const g = parseIPv6(host)
+  if (!g) return false
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true
+  return g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff && g[6] >> 8 === 127
+}
+
+/**
+ * Hosts that are not a public data source judged by the text alone: IP literals in a non-public range (every notation: trailing
+ * dot, decimal/hex/octal/short IPv4, IPv6 brackets, IPv4-mapped IPv6), `localhost`, names under the reserved local suffixes and
+ * single-label names (`router`), which only exist on a local network. A name that looks public may still resolve to a private
+ * address: the connection code resolves it and applies isNonPublicAddress to every result (src/main/hostGuard.ts).
+ */
 export function isNonPublicHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (host === 'localhost' || host.endsWith('.localhost')) return true
-  const v4 = ipv4(host)
-  if (v4) {
-    const [a, b] = v4
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
-  }
-  if (host.includes(':')) {
-    // IPv6 literal. An IPv4-mapped address (::ffff:127.0.0.1) is judged by the IPv4 part.
-    const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(host)
-    if (mapped) {
-      if (mapped[1]) return isNonPublicHost(mapped[1])
-      const hi = parseInt(mapped[2], 16)
-      const lo = parseInt(mapped[3], 16)
-      return isNonPublicHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
-    }
-    return host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
-  }
-  return false
+  const host = normalizeHost(hostname)
+  if (!host) return true
+  if (host.includes(':')) return isNonPublicAddress(host)
+  if (parseIPv4(host)) return isNonPublicAddress(host)
+  if (!host.includes('.')) return true
+  return /\.(localhost|local|localdomain|internal|home\.arpa)$/.test(host)
 }
 
 /**
@@ -103,7 +196,7 @@ export function validateImportUrl(raw: string, policy: UrlPolicy = {}): UrlCheck
   if (u.protocol === 'http:' && !(policy.allowLoopbackHttp && isNonPublicHost(u.hostname))) return { ok: false, error: 'Only https:// addresses can be opened. http:// is not secure.' }
   if (!u.hostname) return { ok: false, error: 'The address has no host name.' }
   if (u.username || u.password) return { ok: false, error: 'Remove the user name and password from the address. Sightline never sends credentials.' }
-  if (isNonPublicHost(u.hostname) && !policy.allowLoopbackHttp) return { ok: false, error: 'That address points to this computer or a private network. Only public web addresses can be opened.' }
+  if (isNonPublicHost(u.hostname) && !policy.allowLoopbackHttp) return { ok: false, error: PRIVATE_HOST_MESSAGE }
 
   const ext = /\.([a-z0-9]+)$/i.exec(decodeSafe(u.pathname))?.[1].toLowerCase()
   let format: string | null = null
