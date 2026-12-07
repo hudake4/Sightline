@@ -210,6 +210,26 @@ function httpGet(url: string, signal: AbortSignal, lookup: ReturnType<typeof vet
 }
 
 /**
+ * One read of the body, raced with the abort (Cancel, the stall timer): the loop ends even if the body stream itself never
+ * reports the abort. The abort listener lives for this one read and is always removed after it, so nothing long-lived holds on
+ * to the chunks (a promise shared by every read would keep every chunk reachable until the download ends).
+ */
+async function readUnlessAborted(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let off = (): void => undefined
+  const stop = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) return reject(new Error('aborted'))
+    const onAbort = (): void => reject(new Error('aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    off = () => signal.removeEventListener('abort', onAbort)
+  })
+  try {
+    return await Promise.race([reader.read(), stop])
+  } finally {
+    off()
+  }
+}
+
+/**
  * Downloads `rawUrl` into `dir` (which the caller created and removes). Resolves with the file and the type to import it as.
  * Rejects with UrlImportError (readable) or ImportCanceledError (the signal was aborted).
  */
@@ -230,8 +250,6 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
       ctrl.abort()
     }, limits.timeoutMs)
   }
-  const aborted = new Promise<never>((_resolve, reject) => ctrl.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
-  aborted.catch(() => undefined)
   const onAbort = (): void => ctrl.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
   let current = first.url
@@ -323,8 +341,7 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
       for (;;) {
         let chunk: ReadableStreamReadResult<Uint8Array>
         try {
-          // Raced with the abort (Cancel, the stall timer): the loop ends even if the body stream itself never reports the abort.
-          chunk = await Promise.race([reader.read(), aborted])
+          chunk = await readUnlessAborted(reader, ctrl.signal)
         } catch {
           throw stopped('data')
         }
