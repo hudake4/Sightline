@@ -7,6 +7,7 @@ import {
   describeHttpStatus,
   formatBytes,
   isLoopbackAddress,
+  isLoopbackHost,
   isNonPublicAddress,
   isNonPublicHost,
   isRestrictedPort,
@@ -92,6 +93,29 @@ test('rejects this computer and private networks (the test policy allows them)',
   good('http://127.0.0.1:8080/a.csv', { allowLoopbackHttp: true })
   good('https://127.0.0.1:8443/a.csv', { allowLoopbackHttp: true })
   bad('http://example.com/a.csv', /https/, { allowLoopbackHttp: true })
+})
+
+test('the test policy excuses loopback hosts only, nothing else that is private', () => {
+  const policy = { allowLoopbackHttp: true }
+  for (const host of ['localhost', 'LOCALHOST.', 'a.localhost', '127.0.0.1', '127.1', '0x7f.1', '2130706433', '[::1]', '[::ffff:127.0.0.1]']) {
+    good(`http://${host}:8080/a.csv`, policy)
+    good(`https://${host}:8443/a.csv`, policy)
+    assert.ok(isLoopbackHost(host), host)
+  }
+  // Private, link-local and reserved hosts stay refused whatever the scheme (the old policy let every one of these through).
+  for (const host of ['10.0.0.7', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '[fd00::1]', '[fe80::1]', '[::ffff:10.0.0.1]', 'router', 'printer.local', 'db.internal']) {
+    bad(`http://${host}/a.csv`, /https|private network/, policy)
+    bad(`https://${host}/a.csv`, /private network/, policy)
+    assert.ok(!isLoopbackHost(host), host)
+  }
+  // Public names are not loopback: http stays refused, https needs no policy.
+  bad('http://example.com/a.csv', /https/, policy)
+  bad('http://localhost.example.com/a.csv', /https/, policy)
+  good('https://example.com/a.csv', policy)
+  assert.ok(!isLoopbackHost('example.com') && !isLoopbackHost('localhost.example.com') && !isLoopbackHost('1.2.3.4') && !isLoopbackHost('128.0.0.1'))
+  // Without the policy nothing changes.
+  bad('http://127.0.0.1/a.csv', /https/)
+  bad('https://127.0.0.1/a.csv', /private network/)
 })
 
 test('restricted ("bad") ports are refused as fetch refused them; ordinary ports stay allowed', () => {

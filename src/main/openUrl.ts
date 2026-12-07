@@ -27,7 +27,7 @@ import {
   describeHttpStatus,
   DOWNLOAD_TIMEOUT_MS,
   formatBytes,
-  isNonPublicHost,
+  isLoopbackHost,
   MAX_DOWNLOAD_BYTES,
   PRIVATE_HOST_MESSAGE,
   MAX_REDIRECTS,
@@ -275,7 +275,7 @@ export async function downloadUrl(rawUrl: string, dir: string, opts: DownloadOpt
       // The target is held to the same rules as a typed address.
       const check = validateImportUrl(next.href, policy)
       if (!check.ok) {
-        if (next.protocol !== 'https:' && !(policy.allowLoopbackHttp && next.protocol === 'http:' && isNonPublicHost(next.hostname))) {
+        if (next.protocol !== 'https:' && !(policy.allowLoopbackHttp && next.protocol === 'http:' && isLoopbackHost(next.hostname))) {
           throw new UrlImportError(`${hostOf(current)} redirected to a non-https address (${next.host ? `${next.protocol}//${next.host}` : next.protocol}), which Sightline will not follow.`)
         }
         throw new UrlImportError(`${hostOf(current)} redirected to an address that cannot be opened: ${check.error}`)

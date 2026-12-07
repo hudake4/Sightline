@@ -11,8 +11,12 @@ export const MAX_URL_LENGTH = 2048
 
 export interface UrlPolicy {
   /**
-   * TEST ONLY. Lets `http://` and non-public hosts through, for a loopback server in tests and screenshots. Nothing in the
-   * window can set it; the main process enables it only for an unpackaged build started with SIGHTLINE_TEST_ALLOW_LOOPBACK_HTTP=1.
+   * TEST ONLY. Lets `http://` and the host checks excuse LOOPBACK hosts (`localhost`, `*.localhost`, 127.0.0.0/8, ::1: see
+   * isLoopbackHost), for a loopback server in tests and screenshots. Nothing else is relaxed: every other private, link-local or
+   * reserved host (10.x, 192.168.x, 169.254.169.254, fd00::, `router`, ...) is refused as in production, https is still needed
+   * for a public host, and a name's resolved addresses are still vetted (loopback only is excused there, src/main/hostGuard.ts).
+   * Nothing in the window can set it; the main process enables it only for an unpackaged build started with
+   * SIGHTLINE_TEST_ALLOW_LOOPBACK_HTTP=1 (src/main/openUrlIpc.ts).
    */
   allowLoopbackHttp?: boolean
 }
@@ -172,6 +176,12 @@ export function isLoopbackAddress(ip: string): boolean {
   return g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff && g[6] >> 8 === 127
 }
 
+/** `localhost`, `*.localhost` and the loopback IP literals (127.0.0.0/8 in any spelling, ::1): this computer itself, nothing else non-public. */
+export function isLoopbackHost(hostname: string): boolean {
+  const host = normalizeHost(hostname)
+  return host === 'localhost' || host.endsWith('.localhost') || isLoopbackAddress(host)
+}
+
 /**
  * Hosts that are not a public data source judged by the text alone: IP literals in a non-public range (every notation: trailing
  * dot, decimal/hex/octal/short IPv4, IPv6 brackets, IPv4-mapped IPv6), `localhost`, names under the reserved local suffixes and
@@ -208,11 +218,12 @@ export function validateImportUrl(raw: string, policy: UrlPolicy = {}): UrlCheck
   } catch {
     return { ok: false, error: 'That is not a valid web address.' }
   }
-  if (u.protocol === 'http:' && !(policy.allowLoopbackHttp && isNonPublicHost(u.hostname))) return { ok: false, error: 'Only https:// addresses can be opened. http:// is not secure.' }
+  const testLoopback = policy.allowLoopbackHttp === true && isLoopbackHost(u.hostname)
+  if (u.protocol === 'http:' && !testLoopback) return { ok: false, error: 'Only https:// addresses can be opened. http:// is not secure.' }
   if (!u.hostname) return { ok: false, error: 'The address has no host name.' }
   if (u.username || u.password) return { ok: false, error: 'Remove the user name and password from the address. Sightline never sends credentials.' }
   if (u.port && isRestrictedPort(u.port)) return { ok: false, error: `Port ${u.port} is used by other services (mail, chat, file sharing, ...) and cannot be used to open data. Use the port the web server publishes, usually the standard one.` }
-  if (isNonPublicHost(u.hostname) && !policy.allowLoopbackHttp) return { ok: false, error: PRIVATE_HOST_MESSAGE }
+  if (isNonPublicHost(u.hostname) && !testLoopback) return { ok: false, error: PRIVATE_HOST_MESSAGE }
 
   const ext = /\.([a-z0-9]+)$/i.exec(decodeSafe(u.pathname))?.[1].toLowerCase()
   let format: string | null = null

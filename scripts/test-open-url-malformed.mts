@@ -38,6 +38,9 @@ const closedPaths: string[] = []
 const behaviours: Record<string, (s: Socket) => void> = {
   '/ok.csv': (s) => s.end(`HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: ${CSV.length}\r\nConnection: close\r\n\r\n${CSV}`),
   '/early-hints.csv': (s) => s.end(`HTTP/1.1 103 Early Hints\r\nLink: </x>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: ${CSV.length}\r\nConnection: close\r\n\r\n${CSV}`),
+  '/to-private-https.csv': (s) => s.end('HTTP/1.1 302 Found\r\nLocation: https://10.0.0.7/a.csv\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
+  '/to-private-http.csv': (s) => s.end('HTTP/1.1 302 Found\r\nLocation: http://192.168.1.1/a.csv\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
+  '/to-metadata.csv': (s) => s.end('HTTP/1.1 302 Found\r\nLocation: https://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
   '/status-999.csv': (s) => s.write('HTTP/1.1 999 Teapot\r\nContent-Length: 0\r\n\r\n'),
   '/status-600.csv': (s) => s.write('HTTP/1.1 600 Odd\r\nContent-Type: text/csv\r\nContent-Length: 3\r\n\r\na,b'),
   '/status-099.csv': (s) => s.write('HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n'),
@@ -156,6 +159,11 @@ try {
   await refused('HTTP 101 Switching Protocols', '/status-101.csv', UNEXPECTED)
   await stillWorks('status 101')
   await refused('HTTP 101 followed by data', '/status-101-then-data.csv', UNEXPECTED)
+
+  // --- the test policy (loopback http) does not let a redirect reach a private network -------------------------------------------
+  await refused('redirect to a private https address (test policy)', '/to-private-https.csv', /redirected to an address that cannot be opened: That address points to this computer or a private network/)
+  await refused('redirect to a private http address (test policy)', '/to-private-http.csv', /redirected to a non-https address \(http:\/\/192\.168\.1\.1\)/)
+  await refused('redirect to cloud metadata (test policy)', '/to-metadata.csv', /redirected to an address that cannot be opened: That address points to this computer or a private network/)
 
   // --- informational (1xx) answers are not an answer ---------------------------------------------------------------------------
   await refused('1xx then the connection closes', '/info-then-close.csv', CLOSED)
