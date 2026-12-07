@@ -9,6 +9,7 @@ import {
   isLoopbackAddress,
   isNonPublicAddress,
   isNonPublicHost,
+  isRestrictedPort,
   isUrlRef,
   normalizeHost,
   parseIPv4,
@@ -91,6 +92,33 @@ test('rejects this computer and private networks (the test policy allows them)',
   good('http://127.0.0.1:8080/a.csv', { allowLoopbackHttp: true })
   good('https://127.0.0.1:8443/a.csv', { allowLoopbackHttp: true })
   bad('http://example.com/a.csv', /https/, { allowLoopbackHttp: true })
+})
+
+test('restricted ("bad") ports are refused as fetch refused them; ordinary ports stay allowed', () => {
+  // The 82 ports node's fetch refuses with "bad port" (found by trying every port 1-65535 with Node 22), plus Chromium's X11 range 6000-6063.
+  const fetchList = [
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135,
+    137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719,
+    1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
+  ]
+  assert.equal(fetchList.length, 82)
+  const refused = [...fetchList, ...Array.from({ length: 64 }, (_, i) => 6000 + i)]
+  for (const port of refused) {
+    bad(`https://data.example.org:${port}/a.csv`, /^Port \d+ is used by other services/)
+    assert.ok(isRestrictedPort(port), String(port))
+  }
+  // Every spelling that names the same port, a redirect target included (it goes through the same check).
+  bad('https://data.example.org:0025/a.csv', /^Port 25 /)
+  bad('https://data.example.org:6666/x?a=b#c', /^Port 6666 /)
+  bad('https://data.example.org:6063/a.csv', /^Port 6063 /)
+  bad('http://127.0.0.1:6666/a.csv', /^Port 6666 /, { allowLoopbackHttp: true })
+  for (const port of [80, 81, 443, 5999, 6064, 8000, 8008, 8080, 8081, 8443, 9000, 9443, 3000, 5432, 10079, 10081, 65535]) {
+    good(`https://data.example.org:${port}/a.csv`)
+    assert.ok(!isRestrictedPort(port), String(port))
+  }
+  good('https://data.example.org/a.csv')
+  good('https://data.example.org:443/a.csv') // the default port is dropped by the URL parser
+  good('https://data.example.org:80/a.csv') // https on port 80 is odd but not a restricted port
 })
 
 // ---- D-16a: the host is judged in every spelling (the name is also resolved and vetted: test-open-url-download.mts) ----
