@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DatasetInfo, JoinDef } from '../../../shared/types'
 import { parseJoinKey, sourceLabel } from '../../../shared/join'
+import { fitSpecToColumns } from '../../../shared/refresh'
 import {
   HEIGHTS,
   WIDTHS,
@@ -26,6 +27,7 @@ import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 import { ErrorBoundary } from './ErrorBoundary'
+import { RemovedNote } from './RemovedNote'
 
 interface Props {
   pins: DashItem[]
@@ -251,7 +253,10 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     const join = ds ? null : parseJoinKey(pin.path)
     const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
     const inherit = pin.inheritFilters !== false
-    const merged = ds ? mergeFilters(shared, pin.spec.filters, ds.columns.map((c) => c.name), inherit) : null
+    // Columns the data no longer has (a refreshed file, a file edited since the workspace was saved) are left out of the chart and named on the card; the pin itself keeps them.
+    const fitted = ds ? fitSpecToColumns(pin.spec, ds.columns) : null
+    const spec = fitted?.spec ?? pin.spec
+    const merged = ds ? mergeFilters(shared, spec.filters, ds.columns.map((c) => c.name), inherit) : null
     const patch = (fields: Partial<Pin>): void => onChange((items) => items.map((x) => (x.id === pin.id && !isTextBlock(x) ? { ...x, ...fields } : x)))
     return (
       <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...dragProps(pin)}>
@@ -264,7 +269,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           />
         </header>
         {controls(pin)}
-        {pin.spec.filters.length > 0 && <p className="muted small-text">Filtered: {pin.spec.filters.map((f) => describeFilter(f, ds?.columns)).join(' · ')}</p>}
+        {fitted && fitted.removed.length > 0 && <RemovedNote names={fitted.removed} what="This chart" />}
+        {spec.filters.length > 0 && <p className="muted small-text">Filtered: {spec.filters.map((f) => describeFilter(f, ds?.columns)).join(' · ')}</p>}
         {merged && merged.inherited.length > 0 && (
           <p className="muted small-text inherited">
             <span className="marker">Dashboard</span> {merged.inherited.map((f) => describeFilter(f, ds?.columns)).join(' · ')}
@@ -275,6 +281,9 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             Dashboard filter on {[...new Set(merged.overridden.map((f) => f.field))].join(', ')} overridden by this chart’s own filter
           </p>
         )}
+        {merged && merged.ignored.length > 0 && (
+          <p className="muted small-text">Dashboard filter on {[...new Set(merged.ignored.map((f) => f.field))].join(', ')} ignored: not in this data anymore</p>
+        )}
         {shared.length > 0 && !inherit && <p className="muted small-text">Dashboard filters are off for this chart</p>}
         {(shared.length > 0 || !inherit) && (
           <label className="check small-text no-print">
@@ -283,9 +292,9 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           </label>
         )}
         {ds && merged ? (
-          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(pin.spec), JSON.stringify(merged.effective), ds.id, ds.columns]}>
+          <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), JSON.stringify(merged.effective), ds.id, ds.columns]}>
             <ChartView
-              spec={{ ...pin.spec, datasetId: ds.id, filters: merged.effective }}
+              spec={{ ...spec, datasetId: ds.id, filters: merged.effective }}
               dataset={ds}
               paper={paper}
               view={tables.has(pin.id) && !paper ? 'table' : 'chart'}
@@ -293,7 +302,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
               onPick={
                 cross
                   ? (pick) => {
-                      const fresh = pickFilters(pin.spec, ds.columns, pick)
+                      const fresh = pickFilters(spec, ds.columns, pick)
                       if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
                     }
                   : undefined

@@ -15,10 +15,13 @@ import { DriversPanel } from './DriversPanel'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ExportMenu, ExportNotice, useExport } from './ExportMenu'
 import { FilterBar } from './FilterBar'
+import { RemovedNote } from './RemovedNote'
 
 interface Props {
   dataset: DatasetInfo
   spec: ChartSpec
+  /** Fields and filters the chart lost because a refresh found them gone from the file (#50); shown until the chart is edited. */
+  removed?: string[]
   setSpec: (spec: ChartSpec) => void
   onPin: (title: string, spec: ChartSpec) => void
   calcs: CalcField[]
@@ -104,7 +107,7 @@ function calendarDate(chart: ChartType, spec: ChartSpec, ds: DatasetInfo): Parti
   return { x: ds.columns.find((c) => c.kind === 'temporal')?.name }
 }
 
-export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onCalcs }: Props): React.JSX.Element {
+export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, calcs, onCalcs }: Props): React.JSX.Element {
   // The stored spec keeps every field the user picked; the effective spec hides the ones this chart type can't use.
   const spec = useMemo(() => fit(rawSpec, dataset), [rawSpec, dataset])
   const [view, setView] = useState<'chart' | 'table'>('chart')
@@ -351,6 +354,7 @@ export function ExploreView({ dataset, spec: rawSpec, setSpec, onPin, calcs, onC
             </button>
           </header>
           <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
+          {removed && removed.length > 0 && <RemovedNote names={removed} what="This chart" />}
           <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), dataset.id, dataset.columns, view]}>
             <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
           </ErrorBoundary>
