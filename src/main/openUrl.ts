@@ -248,6 +248,8 @@ export interface OpenUrlOptions extends UrlPolicy {
   /** Without `run`: cancels, and receives progress of the download and of the import. */
   signal?: AbortSignal
   onProgress?: (p: ImportProgress) => void
+  /** Passed to `importFile` (see ImportOptions.prepare): Refresh restores calculated fields with it. */
+  prepare?: db.ImportOptions['prepare']
   /** Tests only. */
   limits?: Partial<DownloadLimits>
 }
@@ -301,7 +303,7 @@ export async function openUrlDataset(url: string, opts: OpenUrlOptions = {}, rep
         report({ phase: 'downloading', fraction: totalBytes ? Math.min(bytes / totalBytes, 1) : null, rows: null, elapsedMs: performance.now() - t0, bytes, totalBytes })
     })
     importing = true
-    const options: db.ImportOptions = { signal, replaceId, format: got.format, origin: { path: check.url, name: check.name }, onProgress: opts.onProgress }
+    const options: db.ImportOptions = { signal, replaceId, format: got.format, origin: { path: check.url, name: check.name }, onProgress: opts.onProgress, prepare: opts.prepare }
     try {
       return await (opts.run ? opts.run.importFile(got.file, undefined, { ...options, afterDownload: true }) : db.importFile(got.file, undefined, options))
     } catch (e) {

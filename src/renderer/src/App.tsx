@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import { canRefresh, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
+import { isUrlRef } from '../../shared/importUrl'
 import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
@@ -368,7 +369,8 @@ export function App(): React.JSX.Element {
           calcFailures: res.calcFailures,
           uses,
           ignoredFilters: [...new Set(filtersWithout(shared[sharedKey(next)] ?? [], next.columns).map((f) => f.field))],
-          staleJoins: staleJoins(next, all).map((d) => d.name)
+          staleJoins: staleJoins(next, all).map((d) => d.name),
+          fromUrl: isUrlRef(next.path)
         })
       )
       setRefreshed(id)
@@ -468,8 +470,8 @@ export function App(): React.JSX.Element {
               {canRefresh(d) && (
                 <button
                   className={`ds-refresh${refreshing === d.id ? ' working' : ''}${refreshed === d.id ? ' done' : ''}`}
-                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} from disk`}
-                  title={refreshing === d.id ? 'Refreshing…' : 'Refresh from disk'}
+                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} ${isUrlRef(d.path) ? 'by downloading it again' : 'from disk'}`}
+                  title={refreshing === d.id ? 'Refreshing…' : isUrlRef(d.path) ? 'Refresh by downloading again' : 'Refresh from disk'}
                   // Not `disabled`: a disabled button drops keyboard focus, and this one has it while it works.
                   aria-disabled={busy}
                   onClick={() => void refresh(d.id)}

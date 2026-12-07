@@ -1,5 +1,6 @@
 // Refresh a dataset from disk (#50): the pure parts, shared by the main process (what to re-read, what changed) and the
 // renderer (what to tell the user, which charts lost columns). No fs / electron / React, so Node test scripts can import it.
+import { isUrlRef } from './importUrl.ts'
 import { sourceKey } from './join.ts'
 import type { ChartSpec, ColumnInfo, DatasetInfo, Filter, SheetChoice } from './types'
 import { reconcileSpec, type SavedSpec } from './workspace.ts'
@@ -33,20 +34,24 @@ export const hasColumnChanges = (c: ColumnChanges): boolean => c.added.length + 
 
 // ---- What to re-read -------------------------------------------------------------------------------------------------
 
-/** What Refresh re-imports: the file, and for Excel the worksheet and header row the dataset was opened with. */
-export type RefreshSource = { ok: true; path: string; sheet?: SheetChoice } | { ok: false; error: string }
+/**
+ * What Refresh re-imports: the file, and for Excel the worksheet and header row the dataset was opened with. For a dataset
+ * opened from a web address (#49) `path` is that address and `url` is set: it is downloaded again, not read from disk.
+ */
+export type RefreshSource = { ok: true; path: string; sheet?: SheetChoice; url?: true } | { ok: false; error: string }
 
 /** `https://…`, `s3://…`: two or more letters before `://`, so a Windows drive (`C:\` or `C:/`) is never mistaken for one. */
 const SCHEME = /^[a-z][a-z0-9+.-]+:\/\//i
 
 /**
  * Where a dataset's data comes from, as far as Refresh is concerned. This is the seam for datasets that are not a plain
- * file on disk: a joined dataset is a snapshot of other datasets, and a dataset opened from a web address (#49) has no file
- * to re-read here. Both answer with a readable reason instead of a path; a caller that can re-fetch such a source (a URL
- * re-download) adds its case above the final return.
+ * file on disk. A joined dataset is a snapshot of other datasets and answers with a readable reason. A dataset opened from
+ * a web address (#49) is downloaded again (`url: true`; main/refresh.ts does it with openUrlDataset). Any other scheme
+ * (`s3://…`) has no way to be re-read and answers with a reason.
  */
 export function refreshSource(ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'>): RefreshSource {
   if (ds.join) return { ok: false, error: `${ds.name} is a joined dataset, a snapshot of other datasets. Refresh the files it was built from, then create the join again.` }
+  if (isUrlRef(ds.path)) return { ok: true, path: ds.path, url: true }
   if (SCHEME.test(ds.path)) return { ok: false, error: `${ds.name} did not come from a file on this computer, so there is nothing on disk to refresh.` }
   if (ds.sheet === undefined) return { ok: true, path: ds.path }
   const row = ds.headerRow
@@ -113,6 +118,8 @@ export interface RefreshReport {
   /** Fields of dashboard filters that are no longer in the data. */
   ignoredFilters: string[]
   staleJoins: string[]
+  /** The dataset was downloaded again (opened from a web address) instead of read from disk. */
+  fromUrl?: boolean
 }
 
 const count = (n: number): string => n.toLocaleString('en-US')
@@ -121,7 +128,7 @@ const quoted = (names: string[]): string => names.map((n) => `"${n}"`).join(', '
 /** The one notice shown after a refresh: one line per kind of thing that needs attention. Never empty. */
 export function summarizeRefresh(r: RefreshReport): string[] {
   const rows = r.rowsBefore === r.rowsAfter ? `${count(r.rowsAfter)} rows` : `${count(r.rowsBefore)} → ${count(r.rowsAfter)} rows`
-  const lines = [`Refreshed ${r.name} from disk: ${rows}. Charts, filters, calculated fields and dashboard pins were kept.`]
+  const lines = [`Refreshed ${r.name} ${r.fromUrl ? 'by downloading it again' : 'from disk'}: ${rows}. Charts, filters, calculated fields and dashboard pins were kept.`]
   const { added, removed, retyped } = r.changes
   const parts = [
     ...(added.length ? [`added ${quoted(added)}`] : []),

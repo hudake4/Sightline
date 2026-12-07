@@ -63,13 +63,17 @@ test('refreshSource: Excel keeps worksheet and header row', () => {
   assert.deepEqual(x, { ok: true, path: 'C:\\data\\book.xlsx', sheet: { name: 'Q1', headerRow: 3 } })
   assert.deepEqual(r.refreshSource(ds({ sheet: 'Q1', headerRow: 0 })), { ok: true, path: 'C:\\data\\orders.csv', sheet: { name: 'Q1' } }, 'a bad header row is left out')
 })
-test('refreshSource: joins and web addresses cannot be refreshed, with a reason', () => {
+test('refreshSource: a dataset opened from an https address is downloaded again (url: true)', () => {
+  assert.deepEqual(r.refreshSource(ds({ path: 'https://example.com/data.csv' })), { ok: true, path: 'https://example.com/data.csv', url: true })
+  assert.equal(r.canRefresh(ds({ path: 'https://example.com/data.csv' })), true)
+})
+test('refreshSource: joins and other schemes cannot be refreshed, with a reason', () => {
   const join = r.refreshSource(ds({ name: 'a + b', path: joinKey({ type: 'inner', left: 'a', right: 'b', keys: [{ left: 'k', right: 'k' }] }), join: { type: 'inner', left: 'a', right: 'b', keys: [{ left: 'k', right: 'k' }] } }))
   assert.equal(join.ok, false)
   assert.match((join as { error: string }).error, /snapshot/)
-  const url = r.refreshSource(ds({ path: 'https://example.com/data.csv' }))
-  assert.equal(url.ok, false)
-  assert.match((url as { error: string }).error, /not come from a file on this computer/)
+  const other = r.refreshSource(ds({ path: 's3://bucket/orders.csv' }))
+  assert.equal(other.ok, false)
+  assert.match((other as { error: string }).error, /not come from a file on this computer/)
   assert.equal(r.canRefresh(ds({ path: 'C:/data/orders.csv' })), true, 'a drive letter is not a scheme')
   assert.equal(r.canRefresh(ds({ path: '/home/me/orders.csv' })), true)
   assert.equal(r.canRefresh(ds({ path: '\\\\server\\share\\orders.csv' })), true)
@@ -146,6 +150,9 @@ test('summarizeRefresh: nothing to report is one line', () => {
   const lines = r.summarizeRefresh(quiet)
   assert.equal(lines.length, 1)
   assert.match(lines[0], /Refreshed orders\.csv from disk: 1,000 rows\. Charts, filters, calculated fields and dashboard pins were kept\./)
+})
+test('summarizeRefresh: a dataset downloaded again says so', () => {
+  assert.match(r.summarizeRefresh({ ...quiet, fromUrl: true })[0], /^Refreshed orders\.csv by downloading it again: 1,000 rows\./)
 })
 test('summarizeRefresh: row counts, column changes, calculated fields, charts, filters and joins each get a line', () => {
   const lines = r.summarizeRefresh({
