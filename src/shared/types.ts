@@ -334,6 +334,15 @@ export type ExportResult =
   | { status: 'canceled' }
   | { status: 'failed'; error: string }
 
+/** Picture and page exports of the dashboard (the PDF has its own call). */
+export type DashboardExportFormat = 'png' | 'html'
+
+/** How a dashboard export ended; the file always comes from the save dialog and `canceled` means the user closed it. */
+export type DashboardExportResult =
+  | { status: 'saved'; file: string; bytes: number; notes: string[] }
+  | { status: 'canceled' }
+  | { status: 'failed'; error: string }
+
 export interface SightlineApi {
   openDialog(): Promise<OpenResult>
   launchPaths(): Promise<string[]>
@@ -356,6 +365,8 @@ export interface SightlineApi {
   /** A sorted, searched page of rows for the Data tab, with the total number of matching rows. */
   dataPage(req: DataPageRequest): Promise<DataPageResult>
   exportPdf(defaultName: string): Promise<string | null>
+  /** Saves the dashboard as one PNG or a self-contained HTML page after asking where; `defaultName` has no extension. */
+  exportDashboard(format: DashboardExportFormat, defaultName: string): Promise<DashboardExportResult>
   closeDataset(datasetId: string): Promise<void>
   /** Opens a workspace file, or asks for one when `file` is omitted. Loads its datasets. */
   workspaceOpen(file?: string): Promise<WorkspaceOpenResult>

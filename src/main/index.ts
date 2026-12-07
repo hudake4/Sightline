@@ -8,6 +8,8 @@ import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
 import * as joins from './join'
 import { registerExportIpc } from './exportIpc'
+import { registerDashboardExportIpc } from './exportDashboardIpc'
+import { withPaper } from './exportDashboard'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { cancelChannel } from './queryChannels'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
@@ -70,6 +72,7 @@ function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
 function registerIpc(): void {
   registerWorkspaceIpc()
   registerExportIpc()
+  registerDashboardExportIpc()
   ipcMain.handle('open-dialog', async (event) => {
     const res = await dialog.showOpenDialog(windowFor(event), { properties: ['openFile', 'multiSelections'], filters: FILE_FILTERS })
     return res.canceled ? { datasets: [], errors: [] } : openPaths(res.filePaths)
@@ -101,17 +104,16 @@ function registerIpc(): void {
       defaultPath: defaultName,
       filters: [{ name: 'PDF', extensions: ['pdf'] }]
     })
-    if (res.canceled || !res.filePath) return null
+    const target = res.filePath
+    if (res.canceled || !target) return null
     // The dashboard re-renders itself for paper (page width, light theme, no animation) while we capture.
     const prepare = (on: boolean): Promise<unknown> => win.webContents.executeJavaScript(`window.__sightlinePrepare ? window.__sightlinePrepare(${on}) : undefined`)
-    await prepare(true)
-    try {
+    // withPaper puts the dashboard back in every case (a failed print, a failed write, a page that did not answer).
+    await withPaper(prepare, async () => {
       const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', landscape: true, preferCSSPageSize: true })
-      await writeFile(res.filePath, pdf)
-    } finally {
-      await prepare(false)
-    }
-    return res.filePath
+      await writeFile(target, pdf)
+    })
+    return target
   })
 }
 
