@@ -7,6 +7,7 @@ import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { HistoryButtons } from './components/HistoryButtons'
 import { ExploreView } from './components/ExploreView'
 import { ImportProgress, useImportProgress } from './components/ImportProgress'
 import { OpenUrlDialog } from './components/OpenUrlDialog'
@@ -19,11 +20,14 @@ import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { withBusyNotice } from './lib/importGuard'
-import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
+import { saveSharedFilters } from './lib/sharedFilterStorage'
 import { sharedKey } from './lib/sharedFilters'
-import { defaultSpec, pinMatches, type DashItem, type Tab } from './lib/state'
+import { defaultSpec, pinMatches, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
+import { isInsideDialog, isTextEditingTarget, undoKeyOf } from './lib/undoKeys'
+import { useUndoDoc } from './lib/useUndoDoc'
 import { rovingKeyDown } from './lib/a11y'
+import './components/history.css'
 import './components/refresh.css'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
@@ -42,9 +46,9 @@ export function App(): React.JSX.Element {
   const [datasets, setDatasets] = useState<DatasetInfo[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('explore')
-  const [specs, setSpecs] = useState<Record<string, ChartSpec>>({})
-  const [pins, setPins] = useState<DashItem[]>([])
-  const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
+  // The chart per dataset, the dashboard and its filters are one undoable document with a session-only history (#63).
+  const doc = useUndoDoc()
+  const { specs, pins, sharedFilters, setSpecsExternal, setPinsExternal, editSpec, editPins, editFilters, forgetDataset, reset: resetDoc } = doc
   /** Calculated field definitions per dataset id, in dependency order. */
   const [calcs, setCalcs] = useState<Record<string, CalcField[]>>({})
   const [errors, setErrors] = useState<string[]>([])
@@ -129,15 +133,15 @@ export function App(): React.JSX.Element {
       loaded.push(d)
     }
     setUnresolved(waiting)
-    setPins(pinned)
+    setPinsExternal(pinned)
     setBase(baseDoc)
     setNotes([...warnings, ...adoptNotes])
     setDatasets((prev) => [...prev, ...loaded])
     setCalcs((prev) => ({ ...prev, ...restored }))
-    setSpecs((prev) => ({ ...prev, ...fresh }))
+    setSpecsExternal((prev) => ({ ...prev, ...fresh }))
     setActiveId(loaded[loaded.length - 1].id)
     if (waiting === before) setTab('profile')
-  }, [])
+  }, [setPinsExternal, setSpecsExternal])
 
   const openDialog = useCallback(async () => {
     if (importBlocked()) return
@@ -185,9 +189,8 @@ export function App(): React.JSX.Element {
     const pending = state.unresolved.length
     live.current = { ...live.current, unresolved: state.unresolved, pins: state.pins, base: state.base } // for a file opened right after
     setDatasets(state.datasets)
-    setSpecs(state.specs)
+    resetDoc({ specs: state.specs, pins: state.pins }) // a new document: nothing from before can be undone
     setCalcs(state.calcs)
-    setPins(state.pins)
     setUnresolved(state.unresolved)
     setBase(state.base)
     setActiveId(state.activeId)
@@ -197,7 +200,7 @@ export function App(): React.JSX.Element {
     setSaved(opened.restored ? null : snapshot(toWorkspace(state)))
     setErrors([])
     setNotes(pending > 0 ? [`${pending} file${pending === 1 ? '' : 's'} could not be loaded. Locate ${pending === 1 ? 'it' : 'them'} in the sidebar; the rest of the workspace is ready.`, ...opening] : opening)
-  }, [])
+  }, [resetDoc])
 
   const openWorkspace = async (file?: string): Promise<void> => {
     if (importBlocked()) return // also the Ctrl+Shift+O shortcut, which the disabled button does not cover
@@ -258,9 +261,26 @@ export function App(): React.JSX.Element {
     }
   }
 
-  const actions = useRef({ save: saveWorkspace, open: openWorkspace })
-  actions.current = { save: saveWorkspace, open: openWorkspace }
+  // Undo and redo (#63). They are paused while data loads: the loader writes back pins it read before an await.
+  const [announced, setAnnounced] = useState({ text: '', n: 0 })
+  const stepHistory = (kind: 'undo' | 'redo'): void => {
+    if (busyRef.current) return
+    const done = kind === 'undo' ? doc.undo() : doc.redo()
+    if (!done) return
+    const { where, label } = done
+    // Show where the step was made: the dashboard, or the Explore chart of the dataset it belongs to.
+    if (where.tab === 'dashboard') setTab('dashboard')
+    else if (where.datasetId !== undefined && live.current.datasets.some((d) => d.id === where.datasetId)) {
+      const id = where.datasetId
+      setActiveId(id)
+      setTab('explore')
+      setRemoved(({ [id]: _stale, ...others }) => others)
+    }
+    setAnnounced((a) => ({ text: `${kind === 'undo' ? 'Undid' : 'Redid'} ${label}`, n: a.n + 1 }))
+  }
 
+  const actions = useRef({ save: saveWorkspace, open: openWorkspace, history: stepHistory })
+  actions.current = { save: saveWorkspace, open: openWorkspace, history: stepHistory }
   useEffect(() => {
     if (launched) return
     launched = true
@@ -278,13 +298,13 @@ export function App(): React.JSX.Element {
         // Pins used to live in localStorage; fold them into the workspace once (cleared after the first autosave).
         const legacy = loadLegacyPins()
         legacyIds.current = legacy.map((p) => p.id)
-        if (legacy.length > 0) setPins((p) => mergeLegacyPins(p, legacy))
+        if (legacy.length > 0) setPinsExternal((p) => mergeLegacyPins(p, legacy))
       } finally {
         setBusy(false)
         setReady(true)
       }
     })()
-  }, [openPaths, applyOpened, setBusy])
+  }, [openPaths, applyOpened, setBusy, setPinsExternal])
 
   // Autosave the session so closing the app never loses work.
   useEffect(() => {
@@ -309,6 +329,15 @@ export function App(): React.JSX.Element {
       if (ready) void window.sightline.sessionSave(live.current.workspace, live.current.wsFile).catch(() => undefined)
     }
     const onKey = (e: KeyboardEvent): void => {
+      const step = undoKeyOf(e)
+      if (step) {
+        // A text field and the dialogs keep their own Ctrl+Z. Anywhere else the app handles it, and preventDefault also stops
+        // the hidden default Edit menu from running its native undo as well.
+        if (isTextEditingTarget(e.target) || isInsideDialog(e.target)) return
+        e.preventDefault()
+        actions.current.history(step)
+        return
+      }
       if (!(e.ctrlKey || e.metaKey)) return
       const key = e.key.toLowerCase()
       if (key === 's') {
@@ -337,11 +366,12 @@ export function App(): React.JSX.Element {
     const rest = datasets.filter((d) => d.id !== id)
     setDatasets(rest)
     setCalcs(({ [id]: _closed, ...others }) => others)
+    forgetDataset(id)
     if (activeId === id) setActiveId(rest[rest.length - 1]?.id ?? null)
   }
 
   const setSpec = (spec: ChartSpec): void => {
-    setSpecs((s) => ({ ...s, [spec.datasetId]: spec }))
+    editSpec(spec)
     setRemoved(({ [spec.datasetId]: _edited, ...others }) => others)
   }
 
@@ -379,9 +409,10 @@ export function App(): React.JSX.Element {
         return res.calcFields.length > 0 ? { ...others, [id]: res.calcFields } : others
       })
       if (explore) {
-        setSpecs((s) => ({ ...s, [id]: explore.spec }))
+        setSpecsExternal((s) => ({ ...s, [id]: explore.spec }))
         setRemoved(({ [id]: _old, ...others }) => (explore.removed.length > 0 ? { ...others, [id]: explore.removed } : others))
       }
+      forgetDataset(id) // older Explore steps may name columns the file no longer has
       setRevisions((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }))
       setErrors([])
       setNotes(
@@ -412,7 +443,8 @@ export function App(): React.JSX.Element {
     if (!res.ok) return res
     setDatasets((prev) => prev.map((d) => (d.id === id ? res.dataset : d)))
     setCalcs((prev) => ({ ...prev, [id]: fields }))
-    setSpecs((prev) => (prev[id] ? { ...prev, [id]: pruneSpec(prev[id], res.dataset, rename) } : prev))
+    setSpecsExternal((prev) => (prev[id] ? { ...prev, [id]: pruneSpec(prev[id], res.dataset, rename) } : prev))
+    forgetDataset(id) // a calculated field is a database view: steps from before it was changed no longer apply
     return null
   }
 
@@ -436,7 +468,8 @@ export function App(): React.JSX.Element {
   const pin = (title: string, full: ChartSpec): void => {
     if (!active) return
     const { datasetId: _ignored, ...spec } = full
-    setPins((p) => [...p, { id: crypto.randomUUID(), title, path: active.path, sheet: active.sheet, spec }])
+    const id = crypto.randomUUID() // outside the updater: it may run twice (StrictMode) and must give one id
+    editPins((p) => [...p, { id, title, path: active.path, sheet: active.sheet, spec }])
     setTab('dashboard')
   }
 
@@ -532,29 +565,44 @@ export function App(): React.JSX.Element {
       </aside>
 
       <main>
-        <nav className="tabs no-print" role="tablist" aria-label="Views" onKeyDown={(e) => rovingKeyDown(e, '[role=tab]', true)}>
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              id={`tab-${t.id}`}
-              role="tab"
-              aria-selected={tab === t.id}
-              aria-controls="tabpanel"
-              tabIndex={t.id === tabStop ? 0 : -1}
-              className={tab === t.id ? 'active' : ''}
-              onClick={() => setTab(t.id)}
-              disabled={!active && t.id !== 'dashboard'}
-            >
-              {t.label}
-              {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
-            </button>
-          ))}
-          {active && (
-            <span className="tab-title" aria-hidden>
-              {active.name}
-            </span>
-          )}
-        </nav>
+        <div className="topbar no-print">
+          <nav className="tabs" role="tablist" aria-label="Views" onKeyDown={(e) => rovingKeyDown(e, '[role=tab]', true)}>
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                id={`tab-${t.id}`}
+                role="tab"
+                aria-selected={tab === t.id}
+                aria-controls="tabpanel"
+                tabIndex={t.id === tabStop ? 0 : -1}
+                className={tab === t.id ? 'active' : ''}
+                onClick={() => setTab(t.id)}
+                disabled={!active && t.id !== 'dashboard'}
+              >
+                {t.label}
+                {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
+              </button>
+            ))}
+            {active && (
+              <span className="tab-title" aria-hidden>
+                {active.name}
+              </span>
+            )}
+          </nav>
+          <HistoryButtons
+            canUndo={doc.canUndo}
+            canRedo={doc.canRedo}
+            undoLabel={doc.undoLabel}
+            redoLabel={doc.redoLabel}
+            busy={busy}
+            onUndo={() => stepHistory('undo')}
+            onRedo={() => stepHistory('redo')}
+          />
+          <div className="sr-only-live" role="status" aria-live="polite">
+            {announced.text}
+            {announced.n % 2 === 1 ? '\u200b' : ''}
+          </div>
+          </div>
 
         <UpdatePrompt />
 
@@ -586,9 +634,9 @@ export function App(): React.JSX.Element {
               <DashboardView
                 pins={pins}
                 datasets={datasets}
-                onChange={setPins}
+                onChange={editPins}
                 sharedFilters={sharedFilters}
-                onSharedFilters={setSharedFilters}
+                onSharedFilters={editFilters}
                 onOpenFiles={() => void openDialog()}
                 onRecreateJoin={(def) => void recreateJoin(def)}
               />

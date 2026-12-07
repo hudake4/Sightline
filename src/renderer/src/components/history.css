@@ -1,0 +1,13 @@
+/* Undo and redo (#63): the top bar that holds the tab list and the history buttons. */
+
+.topbar { display: flex; align-items: center; border-bottom: 1px solid var(--line); background: var(--surface); padding-right: 14px; }
+/* The tab list keeps its own look; it only loses the border and fills the bar (its .tab-title stays pushed to the right). */
+.topbar .tabs { flex: 1; min-width: 0; border-bottom: 0; }
+
+.history-buttons { display: flex; gap: 2px; flex: none; }
+.history-btn { display: inline-flex; align-items: center; padding: 5px 8px; color: var(--ink); }
+.history-btn:hover:not([aria-disabled='true']) { color: var(--ink); background: var(--accent-soft); }
+.history-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--accent-soft); }
+.history-btn[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+
+.sr-only-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
