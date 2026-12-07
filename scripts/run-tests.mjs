@@ -1,12 +1,17 @@
-// Runs every Node-only test script (test-*.mts, smoke-*.mts, hostile-calc.mts),
-// keeps going after a failure, and exits non-zero if any of them failed.
+// Runs both test suites and exits non-zero if either failed:
+//   1. every Node-only test script (test-*.mts, smoke-*.mts, hostile-calc.mts), one process each,
+//      keeping going after a failure. These are the source of truth for anything that needs DuckDB.
+//   2. Vitest (`vitest run`, config in vitest.config.ts) over src/**/*.test.ts: pure renderer lib and shared code.
 //
 // Deliberately not run here:
 //   smoke-packaged.mjs   needs a packaged Windows build and Electron
 //   make-*.mts / .mjs    generate sample data or the icon, they assert nothing
 //   capture-*.cjs        drive Electron to take screenshots
 //
-// Usage: npm test [-- <substring> ...]   (only run scripts whose name contains a substring)
+// Usage: npm test [-- <substring> ...]
+//   Substrings filter both suites: a script runs when its file name contains one, and Vitest only runs test files
+//   whose path contains one (e.g. `npm test -- dash` runs scripts/test-dash-layout.mts and dashLayout.test.ts).
+//   Vitest alone: `npm run test:unit [-- <substring> ...]`.
 import { spawn } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -20,8 +25,10 @@ const tests = readdirSync(dir)
   .filter((f) => filters.length === 0 || filters.some((s) => f.includes(s)))
   .sort()
 
-if (tests.length === 0) {
-  console.error('No test scripts matched.')
+// With a filter that matches no script, Vitest may still match a test file, so only Vitest decides then
+// (it fails with "No test files found" when it matches nothing either).
+if (tests.length === 0 && filters.length === 0) {
+  console.error('No test scripts found.')
   process.exit(1)
 }
 
@@ -67,8 +74,27 @@ for (const file of tests) {
 }
 
 const failed = results.filter((r) => !r.ok)
-console.log(`\n${results.length - failed.length}/${results.length} test scripts passed.`)
-if (failed.length > 0) {
-  console.log(`Failed: ${failed.map((r) => r.file).join(', ')}`)
+if (results.length > 0) console.log(`\n${results.length - failed.length}/${results.length} test scripts passed.`)
+else console.log('\nNo test scripts matched.')
+if (failed.length > 0) console.log(`Failed: ${failed.map((r) => r.file).join(', ')}`)
+
+// Vitest runs after the scripts, in this process's terminal. Run through node (not npx or a .cmd shim) so it
+// behaves the same on Windows and Linux. Filters are passed on as they are; when scripts matched, a filter that
+// matches no Vitest file is fine (it was meant for a script).
+console.log('\nVitest (src/**/*.test.ts)')
+const vitestBin = fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url))
+const vitestCode = await new Promise((resolve) => {
+  const args = [vitestBin, 'run', ...(tests.length > 0 ? ['--passWithNoTests'] : []), ...filters]
+  const child = spawn(process.execPath, args, { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' })
+  child.on('error', (e) => {
+    console.error(`[run-tests] could not start Vitest: ${e}`)
+    resolve(1)
+  })
+  child.on('close', (code) => resolve(code ?? 1))
+})
+if (vitestCode !== 0) console.log(`\nVitest failed (exit ${vitestCode}).`)
+
+if (failed.length > 0 || vitestCode !== 0) {
+  console.log(`\nFAILED: ${[...(failed.length > 0 ? [`${failed.length} test script(s)`] : []), ...(vitestCode !== 0 ? ['Vitest'] : [])].join(' and ')}.`)
   process.exit(1)
 }

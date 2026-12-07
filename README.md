@@ -120,12 +120,25 @@ This has been checked against the DOM (roles, names and the table's structure) a
 - `src/shared`: code used by both sides: `types.ts`, `codes.ts` (code dictionaries and their ordering), `workspace.ts` (the workspace file format and its validation) and `join.ts` (how a join and its inputs are identified) and `insightExport.ts` (the findings as a table, and their labels).
 - `src/renderer`: the React UI. `lib/chartOption.ts` turns query results into ECharts options; `lib/workspaceState.ts` maps app state to and from the workspace format; `lib/dashLayout.ts` and `lib/sharedFilters.ts` hold the dashboard's ordering and filter logic as pure functions; `lib/resultTable.ts` builds the Table view's data, which both the view and the export use; `lib/chartSummary.ts` turns that data into the chart's text alternative (see Accessibility).
 - **Cancellable queries.** The shared DuckDB connection runs one statement at a time, so a stale query used to make every newer one wait. A chart (and the "What drives it?" panel) now sends its requests on a channel of its own (`window.sightline.chart(spec, channel)`). A new request on a channel interrupts the previous one, which rejects with a `[superseded]` message that the UI ignores; the chart also cancels when it goes away. Such requests run on a connection borrowed from a small pool (not the shared one), so an interrupt never reaches other work. Requests without a channel behave as before. Insights, profiles, filter values and previews are not cancellable.
-- `scripts/`: sample data generators, the tests below, and the driver scripts.
+- `scripts/`: sample data generators, the Node test scripts, and the driver scripts. Vitest tests (`*.test.ts`) sit beside the code in `src/` (see Tests and scripts).
 - `build/`: the app icon (`node scripts/make-icon.mjs` regenerates it).
 
 ## Tests and scripts
 
-The tests run on Node directly and need no Electron:
+There are two suites. `npm test` runs both and exits non-zero if either fails (CI runs it on every pull request):
+
+| Suite | Where | Covers | Run on its own |
+| --- | --- | --- | --- |
+| Node scripts | `scripts/test-*.mts`, `smoke-*.mts`, `hostile-calc.mts` | Everything that needs DuckDB, exceljs or the file system, plus the older pure-logic checks. They stay the source of truth for data-layer behaviour. | `node --experimental-strip-types scripts/<name>.mts` |
+| Vitest | `src/**/*.test.ts`, beside the code they test | Pure renderer and shared code that needs neither Electron nor a database: `lib/dashLayout`, `lib/sharedFilters`, `lib/resultTable`, `lib/chartOption`, `lib/format`, `shared/workspace`, `shared/codes`. | `npm run test:unit` |
+
+Filters: `npm test -- <substring> ...` applies the substrings to both suites. A script runs when its file name contains one, and Vitest runs the test files whose path contains one, so `npm test -- dash` runs `scripts/test-dash-layout.mts` and `dashLayout.test.ts`. A run fails when the substrings match nothing in either suite. To run just Vitest: `npm run test:unit -- <substring>` (or `npx vitest` for watch mode).
+
+Vitest tests import `describe`, `it` and `expect` from `vitest` explicitly (there are no globals), so test types do not reach the app's type surface. They are typechecked with the app by `npm run typecheck` and linted by `npm run lint`, and they are never part of the build output. The config is `vitest.config.mts`. Test the structure of what a function returns rather than incidental details such as the order of bar categories, which the chart sort controls.
+
+### Node scripts
+
+The scripts run on Node directly and need no Electron:
 
 ```powershell
 node --experimental-strip-types scripts/smoke-db.mts           # data layer: import, profile, charts, insights, drivers
@@ -152,7 +165,7 @@ node --experimental-strip-types scripts/test-export.mts        # CSV / xlsx expo
 node --experimental-strip-types scripts/test-bar-sort.mts      # bar chart sort: order and top-N in the query, drawing order, Table view / export order, workspace round trip
 ```
 
-`npm test` runs all of them (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure and exits non-zero if any failed. Pass substrings to run a subset: `npm test -- calc join`. CI runs it on every pull request.
+`npm test` runs all of them first (`scripts/run-tests.mjs`: every `test-*.mts`, `smoke-*.mts` and `hostile-calc.mts`), carries on after a failure, then runs Vitest and exits non-zero if any script or Vitest failed. Pass substrings to run a subset: `npm test -- calc join`.
 
 ### Lint
 
