@@ -18,6 +18,7 @@ import { UpdatePrompt } from './components/UpdatePrompt'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
+import { withBusyNotice } from './lib/importGuard'
 import { loadSharedFilters, saveSharedFilters } from './lib/sharedFilterStorage'
 import { sharedKey } from './lib/sharedFilters'
 import { defaultSpec, pinMatches, type DashItem, type Tab } from './lib/state'
@@ -50,7 +51,20 @@ export function App(): React.JSX.Element {
   const [notes, setNotes] = useState<string[]>([])
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
   const [workbooks, setWorkbooks] = useState<WorkbookInfo[]>([])
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusyState] = useState(false)
+  // One import at a time (importGuard.ts). The ref is read synchronously, so two entries in one tick cannot both pass.
+  const busyRef = useRef(false)
+  const urlRunning = useRef(false) // the Open from URL dialog is downloading (it has its own progress, not the sidebar panel)
+  const setBusy = useCallback((b: boolean): void => {
+    busyRef.current = b
+    setBusyState(b)
+  }, [])
+  /** True, with a notice, when an import (or a refresh) is already running: the caller must not start another. */
+  const importBlocked = useCallback((): boolean => {
+    if (!busyRef.current && !urlRunning.current) return false
+    setNotes((n) => withBusyNotice(n))
+    return true
+  }, [])
   const imports = useImportProgress(busy)
   const [dragging, setDragging] = useState(false)
   // Workspace: what the file on disk would contain, plus where it came from.
@@ -126,13 +140,14 @@ export function App(): React.JSX.Element {
   }, [])
 
   const openDialog = useCallback(async () => {
+    if (importBlocked()) return
     setBusy(true)
     try {
       await receive(await window.sightline.openDialog())
     } finally {
       setBusy(false)
     }
-  }, [receive])
+  }, [receive, importBlocked, setBusy])
 
   const openPaths = useCallback(
     async (paths: string[]) => {
@@ -144,10 +159,17 @@ export function App(): React.JSX.Element {
         setBusy(false)
       }
     },
-    [receive]
+    [receive, setBusy]
   )
 
+  /** A file dropped on the window: ignored, with a notice, while an import is running. */
+  const openDropped = (paths: string[]): void => {
+    if (paths.length === 0 || importBlocked()) return
+    void openPaths(paths)
+  }
+
   const importSheets = async (book: WorkbookInfo, choices: SheetChoice[]): Promise<void> => {
+    if (importBlocked()) return // the picker stays open
     setWorkbooks((w) => w.slice(1))
     setBusy(true)
     try {
@@ -178,6 +200,7 @@ export function App(): React.JSX.Element {
   }, [])
 
   const openWorkspace = async (file?: string): Promise<void> => {
+    if (importBlocked()) return // also the Ctrl+Shift+O shortcut, which the disabled button does not cover
     if (dirty && !window.confirm('Opening a workspace replaces what is open now. Unsaved changes will be lost.\n\nContinue?')) return
     setBusy(true)
     try {
@@ -204,8 +227,9 @@ export function App(): React.JSX.Element {
 
   /** Load a file that a missing dataset in the workspace should be reconnected to. */
   const reconnect = async (u: Unresolved): Promise<void> => {
+    if (importBlocked()) return
     const path = await window.sightline.locateFile(refOf(u.entry))
-    if (!path) return
+    if (!path || importBlocked()) return
     setBusy(true)
     try {
       // An Excel source goes back to its own worksheet and the header row the workspace remembered; if the located
@@ -225,7 +249,7 @@ export function App(): React.JSX.Element {
 
   /** A web address that was saved in the workspace but could not be downloaded: try it again. */
   const retryUrl = async (u: Unresolved): Promise<void> => {
-    if (!isUrlSource(u.entry.source)) return
+    if (!isUrlSource(u.entry.source) || importBlocked()) return
     setBusy(true)
     try {
       await receive(await window.sightline.openUrl(u.entry.source.url), u)
@@ -260,7 +284,7 @@ export function App(): React.JSX.Element {
         setReady(true)
       }
     })()
-  }, [openPaths, applyOpened])
+  }, [openPaths, applyOpened, setBusy])
 
   // Autosave the session so closing the app never loses work.
   useEffect(() => {
@@ -328,7 +352,7 @@ export function App(): React.JSX.Element {
    */
   const refresh = async (id: string): Promise<void> => {
     const old = live.current.datasets.find((d) => d.id === id)
-    if (!old || busy) return
+    if (!old || importBlocked()) return
     setBusy(true)
     setRefreshing(id)
     setRefreshed(null)
@@ -438,7 +462,7 @@ export function App(): React.JSX.Element {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setDragging(false)
-        void openPaths([...e.dataTransfer.files].map((f) => window.sightline.pathForFile(f)).filter(Boolean))
+        openDropped([...e.dataTransfer.files].map((f) => window.sightline.pathForFile(f)).filter(Boolean))
       }}
     >
       <aside className="sidebar no-print">
@@ -606,6 +630,7 @@ export function App(): React.JSX.Element {
         <SheetPicker
           key={workbooks[0].path}
           workbook={workbooks[0]}
+          busy={busy}
           onImport={(choices) => void importSheets(workbooks[0], choices)}
           onCancel={() => setWorkbooks((w) => w.slice(1))}
         />
@@ -615,6 +640,10 @@ export function App(): React.JSX.Element {
 
       {openingUrl && (
         <OpenUrlDialog
+          blocked={busy}
+          onWorking={(working) => {
+            urlRunning.current = working
+          }}
           onClose={() => setOpeningUrl(false)}
           onOpened={(res) => {
             setOpeningUrl(false)

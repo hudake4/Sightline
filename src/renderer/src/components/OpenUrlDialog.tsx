@@ -3,6 +3,7 @@ import type { ImportEvent } from '../../../shared/import'
 import { DOWNLOAD_TIMEOUT_MS, MAX_DOWNLOAD_BYTES, formatBytes } from '../../../shared/importUrl'
 import type { OpenResult } from '../../../shared/types'
 import { useDialog } from '../lib/a11y'
+import { BUSY_NOTICE } from '../lib/importGuard'
 import { describeImport, foldImportEvent } from '../lib/importProgress'
 import './open-url.css'
 
@@ -10,6 +11,10 @@ interface Props {
   onClose: () => void
   /** The dataset was downloaded and imported. */
   onOpened: (res: OpenResult) => void
+  /** Another import is running: this one has to wait (importGuard.ts). */
+  blocked?: boolean
+  /** Tells the window while a download is running, so it does not start a second import beside it. */
+  onWorking?: (working: boolean) => void
 }
 
 const cleanError = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -19,7 +24,7 @@ const cleanError = (e: unknown): string => (e instanceof Error ? e.message : Str
  * file downloads, showing progress with a Cancel; a problem is shown here so the address can be fixed and tried again.
  * Escape closes the dialog, or cancels the download while one is running.
  */
-export function OpenUrlDialog({ onClose, onOpened }: Props): React.JSX.Element {
+export function OpenUrlDialog({ onClose, onOpened, blocked = false, onWorking }: Props): React.JSX.Element {
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -58,8 +63,19 @@ export function OpenUrlDialog({ onClose, onOpened }: Props): React.JSX.Element {
     else if (document.activeElement === document.body || dialog.current?.contains(document.activeElement) !== true) input.current?.focus()
   }, [working, dialog])
 
+  const tellWorking = useRef(onWorking)
+  tellWorking.current = onWorking
+  useEffect(() => {
+    tellWorking.current?.(working)
+    return () => tellWorking.current?.(false)
+  }, [working])
+
   const submit = async (): Promise<void> => {
     if (working) return
+    if (blocked) {
+      setError(BUSY_NOTICE)
+      return
+    }
     if (!text.trim()) {
       setError('Enter a web address, for example https://example.com/data.csv.')
       input.current?.focus()

@@ -1,15 +1,18 @@
 import { useId, useState } from 'react'
 import type { SheetChoice, SheetInfo, WorkbookInfo } from '../../../shared/types'
 import { useDialog } from '../lib/a11y'
+import { BUSY_NOTICE } from '../lib/importGuard'
 import './sheet-picker.css'
 
 interface Props {
   workbook: WorkbookInfo
+  /** Another import is running: opening these sheets has to wait (importGuard.ts). */
+  busy?: boolean
   onImport: (choices: SheetChoice[]) => void
   onCancel: () => void
 }
 
-export function SheetPicker({ workbook, onImport, onCancel }: Props): React.JSX.Element {
+export function SheetPicker({ workbook, busy = false, onImport, onCancel }: Props): React.JSX.Element {
   // Hidden sheets are usually scratch space, so they start unticked; empty sheets cannot be ticked.
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(workbook.sheets.filter((s) => s.rowCount > 0 && !s.hidden).map((s) => s.name))
@@ -18,6 +21,7 @@ export function SheetPicker({ workbook, onImport, onCancel }: Props): React.JSX.
   // Cancelling only drops the choice of sheets; nothing has been opened yet, so Escape is safe.
   const dialog = useDialog(onCancel)
   const titleId = useId()
+  const busyId = useId()
   const headerOf = (s: SheetInfo): number => headers[s.name] ?? s.headerRow
 
   const toggle = (name: string): void =>
@@ -92,11 +96,16 @@ export function SheetPicker({ workbook, onImport, onCancel }: Props): React.JSX.
             )
           })}
         </ul>
+        {busy && (
+          <p id={busyId} className="sheet-warning small-text" role="status">
+            {BUSY_NOTICE}
+          </p>
+        )}
         <div className="modal-actions">
           <button className="btn" onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn primary" disabled={selected.size === 0} onClick={confirm}>
+          <button className="btn primary" disabled={selected.size === 0 || busy} aria-describedby={busy ? busyId : undefined} onClick={confirm}>
             Open {selected.size} sheet{selected.size === 1 ? '' : 's'}
           </button>
         </div>

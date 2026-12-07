@@ -1,7 +1,8 @@
 // Dev tool: screenshots of the import progress panel and Cancel (#51), light or dark, and checks of the accessibility
 // wiring and of what is left behind. A large CSV is generated next to the screenshots (once) so that loading takes seconds.
-// Usage: electron scripts/capture-import-cancel.cjs <small-data-file> <out-dir> [light|dark] [open|restore]    (build first: npm run build)
+// Usage: electron scripts/capture-import-cancel.cjs <small-data-file> <out-dir> [light|dark] [open|restore|drop]    (build first: npm run build)
 //   open     (default) Open data -> progress -> Cancel -> app still usable
+//   drop     a file dropped while an import runs is ignored (one notice, progress and Cancel stay); a drop opens it when idle
 //   restore  the autosaved session names a small and a large file; Cancel while it is restoring
 //   SIGHTLINE_CAPTURE_ROWS=n         rows of the large CSV (default 14,000,000, about 700 MB)
 //   SIGHTLINE_CAPTURE_EXIT_WAIT=ms   how long to wait before quitting (default 9000)
@@ -19,7 +20,11 @@ nativeTheme.themeSource = theme
 
 const bigFile = join(outDir, 'large-import.csv')
 let pick = bigFile
-dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [pick] })
+let dialogCalls = 0 // file dialogs opened by the app (the drop mode checks that a refused import never opens one)
+dialog.showOpenDialog = async () => {
+  dialogCalls++
+  return { canceled: false, filePaths: [pick] }
+}
 
 process.argv.splice(2, process.argv.length)
 let booted = false
@@ -123,6 +128,52 @@ app.whenReady().then(async () => {
     check(after.focus === 'open-data', `focus went back to Open data (Cancel had it): ${after.focus}`)
     await sleep(Number(process.env.SIGHTLINE_CAPTURE_EXIT_WAIT) || 9000)
     console.log(failures.length ? ` check(s) failed` : 'all checks passed')
+    app.exit(failures.length ? 1 : 0)
+    return
+  }
+
+  if (mode === 'drop') {
+    // A real file drop (DevTools protocol drag events carry the file path, as the OS does) while an import is running (#51, D-16b):
+    // the drop is ignored, the first import keeps its progress panel and Cancel, and one notice says why.
+    const dbg = win.webContents.debugger
+    dbg.attach('1.3')
+    const drop = async (file) => {
+      const data = { items: [], files: [resolve(file)], dragOperationsMask: 1 }
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await dbg.sendCommand('Input.dispatchDragEvent', { type, x: 700, y: 450, data })
+    }
+    const BUSY = /Finish or cancel the current import first\./
+    await js(`document.getElementById('open-data').focus()`)
+    check((await click('#open-data')) === 'ok', 'Open data clicked (the large file starts loading)')
+    check(await until(async () => (await dom()).panel, 4000, 'progress panel'), 'the progress panel appears while the file loads')
+    await sleep(500)
+    await drop(smallFile)
+    await sleep(1000) // the small file would be loaded long before this if the drop had been accepted
+    const during = await dom()
+    console.log(JSON.stringify(during))
+    await shot('d1-drop-ignored', 0)
+    check(during.panel && /large-import\.csv/.test(during.title ?? ''), `the first import still shows its progress panel: ${during.title}`)
+    check(during.cancelLabel === 'Cancel' && !during.cancelDisabled, 'Cancel is still there and enabled')
+    check(during.datasets.length === 0, `the dropped file was not opened: ${JSON.stringify(during.datasets)}`)
+    check(during.notices.filter((n) => BUSY.test(n)).length === 1, `one notice says why: ${JSON.stringify(during.notices)}`)
+    // The other ways in are refused too: the Welcome screen's Open data button and the Ctrl+Shift+O shortcut (Open workspace).
+    const calls = dialogCalls
+    await js(`(() => { const b = [...document.querySelectorAll('.empty-state .btn')].find((x) => /Open data/.test(x.textContent)); if (b) b.click() })()`)
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'O', ctrlKey: true, shiftKey: true }))`)
+    await sleep(500)
+    check(dialogCalls === calls, `neither the Welcome button nor Ctrl+Shift+O opened a file dialog (${dialogCalls - calls} opened)`)
+    check((await dom()).panel, 'the first import is still running')
+    await drop(smallFile) // a second drop gives no second notice
+    await sleep(500)
+    check((await dom()).notices.filter((n) => BUSY.test(n)).length === 1, 'dropping again does not repeat the notice')
+    check((await click('.import-progress button')) === 'ok', 'Cancel clicked')
+    check(await until(async () => !(await dom()).openDisabled, 5000, 'busy to end'), 'loading ends after Cancel')
+    const idle = await dom()
+    check(idle.datasets.length === 0 && idle.notices.some((n) => /Import canceled\. Nothing was added/.test(n)), `canceled, nothing added: ${JSON.stringify(idle.notices)}`)
+    await drop(smallFile) // idle again: a drop opens the file as before
+    check(await until(async () => (await dom()).datasets.length === 1, 5000, 'dataset'), 'a drop opens the file when no import is running')
+    await shot('d2-drop-when-idle', 800)
+    await sleep(Number(process.env.SIGHTLINE_CAPTURE_EXIT_WAIT) || 9000)
+    console.log(failures.length ? `${failures.length} check(s) failed` : 'all checks passed')
     app.exit(failures.length ? 1 : 0)
     return
   }
