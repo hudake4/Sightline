@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DatasetInfo, JoinDef } from '../../../shared/types'
+import type { DashboardExportFormat, DatasetInfo, JoinDef } from '../../../shared/types'
 import { parseJoinKey, sourceLabel } from '../../../shared/join'
+import { snapshotName, type DashboardSnapshot } from '../../../shared/dashboardSnapshot.ts'
 import {
   HEIGHTS,
   WIDTHS,
@@ -26,6 +27,8 @@ import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 import { ErrorBoundary } from './ErrorBoundary'
+import { ExportMenu } from './ExportMenu'
+import { collectSnapshot, settleCharts } from '../lib/snapshotDom'
 
 interface Props {
   pins: DashItem[]
@@ -56,15 +59,24 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   // Paper mode: the PDF export lays the dashboard out at the printed page width in the light theme, so the
   // capture is the on-screen layout rather than a re-flow done at print time (see the export-pdf handler).
   const [paper, setPaper] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
-    const host = window as unknown as { __sightlinePrepare?: (on: boolean) => Promise<void> }
+    const host = window as unknown as { __sightlinePrepare?: (on: boolean) => Promise<void>; __sightlineSnapshot?: () => Promise<DashboardSnapshot> }
     host.__sightlinePrepare = async (on) => {
       setPaper(on)
       await new Promise((r) => setTimeout(r, on ? 1200 : 0))
     }
+    // The PNG and HTML exports read the dashboard while it is in paper mode (the main process switches it on first).
+    host.__sightlineSnapshot = async () => {
+      const el = root.current
+      if (!el) throw new Error('The dashboard is not showing')
+      await settleCharts(el)
+      return collectSnapshot(el)
+    }
     return () => {
       delete host.__sightlinePrepare
+      delete host.__sightlineSnapshot
     }
   }, [])
 
@@ -75,12 +87,27 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     root.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(want.id)}"] [data-control="${want.control}"]`)?.focus()
   }, [pins])
 
-  const exportPdf = async (): Promise<void> => {
+  const exportAs = async (format: 'pdf' | DashboardExportFormat): Promise<void> => {
+    setExporting(true)
+    setStatus(null)
     try {
-      const path = await window.sightline.exportPdf('Sightline dashboard.pdf')
-      if (path) setStatus(`Saved ${path}`)
+      const name = snapshotName(new Date())
+      if (format === 'pdf') {
+        const path = await window.sightline.exportPdf(`${name}.pdf`)
+        if (path) setStatus(`Saved ${path}`)
+      } else {
+        const r = await window.sightline.exportDashboard(format, name)
+        if (r.status === 'saved') setStatus(`Saved ${r.file}${r.notes.length > 0 ? ` (${r.notes.join(' ')})` : ''}`)
+        else if (r.status === 'failed') setStatus(`Export failed: ${r.error}`)
+      }
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : String(e))
+      setStatus(`Export failed: ${(e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+    } finally {
+      setExporting(false)
+      // The menu button was disabled while exporting, which drops keyboard focus; give it back.
+      setTimeout(() => {
+        if (document.activeElement === document.body) root.current?.querySelector<HTMLElement>('.export-menu > button')?.focus()
+      }, 0)
     }
   }
 
@@ -354,18 +381,29 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           {texts > 0 && ` · ${texts} text block${texts === 1 ? '' : 's'}`}
         </span>
         <div className="spacer" />
-        {status && <span className="muted small-text">{status}</span>}
+        {status && (
+          <span className="muted small-text" role="status">
+            {status}
+          </span>
+        )}
         <button className="btn small" onClick={() => addText('heading')}>
           Add heading
         </button>
         <button className="btn small" onClick={() => addText('text')}>
           Add text
         </button>
-        <button className="btn small primary" onClick={() => void exportPdf()}>
-          Export PDF
-        </button>
+        <ExportMenu
+          busy={exporting}
+          items={[
+            { label: 'PDF document', hint: 'A4 landscape; a card is never split across pages', onSelect: () => void exportAs('pdf') },
+            { label: 'PNG image', hint: 'One picture of the whole dashboard, at 2x', onSelect: () => void exportAs('png') },
+            { label: 'HTML page', hint: 'One self-contained file that opens offline', onSelect: () => void exportAs('html') }
+          ]}
+        />
       </div>
-      <p className="hint no-print">Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF follows this layout.</p>
+      <p className="hint no-print">
+        Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF, PNG and HTML exports follow this layout.
+      </p>
       {files.length > 0 && (
         <div className="shared-filters no-print">
           <div className="shared-head">

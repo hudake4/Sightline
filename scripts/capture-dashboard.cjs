@@ -125,7 +125,9 @@ app.whenReady().then(async () => {
   await shot('5-after-reload')
 
   // PDF export through the real button / IPC handler.
-  console.log(await click('.dash-bar .primary'))
+  // The Export control is a menu (PDF / PNG / HTML); capture-dashboard-export.cjs covers the PNG and HTML items.
+  console.log(await click('.dash-bar .export-menu > button'))
+  console.log(await js(`(() => { const i = [...document.querySelectorAll('.export-item')].find((b) => b.textContent.startsWith('PDF')); if (!i) return 'missing PDF item'; i.click(); return 'ok' })()`))
   await sleep(6000)
   console.log('status:', await js(`document.querySelector('.dash-bar .small-text')?.textContent`))
   const bytes = readFileSync(pdfPath)
