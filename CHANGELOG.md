@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.9.0](https://github.com/hudake4/Sightline/compare/v0.8.0...v0.9.0) (2026-12-08)
+
+
+### Features
+
+* **cleaning:** add one-click data cleaning from Insights findings ([#65](https://github.com/hudake4/Sightline/issues/65)) ([1610f21](https://github.com/hudake4/Sightline/commit/1610f21812775e0a947280020c86b1d0e363b617))
+* **cleaning:** one-click data cleaning from Insights findings ([#65](https://github.com/hudake4/Sightline/issues/65)) ([0a0e3d1](https://github.com/hudake4/Sightline/commit/0a0e3d1ed6e484002189fcfdf0ed67e39ea95b9b))
+* **dashboard:** export as PNG or HTML ([#53](https://github.com/hudake4/Sightline/issues/53)) ([12585b9](https://github.com/hudake4/Sightline/commit/12585b9bf974f751efba0b7488f2d3042542a479))
+* **data:** open data from an https URL ([#49](https://github.com/hudake4/Sightline/issues/49)) ([3bf1a79](https://github.com/hudake4/Sightline/commit/3bf1a7942df8173717ebdd6837cc74abf16eaaef))
+* **data:** refresh a dataset from disk into the same id ([#50](https://github.com/hudake4/Sightline/issues/50)) ([3e45ee8](https://github.com/hudake4/Sightline/commit/3e45ee85913ff8887450c0f10c06d5c2a362dc51))
+* **explore:** sort bar charts by value or name ([#48](https://github.com/hudake4/Sightline/issues/48)) ([b07922c](https://github.com/hudake4/Sightline/commit/b07922c15daa298d1fef993e6bad4a597b08bddf))
+* **import:** cancellable imports with progress events ([#51](https://github.com/hudake4/Sightline/issues/51)) ([5050139](https://github.com/hudake4/Sightline/commit/50501390c161694cb2ed431c42e87405954cba37))
+* **import:** progress panel with Cancel in the sidebar ([#51](https://github.com/hudake4/Sightline/issues/51)) ([06c3baf](https://github.com/hudake4/Sightline/commit/06c3bafc0dcd6f16dd1dd4f1df02978bedc16bac))
+* **refresh:** refresh URL datasets by downloading again, keep chart sort across refresh ([#48](https://github.com/hudake4/Sightline/issues/48), [#49](https://github.com/hudake4/Sightline/issues/49), [#50](https://github.com/hudake4/Sightline/issues/50)) ([42a1f01](https://github.com/hudake4/Sightline/commit/42a1f01d278b6963f36c1e069f83f8dfc8294787))
+* **ui:** refresh button, kept session and removed-column notes ([#50](https://github.com/hudake4/Sightline/issues/50)) ([a512049](https://github.com/hudake4/Sightline/commit/a51204976e54a75ecafeb08d0874d0cf5803c68c))
+* **updater:** check once per launch and offer to restart or open the release page ([#52](https://github.com/hudake4/Sightline/issues/52)) ([08d64b3](https://github.com/hudake4/Sightline/commit/08d64b33ae83d1f8e29e059dd1936f93d46f9fd8))
+
+
+### Bug Fixes
+
+* **deps:** override unzipper to 0.12.5 for GHSA-2756-j7rr-9464 ([65a247e](https://github.com/hudake4/Sightline/commit/65a247e9a846178f7e75454b391a4c319c52bd9e))
+* **deps:** override unzipper to 0.12.5 for GHSA-2756-j7rr-9464 ([7a37146](https://github.com/hudake4/Sightline/commit/7a371463ad7727db79c8f66fe1fdc426e5d8f165))
+* **import:** ignore drops and other imports while one is running ([#51](https://github.com/hudake4/Sightline/issues/51)) ([8bf8b40](https://github.com/hudake4/Sightline/commit/8bf8b40ee7a79e824be3633d5ce11b512d931063))
+* **open-url:** add the missing space in the dialog's size limit text ([#49](https://github.com/hudake4/Sightline/issues/49)) ([118cc2f](https://github.com/hudake4/Sightline/commit/118cc2f367d66ca2ea9a66e3de64f11de86b2db7))
+* **open-url:** block private hosts by resolved address on every hop ([#49](https://github.com/hudake4/Sightline/issues/49)) ([62555b1](https://github.com/hudake4/Sightline/commit/62555b1c11c041a4b708900cc7b4b2b3f8c4a82c))
+* **open-url:** let the test policy excuse loopback hosts only ([#49](https://github.com/hudake4/Sightline/issues/49)) ([566efd2](https://github.com/hudake4/Sightline/commit/566efd24aa12bbb5ac8ea14e910323e00eee2ec7))
+* **open-url:** one clear message for certificates that cannot be verified ([#49](https://github.com/hudake4/Sightline/issues/49)) ([77ecda3](https://github.com/hudake4/Sightline/commit/77ecda35ff82c2a6a4ff093172f1ea96886b035b))
+* **open-url:** refuse the ports browsers refuse ([#49](https://github.com/hudake4/Sightline/issues/49)) ([1eab07b](https://github.com/hudake4/Sightline/commit/1eab07b598bd36a5a597ed49164a8cdc560b6be0))
+* **open-url:** settle every download whatever the server answers ([#49](https://github.com/hudake4/Sightline/issues/49)) ([36c1d2b](https://github.com/hudake4/Sightline/commit/36c1d2b0a3f745ba6c38ebd04a1b3ae294cd8f50))
+* **open-url:** stop holding every downloaded chunk in memory until the download ends ([#49](https://github.com/hudake4/Sightline/issues/49)) ([6cb4e19](https://github.com/hudake4/Sightline/commit/6cb4e193da723f3ebdf72379183aae853c5dffd0))
+* **scripts:** make the dashboard capture survive migrated pins and a refused screenshot ([#53](https://github.com/hudake4/Sightline/issues/53)) ([c0cbeca](https://github.com/hudake4/Sightline/commit/c0cbecab19331a78b628081d8487e224f2b16365))
+* **scripts:** resolve CodeQL alerts in dev scripts (ReDoS regex, dynamic dispatch, code construction) ([e795b77](https://github.com/hudake4/Sightline/commit/e795b770be777d8045c9edf8ccb98ef02bf22ec5))
+
 ## [0.8.0](https://github.com/hudake4/Sightline/compare/v0.7.0...v0.8.0) (2026-12-06)
 
 
