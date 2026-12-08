@@ -1,6 +1,8 @@
 // Maps the app's in-memory state to and from the workspace file format. Pure functions (plus the legacy
 // localStorage helpers at the bottom) so the round trip can be checked without a UI.
 import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
+import type { CleaningStep, StepStatus } from '../../../shared/cleaning.ts'
+import { describeStep } from '../../../shared/cleaning.ts'
 import { joinKey } from '../../../shared/join'
 import { isUrlRef } from '../../../shared/importUrl.ts'
 import {
@@ -41,6 +43,11 @@ export interface SessionState {
   specs: Record<string, ChartSpec>
   /** Calculated field definitions per dataset id, in dependency order. */
   calcs: Record<string, CalcField[]>
+  /**
+   * Data cleaning steps per dataset id, in the order applied, including switched-off and failed ones (#65). Their status
+   * (applied, failed, …) is not part of the session: it is recomputed whenever the steps are applied, never saved.
+   */
+  cleaning: Record<string, CleaningStep[]>
   /** The dashboard in order: pinned charts and text blocks. */
   pins: DashItem[]
   unresolved: Unresolved[]
@@ -115,6 +122,9 @@ export function toWorkspace(s: SessionState): Workspace {
     const fields = s.calcs[ds.id]
     if (fields?.length) entry.calculatedFields = fields
     else delete entry.calculatedFields
+    const steps = s.cleaning?.[ds.id]
+    if (steps?.length) entry.cleaning = steps
+    else delete entry.cleaning
     entries.push(entry)
   }
   for (const u of s.unresolved) {
@@ -159,12 +169,40 @@ export function snapshot(ws: Workspace): string {
   return JSON.stringify({ ...ws, activeTab: undefined, activeDataset: undefined })
 }
 
-export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): { state: SessionState; notes: string[] } {
+/**
+ * What the app shows for steps that could not be applied: one line per failed or unsupported step. The steps stay in the
+ * list (and in the workspace file), so the user decides whether to remove them.
+ */
+export function cleaningNotes(name: string, steps: CleaningStep[], status: StepStatus[] | undefined): string[] {
+  const out: string[] = []
+  for (const st of status ?? []) {
+    if (st.state !== 'failed' && st.state !== 'unsupported') continue
+    const step = steps.find((s) => s.id === st.id)
+    const what = step ? describeStep(step) : 'A cleaning step'
+    out.push(
+      st.state === 'unsupported'
+        ? `${name}: "${what}" needs a newer version of Sightline, so it was not applied. It is kept in the cleaning steps.`
+        : `${name}: the cleaning step "${what}" could not be applied${st.error ? ` (${st.error})` : ''}. It is kept in the cleaning steps; remove it if you no longer need it.`
+    )
+  }
+  return out
+}
+
+/**
+ * `cleaningStatus` is what happened to each saved cleaning step when the datasets were loaded, by runtime dataset id. It is
+ * not part of the state because it is never saved.
+ */
+export function fromOpened(
+  opened: OpenedWorkspace,
+  defaultSpec: DefaultSpec
+): { state: SessionState; notes: string[]; cleaningStatus: Record<string, StepStatus[]> } {
   const ws = opened.workspace
   const notes = [...opened.warnings]
   const datasets: DatasetInfo[] = []
   const specs: Record<string, ChartSpec> = {}
   const calcs: Record<string, CalcField[]> = {}
+  const cleaning: Record<string, CleaningStep[]> = {}
+  const cleaningStatus: Record<string, StepStatus[]> = {}
   const unresolved: Unresolved[] = []
   const refById = new Map<string, string>()
   const runtimeById = new Map<string, string>()
@@ -178,6 +216,11 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
       runtimeById.set(entry.id, info.id)
       refById.set(entry.id, info.path)
       if (result.calculatedFields?.length) calcs[info.id] = result.calculatedFields
+      if (result.cleaning?.length) {
+        cleaning[info.id] = result.cleaning
+        if (result.cleaningStatus) cleaningStatus[info.id] = result.cleaningStatus
+        notes.push(...cleaningNotes(info.name, result.cleaning, result.cleaningStatus))
+      }
       if (result.message) notes.push(`${info.name}: ${result.message}`)
       const fitted = fitSpec(entry.spec, info, defaultSpec, notes)
       specs[info.id] = fitted
@@ -199,7 +242,7 @@ export function fromOpened(opened: OpenedWorkspace, defaultSpec: DefaultSpec): {
   const activeId = runtimeById.get(ws.activeDataset ?? '') ?? datasets[datasets.length - 1]?.id ?? null
   const wanted = TAB_IDS.find((t) => t === ws.activeTab)
   const tab: Tab = wanted && (activeId || wanted === 'dashboard') ? wanted : activeId ? 'explore' : 'dashboard'
-  return { state: { datasets, specs, calcs, pins, unresolved, tab, activeId, base: ws }, notes }
+  return { state: { datasets, specs, calcs, cleaning, pins, unresolved, tab, activeId, base: ws }, notes, cleaningStatus }
 }
 
 function fitSpec(saved: SavedSpec | undefined, info: DatasetInfo, defaultSpec: DefaultSpec, notes: string[]): ChartSpec {
@@ -233,7 +276,7 @@ export function adopt(
   base: Workspace | null,
   defaultSpec: DefaultSpec,
   target?: Unresolved
-): { spec: ChartSpec; unresolved: Unresolved[]; pins: DashItem[]; base: Workspace | null; notes: string[] } {
+): { spec: ChartSpec; unresolved: Unresolved[]; pins: DashItem[]; base: Workspace | null; notes: string[]; cleaning?: CleaningStep[] } {
   const waiting = findWaiting(info, unresolved, target)
   const notes: string[] = []
   if (!waiting) return { spec: defaultSpec(info), unresolved, pins, base, notes }
@@ -241,6 +284,9 @@ export function adopt(
   const oldSheet = isFileSource(waiting.entry.source) ? waiting.entry.source.sheet : undefined
   return {
     spec: fitSpec(waiting.entry.spec, info, defaultSpec, notes),
+    // The steps the entry waited with: the caller has already applied them to `info` (setCleaningSteps(…, 'restore')) and
+    // keeps them in its session state, so the next save writes them again.
+    ...(waiting.entry.cleaning?.length ? { cleaning: waiting.entry.cleaning } : {}),
     unresolved: unresolved.filter((u) => u !== waiting),
     // Only the pins of this file and worksheet follow it to its new location (a pin without a sheet follows any).
     pins: pins.map((p) => (!isTextBlock(p) && samePath(p.path, oldRef) && (p.sheet === undefined || p.sheet === oldSheet) ? { ...p, path: info.path } : p)),

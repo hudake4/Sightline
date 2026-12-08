@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
-import { canRefresh, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
+import type { CleaningStep, StepStatus } from '../../shared/cleaning'
+import { canRefresh, cleaningIssues, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
 import { isUrlRef } from '../../shared/importUrl'
 import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
@@ -38,6 +39,15 @@ const TABS: { id: Tab; label: string }[] = [
 // StrictMode runs effects twice in dev; launch files must only open once.
 let launched = false
 
+const NO_STEPS: CleaningStep[] = []
+const NO_STATUS: StepStatus[] = []
+
+/** A notice for the steps of `name` that could not be applied when they were restored, or null when all went well. */
+function failedStepsNote(name: string, status: StepStatus[]): string | null {
+  const failed = status.filter((s) => s.state === 'failed').length
+  return failed > 0 ? `${name}: ${failed} cleaning step${failed === 1 ? '' : 's'} could not be applied. They stay in the Cleaning steps list on the Insights tab.` : null
+}
+
 export function App(): React.JSX.Element {
   const [datasets, setDatasets] = useState<DatasetInfo[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -47,6 +57,10 @@ export function App(): React.JSX.Element {
   const [sharedFilters, setSharedFilters] = useState(loadSharedFilters)
   /** Calculated field definitions per dataset id, in dependency order. */
   const [calcs, setCalcs] = useState<Record<string, CalcField[]>>({})
+  /** Cleaning steps per dataset id (#65), in the order they apply, including those switched off or failed. Saved in the workspace. */
+  const [cleaning, setCleaning] = useState<Record<string, CleaningStep[]>>({})
+  /** What happened to each step the last time they were applied. Never saved: it is rebuilt whenever the steps are applied. */
+  const [cleaningStatus, setCleaningStatus] = useState<Record<string, StepStatus[]>>({})
   const [errors, setErrors] = useState<string[]>([])
   const [notes, setNotes] = useState<string[]>([])
   /** Multi-sheet workbooks waiting for the user to choose sheets; the first one is shown. */
@@ -91,11 +105,14 @@ export function App(): React.JSX.Element {
 
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
-  const workspace = useMemo(() => toWorkspace({ datasets, specs, calcs, pins, unresolved, tab, activeId, base }), [datasets, specs, calcs, pins, unresolved, tab, activeId, base])
+  const workspace = useMemo(
+    () => toWorkspace({ datasets, specs, calcs, cleaning, pins, unresolved, tab, activeId, base }),
+    [datasets, specs, calcs, cleaning, pins, unresolved, tab, activeId, base]
+  )
   const dirty = saved === null ? datasets.length + pins.length + unresolved.length > 0 : snapshot(workspace) !== saved
   // Handlers that run after an await read the latest values from here instead of a stale closure.
-  const live = useRef({ unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters })
-  live.current = { unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters }
+  const live = useRef({ unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters, cleaning })
+  live.current = { unresolved, pins, base, workspace, wsFile, datasets, specs, sharedFilters, cleaning }
 
   const receive = useCallback(async (res: OpenResult, target?: Unresolved): Promise<void> => {
     setErrors(res.errors)
@@ -109,12 +126,28 @@ export function App(): React.JSX.Element {
     const before = waiting
     const fresh: Record<string, ChartSpec> = {}
     const restored: Record<string, CalcField[]> = {}
+    const restoredSteps: Record<string, CleaningStep[]> = {}
+    const restoredStatus: Record<string, StepStatus[]> = {}
     const loaded: DatasetInfo[] = []
     const adoptNotes: string[] = []
     for (let i = 0; i < res.datasets.length; i++) {
       let d = res.datasets[i]
+      const entry = findWaiting(d, waiting, i === 0 ? target : undefined)?.entry
+      // Cleaning steps come back before the calculated fields, which may read the cleaned columns. A step that no longer
+      // applies is kept (and reported) so that saving the workspace does not lose it.
+      const steps = entry?.cleaning
+      if (steps?.length) {
+        restoredSteps[d.id] = steps
+        const r = await window.sightline.setCleaningSteps(d.id, steps, 'restore')
+        if (r.ok) {
+          d = r.dataset
+          restoredStatus[d.id] = r.status
+          const note = failedStepsNote(d.name, r.status)
+          if (note) adoptNotes.push(note)
+        } else adoptNotes.push(`${d.name}: cleaning steps could not be restored: ${r.error}`)
+      }
       // The saved calculated fields come back first, so a chart that uses one is not cut down to the file's own columns.
-      const fields = findWaiting(d, waiting, i === 0 ? target : undefined)?.entry.calculatedFields
+      const fields = entry?.calculatedFields
       if (fields?.length) {
         const r = await window.sightline.setCalculatedFields(d.id, fields)
         if (r.ok) {
@@ -134,6 +167,8 @@ export function App(): React.JSX.Element {
     setNotes([...warnings, ...adoptNotes])
     setDatasets((prev) => [...prev, ...loaded])
     setCalcs((prev) => ({ ...prev, ...restored }))
+    setCleaning((prev) => ({ ...prev, ...restoredSteps }))
+    setCleaningStatus((prev) => ({ ...prev, ...restoredStatus }))
     setSpecs((prev) => ({ ...prev, ...fresh }))
     setActiveId(loaded[loaded.length - 1].id)
     if (waiting === before) setTab('profile')
@@ -187,6 +222,11 @@ export function App(): React.JSX.Element {
     setDatasets(state.datasets)
     setSpecs(state.specs)
     setCalcs(state.calcs)
+    setCleaning(state.cleaning)
+    // How each step fared while the workspace loaded (the steps themselves came back in `state.cleaning`).
+    const status: Record<string, StepStatus[]> = {}
+    for (const e of opened.entries) if (e.status === 'loaded' && e.dataset && e.cleaningStatus) status[e.dataset.id] = e.cleaningStatus
+    setCleaningStatus(status)
     setPins(state.pins)
     setUnresolved(state.unresolved)
     setBase(state.base)
@@ -196,6 +236,7 @@ export function App(): React.JSX.Element {
     // A restored session was never saved to a file on purpose, so it counts as unsaved until the user saves it.
     setSaved(opened.restored ? null : snapshot(toWorkspace(state)))
     setErrors([])
+    // `opening` already has one line for each step that could not be applied (fromOpened), so no summary is added here.
     setNotes(pending > 0 ? [`${pending} file${pending === 1 ? '' : 's'} could not be loaded. Locate ${pending === 1 ? 'it' : 'them'} in the sidebar; the rest of the workspace is ready.`, ...opening] : opening)
   }, [])
 
@@ -337,6 +378,8 @@ export function App(): React.JSX.Element {
     const rest = datasets.filter((d) => d.id !== id)
     setDatasets(rest)
     setCalcs(({ [id]: _closed, ...others }) => others)
+    setCleaning(({ [id]: _closed, ...others }) => others)
+    setCleaningStatus(({ [id]: _closed, ...others }) => others)
     if (activeId === id) setActiveId(rest[rest.length - 1]?.id ?? null)
   }
 
@@ -378,6 +421,9 @@ export function App(): React.JSX.Element {
         const { [id]: _old, ...others } = prev
         return res.calcFields.length > 0 ? { ...others, [id]: res.calcFields } : others
       })
+      // The steps stay as they are; only what happened to them on the new data changes (a step may no longer apply).
+      const stepStatus = res.cleaningStatus
+      if (stepStatus) setCleaningStatus((prev) => ({ ...prev, [id]: stepStatus }))
       if (explore) {
         setSpecs((s) => ({ ...s, [id]: explore.spec }))
         setRemoved(({ [id]: _old, ...others }) => (explore.removed.length > 0 ? { ...others, [id]: explore.removed } : others))
@@ -391,6 +437,7 @@ export function App(): React.JSX.Element {
           rowsAfter: next.rowCount,
           changes: res.changes,
           calcFailures: res.calcFailures,
+          cleaningIssues: cleaningIssues(live.current.cleaning[id], res.cleaningStatus),
           uses,
           ignoredFilters: [...new Set(filtersWithout(shared[sharedKey(next)] ?? [], next.columns).map((f) => f.field))],
           staleJoins: staleJoins(next, all).map((d) => d.name),
@@ -414,6 +461,62 @@ export function App(): React.JSX.Element {
     setCalcs((prev) => ({ ...prev, [id]: fields }))
     setSpecs((prev) => (prev[id] ? { ...prev, [id]: pruneSpec(prev[id], res.dataset, rename) } : prev))
     return null
+  }
+
+  /**
+   * Replaces a dataset's cleaning steps (#65): adds one from an Insights finding, switches one on or off, or removes one.
+   * The engine rebuilds the cleaned data (strict: it refuses when a calculated field would stop working) and every view
+   * of the dataset is looked up again. Resolves to an error message for the caller to show, or `null` when it worked.
+   */
+  const applyCleaning = async (id: string, steps: CleaningStep[]): Promise<string | null> => {
+    if (importBlocked()) return 'An import or refresh is running. Try again when it has finished.'
+    setBusy(true)
+    try {
+      const res = await window.sightline.setCleaningSteps(id, steps)
+      if (!res.ok) return res.error
+      const { datasets: all, specs: allSpecs, pins: pinned } = live.current
+      const next = res.dataset
+      // The Explore chart loses the columns the steps took away (e.g. the "<column> #" code of a text column turned into numbers).
+      const explore = allSpecs[id] ? fitSpecToColumns(allSpecs[id], next.columns) : null
+      const lines = res.calcFailures.map((f) => `Calculated field "${f.name}" no longer works and was removed: ${f.error}`)
+      if (explore && explore.removed.length > 0) lines.push(`The Explore chart used ${explore.removed.map((c) => `"${c}"`).join(', ')}, which the cleaning steps no longer leave in the data.`)
+      for (const p of pinned) {
+        if (isTextBlock(p) || !pinMatches(p, next)) continue
+        const { removed } = fitSpecToColumns(p.spec, next.columns)
+        if (removed.length > 0) lines.push(`Dashboard chart "${p.title}" used ${removed.map((c) => `"${c}"`).join(', ')}, which the cleaning steps no longer leave in the data.`)
+      }
+      const joins = staleJoins(next, all).map((d) => d.name)
+      if (joins.length > 0) lines.push(`${joins.map((n) => `"${n}"`).join(', ')} ${joins.length === 1 ? 'was' : 'were'} built from the data before this change. Create the join again to use the cleaned rows.`)
+      setDatasets((prev) => prev.map((d) => (d.id === id ? next : d)))
+      setCleaning((prev) => {
+        const { [id]: _old, ...others } = prev
+        return steps.length > 0 ? { ...others, [id]: steps } : others
+      })
+      setCleaningStatus((prev) => {
+        const { [id]: _old, ...others } = prev
+        return steps.length > 0 ? { ...others, [id]: res.status } : others
+      })
+      if (res.calcFailures.length > 0) {
+        setCalcs((prev) => {
+          const gone = new Set(res.calcFailures.map((f) => f.name))
+          const kept = (prev[id] ?? []).filter((f) => !gone.has(f.name))
+          const { [id]: _old, ...others } = prev
+          return kept.length > 0 ? { ...others, [id]: kept } : others
+        })
+      }
+      if (explore) {
+        setSpecs((s) => ({ ...s, [id]: explore.spec }))
+        setRemoved(({ [id]: _old, ...others }) => (explore.removed.length > 0 ? { ...others, [id]: explore.removed } : others))
+      }
+      setRevisions((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }))
+      setErrors([])
+      setNotes(lines)
+      return null
+    } catch (e) {
+      return (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    } finally {
+      setBusy(false)
+    }
   }
 
   // Creating a join that is already loaded returns the same dataset.
@@ -488,7 +591,7 @@ export function App(): React.JSX.Element {
               <button className="ds-main" aria-current={d.id === activeId ? 'true' : undefined} onClick={() => setActiveId(d.id)} title={d.join ? d.name : d.path}>
                 <span className="ds-name">{d.name}</span>
                 <span className="muted small-text">
-                  {d.rowCount.toLocaleString()} rows · {d.columns.length} cols
+                  {d.rowCount.toLocaleString()} rows · {d.columns.length} cols{cleaning[d.id]?.some((s) => s.enabled !== false) ? ' · cleaned' : ''}
                 </span>
               </button>
               {canRefresh(d) && (
@@ -620,7 +723,18 @@ export function App(): React.JSX.Element {
                 onCalcs={(fields, rename) => saveCalcs(active.id, fields, rename)}
               />
             ) : (
-              <InsightsView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} onOpen={openInsight} />
+              // Not remounted on a new revision: the steps list and the open dialog keep their place (and keyboard focus)
+              // while the findings are looked up again.
+              <InsightsView
+                key={active.id}
+                dataset={active}
+                revision={revisions[active.id] ?? 0}
+                steps={cleaning[active.id] ?? NO_STEPS}
+                status={cleaningStatus[active.id] ?? NO_STATUS}
+                busy={busy}
+                onOpen={openInsight}
+                onCleaning={(steps) => applyCleaning(active.id, steps)}
+              />
             )}
           </ErrorBoundary>
         </div>

@@ -2,7 +2,9 @@ import { stat } from 'node:fs/promises'
 import type { DatasetInfo, SheetChoice, RefreshResult } from '../shared/types'
 import { isImportCanceled } from '../shared/import.ts'
 import { diffColumns, refreshSource } from '../shared/refresh.ts'
+import type { StepStatus } from '../shared/cleaning.ts'
 import { calculatedFieldsOf, restoreCalculatedFields } from './calcFields.ts'
+import { cleaningStepsOf, restoreCleaningSteps } from './cleaning.ts'
 import * as db from './db.ts'
 import { releaseWorkbook } from './excel.ts'
 import { openUrlDataset, type OpenUrlOptions } from './openUrl.ts'
@@ -17,6 +19,8 @@ import { openUrlDataset, type OpenUrlOptions } from './openUrl.ts'
 //  - the dataset's calculated fields, re-applied one by one so a field whose input column vanished is reported and the others
 //    still work (calcFields.ts `restoreCalculatedFields`), inside importFile's `prepare` hook so the id never answers with a
 //    half-restored dataset;
+//  - the dataset's cleaning steps (#65), re-applied first and the same way (a step that no longer fits is reported in
+//    `cleaningStatus` and skipped, never fatal), because the calculated fields read the cleaned columns;
 //  - the dataset's name (Excel sheets add " / sheet" on import) and a report of added / removed / retyped columns.
 // What the session keeps (charts, filters, pins) lives in the renderer and is reconciled there.
 
@@ -62,10 +66,15 @@ export async function refreshDataset(id: string, importer: Importer = db.importF
       }
     }
     const fields = calculatedFieldsOf(old)
+    const steps = cleaningStepsOf(old)
     let outcome: Awaited<ReturnType<typeof restoreCalculatedFields>> = { applied: [], failures: [] }
+    let cleaningStatus: StepStatus[] = []
     releaseWorkbook() // never serve a parsed workbook from before the edit
     const prepare = async (fresh: db.Dataset): Promise<void> => {
       fresh.name = old.name
+      // Cleaning first (#65): the calculated fields read the cleaned columns. A step that no longer applies is reported and
+      // kept (the renderer keeps listing it); it never fails the refresh.
+      if (steps.length) cleaningStatus = (await restoreCleaningSteps(fresh, steps)).status
       outcome = await restoreCalculatedFields(fresh, fields)
       // Closed while it was loading: do not bring it back.
       if (!db.loadedDatasets().some((d) => d.id === id)) throw new Error(`${old.name} was closed`)
@@ -73,7 +82,7 @@ export async function refreshDataset(id: string, importer: Importer = db.importF
     const dataset = source.url
       ? await openUrlDataset(source.path, { ...urlOptions, prepare }, id)
       : await importer(source.path, source.sheet, { replaceId: id, prepare })
-    return { ok: true, dataset, changes: diffColumns(old.columns, dataset.columns), calcFields: outcome.applied, calcFailures: outcome.failures }
+    return { ok: true, dataset, changes: diffColumns(old.columns, dataset.columns), calcFields: outcome.applied, calcFailures: outcome.failures, ...(steps.length ? { cleaningStatus } : {}) }
   } catch (e) {
     if (isImportCanceled(e)) return { ok: false, canceled: true, error: `Refresh of ${old.name} was canceled.${unchanged}` }
     return { ok: false, canceled: false, error: `Could not refresh ${old.name}: ${reason(e).replace(/\.$/, '')}.${unchanged}` }

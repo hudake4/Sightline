@@ -153,6 +153,36 @@ try {
   check(fact('gaps-order_date', 'Periods without rows').startsWith('2 of'), 'and counts the two that are empty from end to end', fact('gaps-order_date', 'Periods without rows'))
   check(!byId.has('trend-id') && !byId.has('trend-score'), 'does not invent trends in identifiers or noise')
 
+  // One-click fixes (#65): the four fixable findings carry the step that would resolve them
+  const fixes = (id: string) => byId.get(id)?.fixes
+  check(JSON.stringify(fixes('dupes')) === JSON.stringify([{ label: 'Remove duplicate rows', step: { kind: 'removeDuplicates' } }]), 'duplicates offer "Remove duplicate rows"', fixes('dupes'))
+  check(
+    JSON.stringify(fixes('textparse-amount_text')) === JSON.stringify([{ label: 'Convert to numbers', step: { kind: 'convertType', column: 'amount_text', to: 'number' } }]),
+    'numbers stored as text offer a conversion to numbers',
+    fixes('textparse-amount_text')
+  )
+  check(
+    JSON.stringify(fixes('textparse-mixed_text')) === JSON.stringify([{ label: 'Convert to numbers', step: { kind: 'convertType', column: 'mixed_text', to: 'number' } }]),
+    'a number field spoiled by N/A offers the same conversion',
+    fixes('textparse-mixed_text')
+  )
+  check(JSON.stringify(fixes('variants-region')) === JSON.stringify([{ label: 'Merge spellings', step: { kind: 'mergeVariants', column: 'region' } }]), 'spelling variants offer "Merge spellings"', fixes('variants-region'))
+  check(
+    JSON.stringify(fixes('missing-notes')) ===
+      JSON.stringify([
+        { label: 'Fill empty values…', step: { kind: 'fillMissing', column: 'notes', with: 'value', value: 'Unknown' } },
+        { label: 'Drop rows without a value', step: { kind: 'dropMissing', column: 'notes' } }
+      ]),
+    'a partly empty text field offers fill with "Unknown" or drop rows',
+    fixes('missing-notes')
+  )
+  check(!byId.has('textparse-region') && !byId.has('variants-units'), 'no fix is attached to a field the check does not report')
+  check(
+    report.insights.filter((i) => i.fixes).every((i) => /^(dupes|missing-|textparse-|variants-)/.test(i.id)),
+    'only the four fixable kinds of finding carry fixes',
+    report.insights.filter((i) => i.fixes).map((i) => i.id)
+  )
+
   check(new Set(report.insights.map((i) => i.id)).size === report.insights.length, 'every finding has its own id')
   check(report.insights.every((i) => i.facts?.length && i.advice && i.detail && i.title), 'every finding carries facts, detail and advice')
   check(!/NaN|undefined|Infinity|\[object/.test(JSON.stringify(report.insights)), 'no finding prints NaN, undefined or Infinity')
@@ -168,6 +198,20 @@ try {
   check(again !== report, 'a calculated field refreshes the findings')
   check(!again.insights.some((i) => i.category === 'correlation' && i.columns?.includes('revenue x2') && i.columns?.includes('revenue')), 'a field and its own copy are not reported as related')
   check(again.notes.some((x) => /calculated field/.test(x)), 'and says it left that out', again.notes)
+  await calc.setCalculatedFields(ds.id, [])
+
+  // A calculated field is not part of the imported data, so findings about it offer no fix
+  const mirror = await calc.setCalculatedFields(ds.id, [
+    { name: 'notes copy', expression: '[notes]' },
+    { name: 'region copy', expression: '[region]' }
+  ])
+  check(mirror.ok, 'adds calculated copies of a gappy and a misspelled field', mirror.ok ? undefined : mirror)
+  const mirrored = await insights(ds.id)
+  const copyIds = ['missing-notes copy', 'variants-region copy']
+  check(copyIds.every((id) => mirrored.insights.some((i) => i.id === id)), 'findings about the copies are still reported', mirrored.insights.map((i) => i.id).filter((id) => /copy/.test(id)))
+  check(copyIds.every((id) => !mirrored.insights.find((i) => i.id === id)?.fixes), 'but they carry no fixes')
+  check(!!mirrored.insights.find((i) => i.id === 'missing-notes')?.fixes && !!mirrored.insights.find((i) => i.id === 'variants-region')?.fixes, 'while the source fields keep theirs')
+  check(mirrored.insights.filter((i) => i.columns?.some((name) => / #$/.test(name))).every((i) => !i.fixes), 'and no finding about a coded column carries fixes')
   await calc.setCalculatedFields(ds.id, [])
 
   // One broken check must not take the others down
@@ -207,6 +251,29 @@ try {
   check(r === null || (r.insights.length === 0 && r.notes.some((x) => /no rows/.test(x))), 'a file with only a header is handled')
   r = await tryCsv('all-null.csv', `a,b\n${lots((i) => `${i},`)}\n`)
   check(r?.insights.some((i) => i.id === 'missing-b' && /completely empty/.test(i.title)), 'a column with no values is called empty, not 100% empty')
+  check(r?.insights.find((i) => i.id === 'missing-b')?.fixes === undefined, 'and offers no fix, since dropping rows without a value would remove every row')
+  r = await tryCsv('gappy-num.csv', `a,b\n${lots((i) => `${i},${i % 4 === 0 ? '' : i * 3}`)}\n`)
+  check(
+    JSON.stringify(r?.insights.find((i) => i.id === 'missing-b')?.fixes) ===
+      JSON.stringify([
+        { label: 'Fill empty values…', step: { kind: 'fillMissing', column: 'b', with: 'median' } },
+        { label: 'Drop rows without a value', step: { kind: 'dropMissing', column: 'b' } }
+      ]),
+    'a partly empty numeric column offers fill with the median',
+    r?.insights.find((i) => i.id === 'missing-b')?.fixes
+  )
+  r = await tryCsv('gappy-types.csv', `a,when,flag,note\n${lots((i) => `${i},${i % 4 === 0 ? '' : `2024-01-${String(1 + (i % 28)).padStart(2, '0')}`},${i % 4 === 1 ? '' : i % 3 === 0 ? 'true' : 'false'},${i % 4 === 2 ? '' : `n${i % 5}`}`)}\n`)
+  const fillOf = (id: string): unknown => r?.insights.find((i) => i.id === id)?.fixes?.[0]?.step
+  check(JSON.stringify(fillOf('missing-flag')) === JSON.stringify({ kind: 'fillMissing', column: 'flag', with: 'mostCommon' }), 'a partly empty boolean column offers fill with the most common value', fillOf('missing-flag'))
+  check(JSON.stringify(fillOf('missing-when')) === JSON.stringify({ kind: 'fillMissing', column: 'when', with: 'value' }), 'a partly empty date column offers a fill that still needs a value', fillOf('missing-when'))
+  check(JSON.stringify(fillOf('missing-note')) === JSON.stringify({ kind: 'fillMissing', column: 'note', with: 'value', value: 'Unknown' }), 'a partly empty text column offers "Unknown"', fillOf('missing-note'))
+  r = await tryCsv('text-dates.csv', `d,n\n${lots((i) => `${i % 20 === 19 ? 'unknown' : `2024-01-${String(1 + (i % 28)).padStart(2, '0')}`},${i}`)}\n`)
+  const dateFix = r?.insights.find((i) => i.id === 'textparse-d')?.fixes
+  check(
+    JSON.stringify(dateFix) === JSON.stringify([{ label: 'Convert to dates', step: { kind: 'convertType', column: 'd', to: 'date' } }]),
+    'dates stored as text (one entry spoils the import) offer a conversion to dates',
+    dateFix ?? r?.insights.map((i) => i.id)
+  )
   r = await tryCsv('constant-num.csv', `a,b\n${lots((i) => `${i},5`)}\n`)
   check(r !== null && !r.insights.some((i) => i.category === 'correlation'), 'a numeric column that never changes is not correlated')
   r = await tryCsv('odd-names.csv', `"we""ird","[brackets]","semi;colon",'quote\n${lots((i) => `${(i * 7) % 59},${((i * 7) % 59) * 2 + (i % 3)},${i % 4},x${i % 3}`)}\n`)
