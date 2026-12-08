@@ -40,7 +40,7 @@ const MAX_PROFILE_TOP = 8
 
 export interface Dataset extends DatasetInfo {
   table: string
-  /** Underlying table when calculated fields put a view (`table`) in front of it. */
+  /** The imported table, when `table` is something in front of it: the calculated-field view or the cleaned copy (cleaning.ts). */
   base?: string
   profile?: DatasetProfile
 }
@@ -167,9 +167,16 @@ function importSource(ext: string, path: string): string | null {
   }
 }
 
+/** Everything a dataset can have built on its imported table `raw`: the calculated-field view, the cleaned copy (#65) and its staging table. */
+async function dropBuilt(raw: string): Promise<void> {
+  await run(`DROP VIEW IF EXISTS ${raw}_calc`)
+  await run(`DROP TABLE IF EXISTS ${raw}_clean_next`)
+  await run(`DROP TABLE IF EXISTS ${raw}_clean`)
+  await run(`DROP TABLE IF EXISTS ${raw}`)
+}
+
 async function dropTables(ds: Dataset): Promise<void> {
-  if (ds.base) await run(`DROP VIEW IF EXISTS ${ds.table}`)
-  await run(`DROP TABLE IF EXISTS ${ds.base ?? ds.table}`)
+  await dropBuilt(ds.base ?? ds.table)
 }
 
 export async function importFile(path: string, sheet?: SheetChoice, opts: ImportOptions = {}): Promise<DatasetInfo> {
@@ -200,12 +207,8 @@ export async function importFile(path: string, sheet?: SheetChoice, opts: Import
   const aborted = (): void => {
     if (signal?.aborted) throw new ImportCanceledError()
   }
-  /** Removes everything a half-finished import can have created. Safe to repeat; runs on the shared connection. */
-  const dropStaged = (): Promise<void> =>
-    outsideLease(async () => {
-      await run(`DROP VIEW IF EXISTS ${table}_calc`)
-      await run(`DROP TABLE IF EXISTS ${table}`)
-    }).catch(() => undefined)
+  /** Removes everything a half-finished import (or its `prepare`, which may clean the data) can have created. Safe to repeat; runs on the shared connection. */
+  const dropStaged = (): Promise<void> => outsideLease(() => dropBuilt(table)).catch(() => undefined)
 
   /** The whole load, on the import's own leased connection. Resolves with a dataset that is not registered yet. */
   const stage = async (): Promise<Dataset> => {

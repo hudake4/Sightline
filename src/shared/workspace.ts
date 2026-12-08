@@ -11,6 +11,7 @@
 import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
+import { sanitizeCleaningSteps, type CleaningStep, type StepStatus } from './cleaning.ts'
 import { JOIN_TYPES } from './join'
 import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, SheetChoice, TimeBin } from './types'
 
@@ -41,6 +42,12 @@ export interface WorkspaceDataset extends Extra {
   spec?: SavedSpec
   /** Calculated fields defined on this dataset, in dependency order; re-applied when the dataset is loaded. */
   calculatedFields?: CalcField[]
+  /**
+   * Data cleaning steps (#65), in the order they are applied, including switched-off and failed ones (they are kept so
+   * nothing is lost silently). Re-applied when the dataset is loaded, before the calculated fields. Added without a version
+   * bump: an older build keeps the field untouched. A step kind this build does not know is kept as it is.
+   */
+  cleaning?: CleaningStep[]
 }
 
 export interface WorkspacePin extends Extra {
@@ -94,6 +101,13 @@ export interface OpenedEntry {
   message?: string
   /** The calculated fields that were applied to `dataset`, so the app can keep editing them. */
   calculatedFields?: CalcField[]
+  /**
+   * The cleaning steps saved for `dataset` (all of them, including those that failed or are off), so the app keeps listing
+   * and saving them. Present whenever the entry has steps and the dataset loaded.
+   */
+  cleaning?: CleaningStep[]
+  /** What happened to each step when it was re-applied. Never saved: it is recomputed on every load. */
+  cleaningStatus?: StepStatus[]
 }
 
 export interface OpenedWorkspace {
@@ -293,6 +307,12 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
       else delete entry.calculatedFields
       const wanted = Array.isArray(d.calculatedFields) ? d.calculatedFields.length : 0
       if (fields.length < wanted || !Array.isArray(d.calculatedFields)) warnings.push(`Dropped calculated fields for "${d.id}" that were not valid.`)
+    }
+    if (d.cleaning !== undefined) {
+      const { steps, dropped } = sanitizeCleaningSteps(d.cleaning)
+      if (steps.length > 0) entry.cleaning = steps
+      else delete entry.cleaning
+      if (dropped > 0) warnings.push(`Dropped ${dropped} cleaning step${dropped === 1 ? '' : 's'} for "${d.id}" that ${dropped === 1 ? 'was' : 'were'} not valid.`)
     }
     datasets.push(entry)
   }

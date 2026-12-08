@@ -6,6 +6,7 @@ import * as db from './db'
 import * as excel from './excel'
 import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
+import { previewCleaningStep, setCleaningSteps } from './cleaning'
 import * as joins from './join'
 import { registerExportIpc } from './exportIpc'
 import { registerDashboardExportIpc } from './exportDashboardIpc'
@@ -16,6 +17,7 @@ import { registerOpenUrlIpc } from './openUrlIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { registerUpdaterIpc, startAutoUpdate } from './updater'
 import { cancelChannel } from './queryChannels'
+import type { CleaningMode, CleaningStep, CleaningStepDraft } from '../shared/cleaning'
 import type { BreakdownSpec, CalcField, ChartSpec, JoinDef, OpenResult, SheetChoice } from '../shared/types'
 import type { DataPageRequest } from '../shared/types'
 import { isImportCanceled } from '../shared/import'
@@ -121,6 +123,8 @@ function registerIpc(): void {
   ipcMain.handle('close-dataset', (_e, id: string) => db.closeDataset(id))
   ipcMain.handle('check-calc', (_e, id: string, field: CalcField, editing?: string) => checkCalculatedField(id, field, editing))
   ipcMain.handle('set-calcs', (_e, id: string, fields: CalcField[]) => setCalculatedFields(id, fields))
+  ipcMain.handle('cleaning-preview', (e, id: string, draft: CleaningStepDraft, channel?: string) => onChannel(e, channel, () => previewCleaningStep(id, draft)))
+  ipcMain.handle('set-cleaning', (_e, id: string, steps: CleaningStep[], mode?: CleaningMode) => setCleaningSteps(id, steps, mode))
   ipcMain.handle('join-preview', (_e, def: JoinDef) => joins.joinPreview(def))
   ipcMain.handle('create-join', (_e, def: JoinDef) => joins.createJoin(def))
   ipcMain.handle('export-pdf', async (event, defaultName: string) => {

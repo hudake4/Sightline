@@ -1,5 +1,7 @@
+import type { CleaningFix, CleaningStepDraft } from '../shared/cleaning'
 import type { ColumnProfile, DatasetProfile, Insight, InsightFact, InsightReport } from '../shared/types'
 import { calculatedInputs } from './calcFields.ts'
+import { dateFromText, numberFromText, variantKey } from './cleanSql.ts'
 import { get, ident, lit, num, profile, run, type Dataset } from './db.ts'
 import { anova, corrPValue, formatP, idLikeName, isNumericIdentifier, isYearLike, linearFit, PLACEHOLDERS, type Group } from './insightStats.ts'
 
@@ -63,6 +65,29 @@ interface Ctx {
 
 const cast = (name: string): string => `CAST(${ident(name)} AS DOUBLE)`
 const asText = (name: string): string => `CAST(${ident(name)} AS VARCHAR)`
+
+/**
+ * Whether a column can take a cleaning step. Steps run on the imported table, below the calculated fields and the
+ * automatic "<col> #" codes, so only columns that exist in the imported data qualify.
+ */
+function cleanable(ds: Dataset, name: string): boolean {
+  const col = ds.columns.find((x) => x.name === name)
+  return !!col && !col.calculated && !col.coded
+}
+
+/** The fixes to offer on a finding about `name`; none when the column is not part of the imported data. */
+const fixesFor = (c: Ctx, name: string, fixes: CleaningFix[]): CleaningFix[] | undefined => (cleanable(c.ds, name) ? fixes : undefined)
+
+/**
+ * The suggested fill for empty cells: the median for numbers, the most common value for booleans, "Unknown" for text.
+ * A date has no sensible default, so its fill carries no value and the dialog asks for one.
+ */
+export function fillSuggestion(kind: ColumnProfile['kind'], column: string): CleaningStepDraft {
+  if (kind === 'numeric') return { kind: 'fillMissing', column, with: 'median' }
+  if (kind === 'boolean') return { kind: 'fillMissing', column, with: 'mostCommon' }
+  if (kind === 'temporal') return { kind: 'fillMissing', column, with: 'value' }
+  return { kind: 'fillMissing', column, with: 'value', value: 'Unknown' }
+}
 
 const shape = (c: ColumnProfile) => ({ name: c.name, type: c.type, count: c.count, distinct: c.distinct, min: c.min, max: c.max })
 
@@ -134,7 +159,8 @@ async function duplicates(c: Ctx): Promise<Insight[]> {
       advice: hasId
         ? 'Remove the extra copies at the source before totalling, or confirm that repeated rows are really separate events.'
         : 'No column is unique per row, so identical rows may be separate real events (two identical sales, say). If they are not, remove the extra copies before totalling.',
-      score: Math.min(1, share * 5)
+      score: Math.min(1, share * 5),
+      fixes: [{ label: 'Remove duplicate rows', step: { kind: 'removeDuplicates' } }]
     }
   ]
 }
@@ -220,7 +246,14 @@ async function missing(c: Ctx): Promise<Insight[]> {
         : col.kind === 'numeric'
           ? 'Sums and averages use only the filled rows. If a blank really means zero, fill it in the source; otherwise treat comparisons with caution.'
           : 'Blank labels show up as their own "(null)" group in breakdowns. Fill them in at the source if you can.',
-      score: share
+      score: share,
+      fixes: fixesFor(c, col.name, [
+        {
+          label: 'Fill empty values…',
+          step: fillSuggestion(col.kind, col.name)
+        },
+        { label: 'Drop rows without a value', step: { kind: 'dropMissing', column: col.name } }
+      ])
     }
   })
 }
@@ -270,8 +303,8 @@ async function textProblems(c: Ctx): Promise<Insight[]> {
   const cols = c.p.columns.filter((col) => col.kind === 'text' && col.count > 0).slice(0, 40)
   if (!cols.length) return []
   const holders = PLACEHOLDERS.map(lit).join(', ')
-  const numberOf = (name: string): string => `TRY_CAST(regexp_replace(trim(${asText(name)}), '[,$€£%\\s]', '', 'g') AS DOUBLE)`
-  const dateOf = (name: string): string => `TRY_CAST(trim(${asText(name)}) AS DATE)`
+  const numberOf = (name: string): string => numberFromText(ident(name))
+  const dateOf = (name: string): string => dateFromText(ident(name))
   const exprs = cols.flatMap((col, i) => [
     `count(${numberOf(col.name)})::DOUBLE n${i}`,
     `count(${dateOf(col.name)})::DOUBLE d${i}`,
@@ -321,7 +354,12 @@ async function textProblems(c: Ctx): Promise<Insight[]> {
           bad === 0
             ? `Convert it (for example with ${kind === 'numbers' ? 'NUMBER()' : 'DATE()'} in a calculated field) so it behaves as ${kind === 'numbers' ? 'a measure' : 'a date'}, or fix the format in the source file.`
             : `Blank out or correct the entries that are not ${noun} in the source file. Until then the field is treated as text and cannot be used as ${kind === 'numbers' ? 'a measure' : 'a date axis'}.`,
-        score: bad === 0 ? 0.8 : 1 - good / col.count
+        score: bad === 0 ? 0.8 : 1 - good / col.count,
+        fixes: fixesFor(c, col.name, [
+          kind === 'numbers'
+            ? { label: 'Convert to numbers', step: { kind: 'convertType', column: col.name, to: 'number' } }
+            : { label: 'Convert to dates', step: { kind: 'convertType', column: col.name, to: 'date' } }
+        ])
       })
     } else if (holding > 0) {
       const examples = await run(
@@ -351,7 +389,7 @@ async function labelVariants(c: Ctx): Promise<Insight[]> {
   for (const col of c.p.columns.filter((x) => x.kind === 'text' && x.distinct >= 2 && x.distinct <= 5000 && !c.textIds.has(x.name)).slice(0, 40)) {
     const rows = await run(
       `WITH v AS (SELECT ${asText(col.name)} v, count(*)::DOUBLE n FROM ${c.t} WHERE ${ident(col.name)} IS NOT NULL GROUP BY 1),
-            norm AS (SELECT v, n, lower(trim(regexp_replace(v, '\\s+', ' ', 'g'))) key FROM v),
+            norm AS (SELECT v, n, ${variantKey('v')} key FROM v),
             g AS (SELECT key, sum(n) total, count(*) OVER () groups FROM norm GROUP BY key HAVING count(*) > 1)
        SELECT g.key, g.groups::DOUBLE groups, g.total::DOUBLE total, norm.v, norm.n FROM g JOIN norm USING (key) ORDER BY g.total DESC, g.key, norm.n DESC LIMIT 40`
     )
@@ -377,7 +415,8 @@ async function labelVariants(c: Ctx): Promise<Insight[]> {
       columns: [col.name],
       advice: 'Totals for this field are split across the spellings, so each looks smaller than it is. Standardise them in the source, or recode them in a calculated field before comparing groups.',
       chart: { chart: 'bar', x: col.name, agg: 'count' },
-      score: Math.min(1, touched / c.p.rowCount)
+      score: Math.min(1, touched / c.p.rowCount),
+      fixes: fixesFor(c, col.name, [{ label: 'Merge spellings', step: { kind: 'mergeVariants', column: col.name } }])
     })
   }
   return out

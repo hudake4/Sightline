@@ -1,3 +1,4 @@
+import type { CleaningFix, CleaningMode, CleaningPreview, CleaningResult, CleaningStep, CleaningStepDraft, StepStatus } from './cleaning'
 import type { ImportEvent } from './import'
 import type { ColumnChanges } from './refresh'
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
@@ -239,6 +240,8 @@ export interface Insight {
   score?: number
   /** Chart the user can open to inspect the finding. */
   chart?: Partial<ChartSpec>
+  /** One-click cleaning steps that fix the finding (#65); each becomes a button. */
+  fixes?: CleaningFix[]
 }
 
 export interface InsightReport {
@@ -321,7 +324,7 @@ export type CalcResult = { ok: true; dataset: DatasetInfo } | { ok: false; error
  * changed: the old data is still loaded.
  */
 export type RefreshResult =
-  | { ok: true; dataset: DatasetInfo; changes: ColumnChanges; calcFields: CalcField[]; calcFailures: { name: string; error: string }[] }
+  | { ok: true; dataset: DatasetInfo; changes: ColumnChanges; calcFields: CalcField[]; calcFailures: { name: string; error: string }[]; cleaningStatus?: StepStatus[] }
   | { ok: false; canceled: boolean; error: string }
 
 /** File formats of the data exports. */
@@ -400,6 +403,16 @@ export interface SightlineApi {
   checkCalculatedField(datasetId: string, field: CalcField, editing?: string): Promise<CalcCheck>
   /** Replaces the dataset's calculated fields; all are validated before any change is applied. */
   setCalculatedFields(datasetId: string, fields: CalcField[]): Promise<CalcResult>
+  /**
+   * Data cleaning (#65). What one candidate step would do on top of the dataset's current cleaning, without changing
+   * anything. With a `channel`, a newer request replaces the one still running there (see `chart`).
+   */
+  previewCleaning(datasetId: string, draft: CleaningStepDraft, channel?: string): Promise<CleaningPreview>
+  /**
+   * Replaces the dataset's cleaning steps (all of them, in order, including those switched off). `strict` (the default)
+   * refuses when a calculated field would stop working; `restore` skips such fields and reports them in `calcFailures`.
+   */
+  setCleaningSteps(datasetId: string, steps: CleaningStep[], mode?: CleaningMode): Promise<CleaningResult>
   joinPreview(def: JoinDef): Promise<JoinPreview>
   createJoin(def: JoinDef): Promise<DatasetInfo>
   /** Saves a table (a chart's Table view, the findings list) after asking where; `defaultName` has no extension. */
