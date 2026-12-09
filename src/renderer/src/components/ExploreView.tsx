@@ -12,7 +12,7 @@ import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { fitOverlays } from '../../../shared/overlays.ts'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { hasOverlayControls, OverlayControls } from './OverlayControls'
-import { dictionariesFor, resultTableData } from '../lib/resultTable'
+import { dictionariesFor, hasForecastRows, resultTableData, withForecastRows } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -189,9 +189,13 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   // Exports: the chart's Table view, or the dataset's rows that pass the chart's filters (see main/exportData.ts).
   const exporter = useExport()
   const fileName = chartTitle(spec)
-  const exportResult = (format: ExportFormat): void => {
-    if (result) void exporter.run(() => window.sightline.exportTable(resultTableData(spec, result, dictionariesFor(spec, dataset)), format, fileName))
+  const exportResult = (format: ExportFormat, withForecast = false): void => {
+    if (!result) return
+    // The forecast is an estimate, so it is in a file only when this entry of the menu asked for it.
+    const table = resultTableData(spec, result, dictionariesFor(spec, dataset))
+    void exporter.run(() => window.sightline.exportTable(withForecast ? withForecastRows(table, spec, result) : table, format, withForecast ? `${fileName} (with forecast)` : fileName))
   }
+  const forecastExport = hasForecastRows(spec, result)
   const exportRows = (format: ExportFormat): void =>
     void exporter.run(() => window.sightline.exportDataset(dataset.id, spec.filters, format, `${dataset.name.replace(/\.[^.\\/ ]+(?= \/ |$)/, '')}${spec.filters.length > 0 ? ' (filtered)' : ''}`))
   const rowsHint = `${(result?.matched ?? dataset.rowCount).toLocaleString()} of ${dataset.rowCount.toLocaleString()} rows${spec.filters.length > 0 ? ', chart filters applied' : ''}`
@@ -364,6 +368,12 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
               items={[
                 { label: 'Chart result as CSV', hint: 'The rows of the Table view', disabled: !result, onSelect: () => exportResult('csv') },
                 { label: 'Chart result as Excel', hint: 'The rows of the Table view', disabled: !result, onSelect: () => exportResult('xlsx') },
+                ...(forecastExport
+                  ? [
+                      { label: 'Chart result with forecast as CSV', hint: 'Adds the estimated periods, marked Forecast', onSelect: () => exportResult('csv', true) },
+                      { label: 'Chart result with forecast as Excel', hint: 'Adds the estimated periods, marked Forecast', onSelect: () => exportResult('xlsx', true) }
+                    ]
+                  : []),
                 { label: 'Data rows as CSV', hint: rowsHint, onSelect: () => exportRows('csv') },
                 { label: 'Data rows as Excel', hint: rowsHint, onSelect: () => exportRows('xlsx') }
               ]}

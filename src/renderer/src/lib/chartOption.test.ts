@@ -343,6 +343,84 @@ describe('trend and reference lines (#57)', () => {
     }
   })
 })
+describe('forecast (#67)', () => {
+  const DAY = 86_400_000
+  const t0 = Date.UTC(2024, 0, 1)
+  const rows = Array.from({ length: 10 }, (_, i) => ({ x: new Date(t0 + i * DAY).toISOString().slice(0, 10), y: 10 + i }))
+  const band = (c?: string, y0 = 19) => ({
+    ...(c === undefined ? {} : { c }),
+    n: 10,
+    filled: 0,
+    alpha: 0.5,
+    beta: 0.1,
+    level: 0.95,
+    anchor: { x: t0 + 9 * DAY, y: y0 },
+    points: [1, 2, 3].map((h) => ({ x: t0 + (9 + h) * DAY, y: y0 + h, lo: y0 + h - h, hi: y0 + h + h }))
+  })
+  const line = spec({ chart: 'line', x: 'Day', y: 'Sales', agg: 'sum', forecast: true })
+  const ctx: ChartContext = { dark: false, xKind: 'temporal' }
+  const withForecast = (forecast: ChartResult['forecast']): ChartResult => ({ ...result(rows), forecast })
+
+  it('adds nothing when the spec does not ask, whatever the result holds', () => {
+    expect(seriesOf(buildOption({ ...line, forecast: undefined }, withForecast({ bands: [band()], refused: [] }), ctx))).toHaveLength(1)
+  })
+
+  it('draws a dashed line from the last real point and a shaded interval band, labelled as an estimate', () => {
+    const o = buildOption(line, withForecast({ bands: [band()], refused: [] }), ctx) as Record<string, unknown>
+    const series = seriesOf(o)
+    // The real line, the two stacked series of the band, then the forecast line.
+    expect(series.map((s) => s.name)).toEqual(['Sum of Sales', '', '', 'Forecast (estimate)'])
+    const [lower, width, mid] = series.slice(1)
+    expect(lower.data[0]).toEqual([t0 + 9 * DAY, 19])
+    expect(lower.data.slice(1)).toEqual([[t0 + 10 * DAY, 19], [t0 + 11 * DAY, 19], [t0 + 12 * DAY, 19]])
+    expect(width.data.slice(1)).toEqual([[t0 + 10 * DAY, 2], [t0 + 11 * DAY, 4], [t0 + 12 * DAY, 6]])
+    expect(lower.stack).toBe(width.stack)
+    expect(width.areaStyle).toBeDefined()
+    expect(mid.data[0]).toEqual([t0 + 9 * DAY, 19])
+    expect(mid.data[3]).toEqual([t0 + 12 * DAY, 22, 19, 25])
+    expect((mid.lineStyle as { type: string }).type).toBe('dashed')
+    // The legend names the forecast but not the helper series; the note says what the shading is.
+    expect((o.legend as { data: string[] }).data).toEqual(['Sum of Sales', 'Forecast (estimate)'])
+    expect(JSON.stringify(o.graphic)).toContain('Forecast is an estimate')
+    expect(JSON.stringify(o.graphic)).toContain('95% interval')
+  })
+
+  it('keeps the forecast in the color of its series, and out of the axis tooltip', () => {
+    const grouped = { ...result([{ x: rows[0].x, y: 1, c: 'A' }, { x: rows[0].x, y: 2, c: 'B' }]), forecast: { bands: [band('A'), band('B')], refused: [] } }
+    const series = seriesOf(buildOption({ ...line, color: 'G' }, grouped, ctx))
+    expect(series.map((s) => s.name).filter(Boolean)).toEqual(['A', 'B', 'A forecast (estimate)', 'B forecast (estimate)'])
+    const colorOf = (s: Series): string => (s.itemStyle as { color: string }).color
+    expect(colorOf(series.find((s) => s.name === 'A forecast (estimate)') as Series)).toBe(colorOf(series[0]))
+    expect(colorOf(series.find((s) => s.name === 'B forecast (estimate)') as Series)).toBe(colorOf(series[1]))
+    for (const s of series.slice(2)) expect(s.tooltip).toMatchObject({ trigger: 'item' })
+  })
+
+  it('says why a series was not forecast, in the chart itself', () => {
+    const refused = withForecast({ bands: [], refused: [{ reason: 'it has 5 periods of data and at least 8 are needed' }] })
+    const o = buildOption(line, refused, ctx) as Record<string, unknown>
+    expect(seriesOf(o)).toHaveLength(1)
+    expect(JSON.stringify(o.graphic)).toContain('No forecast: it has 5 periods of data and at least 8 are needed.')
+    const mixed = withForecast({ bands: [band('A')], refused: [{ c: 'B', reason: 'too short' }, { c: 'C', reason: 'too short' }] })
+    const text = JSON.stringify((buildOption({ ...line, color: 'G' }, mixed, ctx) as Record<string, unknown>).graphic)
+    expect(text).toContain('No forecast for B, C: too short.')
+    expect(text).toContain('Forecast is an estimate')
+  })
+
+  it('draws nothing for a chart type or X field a forecast does not apply to', () => {
+    const res = withForecast({ bands: [band()], refused: [] })
+    expect(seriesOf(buildOption({ ...line, chart: 'area' }, res, ctx))).toHaveLength(1)
+    expect(seriesOf(buildOption({ ...line, x: 'Region' }, res, { dark: false, xKind: 'text' }))).toHaveLength(1)
+  })
+
+  it('combines with a trend line and reference lines, and survives dark mode and serialising', () => {
+    const trend = [{ n: 10, slope: 1, intercept: 10, r2: 1, x0: t0, y0: 10, x1: t0 + 9 * DAY, y1: 19 }]
+    const res = { ...withForecast({ bands: [band()], refused: [] }), trend, reference: { average: 14 } }
+    const o = buildOption({ ...line, trend: true, refLines: [{ kind: 'average' }] }, res, { ...ctx, dark: true })
+    expect(seriesOf(o).map((s) => s.name).filter((n) => n !== '')).toEqual(['Sum of Sales', 'Trend · R² 1.00', 'Forecast (estimate)', undefined])
+    expect(() => textOf(o)).not.toThrow()
+  })
+})
+
 describe('every legacy chart type', () => {
   const types: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel', 'calendar']
 

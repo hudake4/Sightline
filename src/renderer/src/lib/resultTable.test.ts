@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChartResult, ChartRow, ChartSpec, ColumnInfo, DatasetInfo } from '../../../shared/types.ts'
-import { dictionariesFor, resultTableData } from './resultTable.ts'
+import { dictionariesFor, hasForecastRows, resultTableData, withForecastRows } from './resultTable.ts'
 
 const spec = (patch: Partial<ChartSpec>): ChartSpec => ({ datasetId: 'd', chart: 'bar', timeBin: 'none', agg: 'sum', filters: [], limit: 30, ...patch })
 const result = (rows: ChartRow[]): ChartResult => ({ rows, truncated: false, matched: rows.length })
@@ -137,5 +137,61 @@ describe('resultTableData: extended charts', () => {
     const t = resultTableData(spec({ chart: 'sankey', wells: { levels: ['Region', 'Channel'] } }), result(rows), {})
     expect(t.columns.map((c) => c.label)).toEqual(['Region', 'Channel', 'Count of records'])
     expect(t.rows).toEqual([['West', 'Online', 5], ['East', 'Store', 2]])
+  })
+})
+
+describe('forecast rows (#67)', () => {
+  const DAY = 86_400_000
+  const t0 = Date.UTC(2025, 0, 1)
+  const band = (c?: string) => ({
+    ...(c === undefined ? {} : { c }),
+    n: 12,
+    filled: 0,
+    alpha: 0.5,
+    beta: 0.1,
+    level: 0.95,
+    anchor: { x: t0, y: 10 },
+    points: [1, 2].map((h) => ({ x: t0 + h * DAY, y: 10 + h, lo: 9 + h, hi: 11 + h }))
+  })
+  const line = spec({ chart: 'line', x: 'Day', y: 'Sales', forecast: true })
+  const real: ChartRow[] = [{ x: '2024-12-31', y: 9 }, { x: '2025-01-01', y: 10 }]
+  const withBands = (bands: ReturnType<typeof band>[]): ChartResult => ({ ...result(real), forecast: { bands, refused: [] } })
+
+  it('never puts the forecast in the table of real data', () => {
+    const t = resultTableData(line, withBands([band()]), {})
+    expect(t.rows).toEqual([['2024-12-31', 9], ['2025-01-01', 10]])
+    expect(t.columns).toHaveLength(2)
+  })
+
+  it('adds the estimates only on request, each marked Forecast with its interval, after the real rows marked Actual', () => {
+    const res = withBands([band()])
+    const t = withForecastRows(resultTableData(line, res, {}), line, res)
+    expect(t.columns.map((c) => c.label)).toEqual(['Day', 'Sum of Sales', 'Kind', 'Forecast lower (95%)', 'Forecast upper (95%)'])
+    expect(t.rows).toEqual([
+      ['2024-12-31', 9, 'Actual', null, null],
+      ['2025-01-01', 10, 'Actual', null, null],
+      ['2025-01-02', 11, 'Forecast', 10, 12],
+      ['2025-01-03', 12, 'Forecast', 11, 13]
+    ])
+    for (const r of t.rows) expect(r).toHaveLength(t.columns.length)
+  })
+
+  it('names the series of a split chart in the forecast rows', () => {
+    const split = spec({ chart: 'line', x: 'Day', y: 'Sales', color: 'Region', forecast: true })
+    const res: ChartResult = { ...result([{ x: '2025-01-01', c: 'West', y: 10 }]), forecast: { bands: [band('West')], refused: [] } }
+    const t = withForecastRows(resultTableData(split, res, {}), split, res)
+    expect(t.columns.map((c) => c.label)).toEqual(['Day', 'Region', 'Sum of Sales', 'Kind', 'Forecast lower (95%)', 'Forecast upper (95%)'])
+    expect(t.rows[1]).toEqual(['2025-01-02', 'West', 11, 'Forecast', 10, 12])
+    for (const r of t.rows) expect(r).toHaveLength(t.columns.length)
+  })
+
+  it('offers nothing when there is no forecast to add, or the spec does not ask for one', () => {
+    const none: ChartResult = { ...result(real), forecast: { bands: [], refused: [{ reason: 'too short' }] } }
+    expect(hasForecastRows(line, none)).toBe(false)
+    expect(hasForecastRows(line, null)).toBe(false)
+    expect(hasForecastRows({ ...line, forecast: undefined }, withBands([band()]))).toBe(false)
+    expect(hasForecastRows({ ...line, chart: 'bar' }, withBands([band()]))).toBe(false)
+    const table = resultTableData(line, none, {})
+    expect(withForecastRows(table, line, none)).toBe(table)
   })
 })

@@ -6,7 +6,8 @@
 //
 // Pure functions (no DOM, no ECharts) so test scripts can run them.
 import { chartDef } from '../../../shared/charts/index.ts'
-import { activeOverlays, REF_NAME, trendName } from '../../../shared/overlays.ts'
+import { periodLabel } from '../../../shared/forecast.ts'
+import { activeOverlays, forecastName, REF_NAME, trendName } from '../../../shared/overlays.ts'
 import type { ChartResult, ChartSpec, LegacyChartType } from '../../../shared/types.ts'
 import type { ResultTableData } from './charts/types.ts'
 import { chartTitle, density, full } from './format.ts'
@@ -155,7 +156,7 @@ export function summarizeTable(spec: ChartSpec, table: ResultTableData, result?:
  * it sits (a dashboard card's own title); it defaults to the chart's generated title. Without a table (nothing has been
  * drawn yet) it still says what the chart is meant to show.
  */
-export function chartAltText(spec: ChartSpec, table: ResultTableData | null, opts: { title?: string; result?: Pick<ChartResult, 'truncated' | 'trend' | 'reference'> | null } = {}): string {
+export function chartAltText(spec: ChartSpec, table: ResultTableData | null, opts: { title?: string; result?: Pick<ChartResult, 'truncated' | 'trend' | 'reference' | 'forecast'> | null } = {}): string {
   const title = (opts.title ?? '').trim() || chartTitle(spec)
   const fields = chartFields(spec)
   const parts = [`${title} (${chartTypeLabel(spec)} chart).`]
@@ -172,13 +173,20 @@ export function chartAltText(spec: ChartSpec, table: ResultTableData | null, opt
  * What the trend and reference lines say, for the text alternative: each trend's direction and R², and the level of every
  * reference line. Empty when the chart draws none (the result is what the query could fit, so it only holds what applies).
  */
-export function overlaySummary(spec: ChartSpec, result?: Pick<ChartResult, 'trend' | 'reference'> | null): string {
+export function overlaySummary(spec: ChartSpec, result?: Pick<ChartResult, 'trend' | 'reference' | 'forecast'> | null): string {
   const out: string[] = []
   const active = activeOverlays(spec, spec.x ? { kind: 'numeric' } : undefined)
   for (const t of active.trend ? (result?.trend ?? []) : []) {
     const direction = t.y1 > t.y0 ? 'rises' : t.y1 < t.y0 ? 'falls' : 'is flat'
     out.push(`${trendName(t.c, null)} ${direction}${t.r2 === null ? '' : `, R² ${t.r2.toFixed(2)}`}.`)
   }
+  // The result only holds a forecast when the chart could draw one (see `activeOverlays`, which a summary cannot ask: it has no column kinds).
+  const forecast = spec.forecast === true && spec.chart === 'line' ? result?.forecast : undefined
+  for (const b of forecast?.bands ?? []) {
+    const last = b.points[b.points.length - 1]
+    if (last) out.push(`${forecastName(b.c)}: ${plural(b.points.length, ['period', 'periods'])} ahead, reaching ${full(last.y)} by ${periodLabel(last.x)}, ${Math.round(b.level * 100)}% interval ${full(last.lo)} to ${full(last.hi)}.`)
+  }
+  for (const r of forecast?.refused ?? []) out.push(`No forecast${r.c === undefined ? '' : ` for ${r.c}`}: ${r.reason}.`)
   const levels: [string, number | null | undefined][] = [
     [REF_NAME.average, active.average ? result?.reference?.average : undefined],
     [REF_NAME.median, active.median ? result?.reference?.median : undefined],

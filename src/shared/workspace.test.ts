@@ -62,6 +62,9 @@ describe('sanitizeSpec', () => {
     expect(sanitizeSpec(saved({ refLines: 'nope' }))).not.toHaveProperty('refLines')
     expect(sanitizeSpec(saved({ refLines: [] }))).not.toHaveProperty('refLines')
     expect((sanitizeSpec(saved({ refLines: [{ kind: 'average' }, { kind: 'average' }, { kind: 'constant' }, { kind: 'constant', value: 'x' }, { kind: 'quartile' }, null, 4] })) as SavedSpec).refLines).toEqual([{ kind: 'average' }])
+    // The forecast (#67) is a switch too.
+    expect(sanitizeSpec(saved({ chart: 'line', forecast: true }))).toMatchObject({ forecast: true })
+    expect(sanitizeSpec(saved({ forecast: 'yes' }))).not.toHaveProperty('forecast')
     // A spec saved before #57 round-trips unchanged.
     expect(sanitizeSpec(saved())).not.toHaveProperty('refLines')
   })

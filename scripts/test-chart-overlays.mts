@@ -200,10 +200,10 @@ assert.deepEqual(
 )
 assert.equal(sanitizeRefLines(Array.from({ length: 20 }, (_, i) => ({ kind: 'constant', value: i }))).length, 6, 'capped')
 const a = activeOverlays({ chart: 'line', x: 'x', trend: true, refLines: [{ kind: 'average' }, { kind: 'constant', value: 7 }] }, numeric)
-assert.deepEqual(a, { trend: true, average: true, median: false, constants: [7] })
+assert.deepEqual(a, { trend: true, forecast: false, average: true, median: false, constants: [7] })
 assert.equal(needsQuery({ ...a, trend: false, average: false }), false)
-assert.deepEqual(activeOverlays({ chart: 'pie', x: 'x', trend: true, refLines: [{ kind: 'average' }] }, numeric), { trend: false, average: false, median: false, constants: [] })
-assert.deepEqual(queryOverlays({ trend: false, refLines: [{ kind: 'constant', value: 1 }, { kind: 'median' }] }), { trend: false, refLines: [{ kind: 'median' }] })
+assert.deepEqual(activeOverlays({ chart: 'pie', x: 'x', trend: true, refLines: [{ kind: 'average' }] }, numeric), { trend: false, forecast: false, average: false, median: false, constants: [] })
+assert.deepEqual(queryOverlays({ trend: false, refLines: [{ kind: 'constant', value: 1 }, { kind: 'median' }] }), { trend: false, forecast: false, refLines: [{ kind: 'median' }] })
 const kept = { chart: 'scatter' as const, x: 'x', trend: true, refLines: [{ kind: 'average' as const }] }
 assert.equal(fitOverlays(kept, numeric), kept, 'nothing to drop: the same spec')
 assert.deepEqual(fitOverlays({ ...kept, chart: 'pie' as never }, numeric), { chart: 'pie', x: 'x' }, 'a pie keeps neither')

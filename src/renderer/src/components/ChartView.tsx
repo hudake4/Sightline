@@ -100,8 +100,8 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
 
   // Opacity and constant reference lines are cosmetic: changing them must redraw, not re-run (and re-sample) the query.
   const forQuery = queryOverlays(spec)
-  const key = JSON.stringify({ ...spec, opacity: undefined, trend: forQuery.trend || undefined, refLines: forQuery.refLines.length > 0 ? forQuery.refLines : undefined })
-  const overlaysKey = JSON.stringify([spec.trend ?? null, spec.refLines ?? null])
+  const key = JSON.stringify({ ...spec, opacity: undefined, trend: forQuery.trend || undefined, forecast: forQuery.forecast || undefined, refLines: forQuery.refLines.length > 0 ? forQuery.refLines : undefined })
+  const overlaysKey = JSON.stringify([spec.trend ?? null, spec.forecast ?? null, spec.refLines ?? null])
   // The spec `result` was computed for. While a newer spec is loading, the old result stays on screen but is never
   // drawn (or tabulated) as if it belonged to the new spec.
   const resultKey = useRef<string | null>(null)

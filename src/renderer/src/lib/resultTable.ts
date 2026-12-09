@@ -2,6 +2,7 @@
 // Explore export writes it, so a file always holds what the user sees (code labels instead of numbers, the same headings).
 import { codeText } from '../../../shared/codes.ts'
 import { isExtendedChart } from '../../../shared/charts/index.ts'
+import { periodLabel } from '../../../shared/forecast.ts'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types.ts'
 import type { ChartContext } from './chartKit.ts'
 import { CHART_RENDERERS, type ResultTableData } from './charts/index.ts'
@@ -57,7 +58,32 @@ function legacyTable(spec: ChartSpec, res: ChartResult, dict: Dictionaries): Res
   }
 }
 
-/** What the Table view lists for a result: every row, however many the view shows at once. */
+/**
+ * What the Table view lists for a result: every row, however many the view shows at once. Only real data: a forecast is an
+ * estimate and is never in this table, so the Table view and the exports built from it hold nothing that was not measured.
+ */
 export function resultTableData(spec: ChartSpec, res: ChartResult, dict: Dictionaries): ResultTableData {
   return isExtendedChart(spec.chart) ? (CHART_RENDERERS[spec.chart].table?.(spec, res) ?? defaultTable(spec, res)) : legacyTable(spec, res, dict)
+}
+
+/** True when the result holds a forecast that can be added to an export (the spec asks for one and a series could be forecast). */
+export const hasForecastRows = (spec: ChartSpec, res: ChartResult | null): boolean => spec.forecast === true && spec.chart === 'line' && (res?.forecast?.bands.length ?? 0) > 0
+
+/**
+ * The result table with the forecast added, for an export the user asked to include it in. Every row gets a "Kind" column
+ * (Actual / Forecast) and the interval's ends, which only forecast rows fill in, so the estimates can never be mistaken for
+ * data once the file is out of Sightline. The line chart's table is X, [color], measure; forecast rows follow the real ones.
+ */
+export function withForecastRows(table: ResultTableData, spec: ChartSpec, res: ChartResult): ResultTableData {
+  const bands = hasForecastRows(spec, res) ? (res.forecast?.bands ?? []) : []
+  if (bands.length === 0) return table
+  const level = Math.round((bands[0]?.level ?? 0.95) * 100)
+  const hasColor = res.rows.some((r) => r.c !== undefined)
+  return {
+    columns: [...table.columns, { label: 'Kind' }, { label: `Forecast lower (${level}%)`, numeric: true }, { label: `Forecast upper (${level}%)`, numeric: true }],
+    rows: [
+      ...table.rows.map((r) => [...r, 'Actual', null, null]),
+      ...bands.flatMap((b) => b.points.map((p) => [periodLabel(p.x), ...(hasColor ? [b.c ?? null] : []), p.y, 'Forecast', p.lo, p.hi]))
+    ]
+  }
 }

@@ -188,6 +188,8 @@ export interface ChartSpec {
   trend?: boolean
   /** Horizontal reference lines (average, median, a fixed value) on charts with a value axis; see shared/overlays.ts. */
   refLines?: RefLine[]
+  /** Project a line chart over dates forward as an estimate with a prediction band (#67); see shared/forecast.ts. */
+  forecast?: boolean
   filters: Filter[]
   limit: number
 }
@@ -219,6 +221,30 @@ export interface TrendFit {
   y1: number
 }
 
+/** The next periods of one series, projected from its history (Holt's linear smoothing). An estimate, never data. */
+export interface ForecastBand {
+  /** The series (color value) the forecast belongs to; absent when the chart is not split by color. */
+  c?: string
+  /** Periods with a value the forecast learned from. */
+  n: number
+  /** Periods between the first and last that had no value and were filled in by a straight line. */
+  filled: number
+  alpha: number
+  beta: number
+  /** Coverage of the interval, 0.95. */
+  level: number
+  /** The last period of the history (start of the period in ms, and its value): where the forecast line starts from. */
+  anchor: { x: number; y: number }
+  /** The projected periods in order: start of the period in ms, the estimate and the ends of its interval. */
+  points: { x: number; y: number; lo: number; hi: number }[]
+}
+
+/** What a chart's forecast came to: a band per series that could be forecast, and the reason for each that could not. */
+export interface ForecastResult {
+  bands: ForecastBand[]
+  refused: { c?: string; reason: string }[]
+}
+
 export interface ChartRow {
   x: string | number | null
   y: number | null
@@ -245,6 +271,8 @@ export interface ChartResult {
   trend?: TrendFit[]
   /** Levels of the `average` and `median` reference lines the spec asked for (null when there is nothing to average). */
   reference?: { average?: number | null; median?: number | null }
+  /** The forecast the spec asked for (#67); absent when none was requested. Never part of `rows`, so exports of the data skip it. */
+  forecast?: ForecastResult
 }
 
 export type InsightSeverity = 'info' | 'notable' | 'warning'

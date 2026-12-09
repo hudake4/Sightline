@@ -445,6 +445,7 @@ describe('describeChange', () => {
 
   it('spec: trend line and reference lines (typing a level groups into one entry)', () => {
     expect(describeChange('spec:A', s0, { ...s0, trend: true }).label).toBe('Change trend line')
+    expect(describeChange('spec:A', s0, { ...s0, forecast: true }).label).toBe('Change forecast')
     const lines = describeChange('spec:A', s0, { ...s0, refLines: [{ kind: 'average' }] })
     expect(lines).toEqual({ label: 'Change reference lines', group: 'refLines:A', windowMs: 500 })
   })
