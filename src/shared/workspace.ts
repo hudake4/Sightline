@@ -12,6 +12,7 @@ import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
 import { mapWells } from './charts/wells.ts'
 import { sanitizeCleaningSteps, type CleaningStep, type StepStatus } from './cleaning.ts'
+import { sanitizeRefLines } from './overlays.ts'
 import { JOIN_TYPES } from './join'
 import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, SheetChoice, TimeBin } from './types'
 
@@ -217,6 +218,13 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
   if (raw.opacity !== undefined && !(typeof raw.opacity === 'number' && raw.opacity >= 0.1 && raw.opacity <= 1)) delete out.opacity
   // A sort this build does not know (or a damaged value) is dropped, which gives the default order.
   if (raw.sort !== undefined && !isBarSort(raw.sort)) delete out.sort
+  // Trend and reference lines (#57): a switch, and a short list of average / median / constant lines.
+  if (raw.trend !== undefined && typeof raw.trend !== 'boolean') delete out.trend
+  if (raw.refLines !== undefined) {
+    const lines = sanitizeRefLines(raw.refLines)
+    if (lines.length > 0) out.refLines = lines
+    else delete out.refLines
+  }
   // Multi-field wells: lists of field names; anything else in a well is dropped, and empty wells go.
   if (raw.wells !== undefined) {
     const wells = isObject(raw.wells) ? mapWells(Object.fromEntries(Object.entries(raw.wells).map(([id, v]) => [id, Array.isArray(v) ? v.filter(isString) : []])), (f) => f) : undefined

@@ -54,6 +54,17 @@ describe('sanitizeSpec', () => {
     expect(sanitizeSpec(saved({ opacity: '0.5' }))).not.toHaveProperty('opacity')
   })
 
+  it('keeps trend and reference lines (#57), and drops damaged ones', () => {
+    const lines = [{ kind: 'average' }, { kind: 'median' }, { kind: 'constant', value: 12.5 }]
+    expect(sanitizeSpec(saved({ chart: 'scatter', trend: true, refLines: lines }))).toMatchObject({ trend: true, refLines: lines })
+    expect(sanitizeSpec(saved({ trend: false }))).toMatchObject({ trend: false })
+    expect(sanitizeSpec(saved({ trend: 'yes' }))).not.toHaveProperty('trend')
+    expect(sanitizeSpec(saved({ refLines: 'nope' }))).not.toHaveProperty('refLines')
+    expect(sanitizeSpec(saved({ refLines: [] }))).not.toHaveProperty('refLines')
+    expect((sanitizeSpec(saved({ refLines: [{ kind: 'average' }, { kind: 'average' }, { kind: 'constant' }, { kind: 'constant', value: 'x' }, { kind: 'quartile' }, null, 4] })) as SavedSpec).refLines).toEqual([{ kind: 'average' }])
+    // A spec saved before #57 round-trips unchanged.
+    expect(sanitizeSpec(saved())).not.toHaveProperty('refLines')
+  })
   it('keeps chart options that are plain settings, and drops the rest', () => {
     const s = sanitizeSpec(saved({ options: { period: 'month', n: 3, on: true, bad: { a: 1 }, nan: NaN, list: [1] } })) as SavedSpec
     expect(s.options).toEqual({ period: 'month', n: 3, on: true })

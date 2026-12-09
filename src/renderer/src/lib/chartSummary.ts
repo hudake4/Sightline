@@ -6,6 +6,7 @@
 //
 // Pure functions (no DOM, no ECharts) so test scripts can run them.
 import { chartDef } from '../../../shared/charts/index.ts'
+import { activeOverlays, REF_NAME, trendName } from '../../../shared/overlays.ts'
 import type { ChartResult, ChartSpec, LegacyChartType } from '../../../shared/types.ts'
 import type { ResultTableData } from './charts/types.ts'
 import { chartTitle, density, full } from './format.ts'
@@ -154,11 +155,36 @@ export function summarizeTable(spec: ChartSpec, table: ResultTableData, result?:
  * it sits (a dashboard card's own title); it defaults to the chart's generated title. Without a table (nothing has been
  * drawn yet) it still says what the chart is meant to show.
  */
-export function chartAltText(spec: ChartSpec, table: ResultTableData | null, opts: { title?: string; result?: Pick<ChartResult, 'truncated'> | null } = {}): string {
+export function chartAltText(spec: ChartSpec, table: ResultTableData | null, opts: { title?: string; result?: Pick<ChartResult, 'truncated' | 'trend' | 'reference'> | null } = {}): string {
   const title = (opts.title ?? '').trim() || chartTitle(spec)
   const fields = chartFields(spec)
   const parts = [`${title} (${chartTypeLabel(spec)} chart).`]
   if (fields.length > 0) parts.push(`Fields: ${fields.join(', ')}.`)
   if (table) parts.push(summarizeTable(spec, table, opts.result))
+  if (table) {
+    const lines = overlaySummary(spec, opts.result)
+    if (lines) parts.push(lines)
+  }
   return parts.join(' ')
+}
+
+/**
+ * What the trend and reference lines say, for the text alternative: each trend's direction and R², and the level of every
+ * reference line. Empty when the chart draws none (the result is what the query could fit, so it only holds what applies).
+ */
+export function overlaySummary(spec: ChartSpec, result?: Pick<ChartResult, 'trend' | 'reference'> | null): string {
+  const out: string[] = []
+  const active = activeOverlays(spec, spec.x ? { kind: 'numeric' } : undefined)
+  for (const t of active.trend ? (result?.trend ?? []) : []) {
+    const direction = t.y1 > t.y0 ? 'rises' : t.y1 < t.y0 ? 'falls' : 'is flat'
+    out.push(`${trendName(t.c, null)} ${direction}${t.r2 === null ? '' : `, R² ${t.r2.toFixed(2)}`}.`)
+  }
+  const levels: [string, number | null | undefined][] = [
+    [REF_NAME.average, active.average ? result?.reference?.average : undefined],
+    [REF_NAME.median, active.median ? result?.reference?.median : undefined],
+    ...active.constants.map((v): [string, number] => [REF_NAME.constant, v])
+  ]
+  const shown = levels.filter((l): l is [string, number] => typeof l[1] === 'number')
+  if (shown.length > 0) out.push(`Reference lines: ${shown.map(([n, v]) => `${n.toLowerCase()} ${full(v)}`).join(', ')}.`)
+  return out.join(' ')
 }

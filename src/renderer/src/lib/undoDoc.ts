@@ -112,6 +112,9 @@ function describeSpec(datasetId: string, before: unknown, after: unknown): Chang
     if (FIELD_KEYS.has(key)) return { label: 'Change fields', windowMs: 0 }
     if (key === 'agg') return { label: 'Change aggregate', windowMs: 0 }
     if (key === 'sort') return { label: 'Change sort', windowMs: 0 }
+    if (key === 'trend') return { label: 'Change trend line', windowMs: 0 }
+    // Typing a constant's level is a run of edits; they undo together.
+    if (key === 'refLines') return { label: 'Change reference lines', group: `refLines:${datasetId}`, windowMs: 500 }
     if (key === 'timeBin') return { label: 'Change date grouping', windowMs: 0 }
     return edit
   }

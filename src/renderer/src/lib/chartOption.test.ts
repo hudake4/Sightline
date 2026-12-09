@@ -254,6 +254,95 @@ describe('heatmap and calendar', () => {
   })
 })
 
+describe('trend and reference lines (#57)', () => {
+  type Mark = { data: Record<string, number>[] }
+  const marks = (o: object): Mark[] => seriesOf(o).flatMap((s) => (s.markLine ? [s.markLine as Mark] : []))
+  const levelsOf = (o: object): number[] => marks(o).flatMap((m) => m.data.map((d) => d.yAxis ?? d.xAxis))
+  const points = Array.from({ length: 5 }, (_, i) => ({ x: i, y: 2 * i + 1 }))
+  const trend = [{ n: 5, slope: 2, intercept: 1, r2: 0.5, x0: 0, y0: 1, x1: 4, y1: 9 }]
+  const scatter = spec({ chart: 'scatter', x: 'X', y: 'Y' })
+  const numeric: ChartContext = { dark: false, xKind: 'numeric' }
+
+  it('adds nothing when the spec asks for nothing, whatever the result holds', () => {
+    const res = { ...result(points), trend, reference: { average: 5 } }
+    expect(seriesOf(buildOption(scatter, res, numeric))).toHaveLength(1)
+    expect(seriesOf(buildOption(scatter, result(points), numeric))).toHaveLength(1)
+  })
+
+  it('draws the trend as a dashed line between its two ends, named with its R², and lists it in the legend', () => {
+    const o = buildOption({ ...scatter, trend: true }, { ...result(points), trend }, numeric) as Record<string, unknown>
+    const series = seriesOf(o)
+    expect(series).toHaveLength(2)
+    expect(series[1]).toMatchObject({ type: 'line', name: 'Trend · R² 0.50', data: [[0, 1], [4, 9]], silent: true })
+    expect((series[1].lineStyle as { type: string }).type).toBe('dashed')
+    const legend = o.legend as { show?: boolean; data: string[] }
+    expect(legend.show).not.toBe(false)
+    expect(legend.data).toEqual(['Y', 'Trend · R² 0.50'])
+    expect((o.grid as { top: number }).top).toBeGreaterThanOrEqual(36)
+  })
+
+  it('draws a trend per series in that series\' color', () => {
+    const rows = [{ x: 1, y: 1, c: 'A' }, { x: 2, y: 2, c: 'B' }]
+    const fits = [{ ...trend[0], c: 'A' }, { ...trend[0], c: 'B' }]
+    const o = buildOption({ ...scatter, color: 'G', trend: true }, { ...result(rows), trend: fits }, numeric)
+    const series = seriesOf(o)
+    expect(series.map((s) => s.name)).toEqual(['A', 'B', 'A trend · R² 0.50', 'B trend · R² 0.50'])
+    expect((series[2].itemStyle as { color: string }).color).toBe((series[0].itemStyle as { color: string }).color)
+    expect((series[3].itemStyle as { color: string }).color).toBe((series[1].itemStyle as { color: string }).color)
+  })
+
+  it('ignores a trend the chart cannot have: a bar chart, or a line chart over categories', () => {
+    const res = { ...result(regionRows), trend }
+    expect(seriesOf(buildOption(spec({ x: 'Region', y: 'Sales', trend: true }), res, light))).toHaveLength(1)
+    expect(seriesOf(buildOption(spec({ chart: 'line', x: 'Region', y: 'Sales', trend: true }), res, light))).toHaveLength(1)
+    expect(seriesOf(buildOption(spec({ chart: 'line', x: 'Day', y: 'Sales', trend: true }), res, { dark: false, xKind: 'temporal' }))).toHaveLength(2)
+  })
+
+  it('draws average, median and constant lines on one carrier series, labelled with their level', () => {
+    const s = { ...scatter, refLines: [{ kind: 'average' as const }, { kind: 'median' as const }, { kind: 'constant' as const, value: 7 }] }
+    const o = buildOption(s, { ...result(points), reference: { average: 5, median: 4 } }, numeric)
+    expect(seriesOf(o)).toHaveLength(2)
+    expect(levelsOf(o)).toEqual([5, 4, 7])
+    expect(marks(o)[0].data.map((d) => (d.label as unknown as { formatter: string }).formatter)).toEqual(['Average 5', 'Median 4', 'Constant 7'])
+  })
+
+  it('leaves out a level the query could not work out, but still draws constants (they need no data)', () => {
+    const s = { ...scatter, refLines: [{ kind: 'average' as const }, { kind: 'constant' as const, value: 3 }] }
+    expect(levelsOf(buildOption(s, { ...result(points), reference: { average: null } }, numeric))).toEqual([3])
+    expect(levelsOf(buildOption(s, result(points), numeric))).toEqual([3])
+    expect(seriesOf(buildOption({ ...scatter, refLines: [{ kind: 'average' }] }, result(points), numeric))).toHaveLength(1)
+  })
+
+  it('puts the line on the value axis: Y normally, X for horizontal bars', () => {
+    const s = spec({ x: 'Region', y: 'Sales', refLines: [{ kind: 'constant', value: 15 }] })
+    const upright = buildOption(s, result(regionRows), light)
+    expect(marks(upright)[0].data[0]).toHaveProperty('yAxis', 15)
+    expect(seriesOf(upright)[1].type).toBe('bar')
+    const many = Array.from({ length: 12 }, (_, i) => ({ x: `Cat ${i}`, y: i + 1 }))
+    const sideways = buildOption(s, result(many), light)
+    expect(axis(sideways, 'yAxis').type).toBe('category')
+    expect(marks(sideways)[0].data[0]).toHaveProperty('xAxis', 15)
+  })
+
+  it('stretches the value axis to take in a line beyond the data, and only then', () => {
+    const range = (a: Axis, key: 'min' | 'max', e: { min: number; max: number }): number | undefined => (a[key] as (e: { min: number; max: number }) => number | undefined)(e)
+    const a = axis(buildOption(spec({ x: 'Region', y: 'Sales', refLines: [{ kind: 'constant', value: 100 }, { kind: 'constant', value: -20 }] }), result(regionRows), light), 'yAxis')
+    expect(range(a, 'max', { min: 0, max: 30 })).toBeGreaterThan(100)
+    expect(range(a, 'min', { min: 0, max: 30 })).toBeLessThan(-20)
+    const inside = axis(buildOption(spec({ x: 'Region', y: 'Sales', refLines: [{ kind: 'constant', value: 15 }] }), result(regionRows), light), 'yAxis')
+    expect(range(inside, 'max', { min: 0, max: 30 })).toBeUndefined()
+    expect(range(inside, 'min', { min: 0, max: 30 })).toBeUndefined()
+  })
+
+  it('does not change what the chart type draws otherwise, in light and dark', () => {
+    for (const ctx of [numeric, { ...numeric, dark: true }]) {
+      const o = buildOption({ ...scatter, trend: true, refLines: [{ kind: 'average' }] }, { ...result(points), trend, reference: { average: 5 } }, ctx)
+      expect(seriesOf(o)[0].type).toBe('scatter')
+      expect(seriesOf(o)[0].data).toEqual(points.map((p) => [p.x, p.y]))
+      expect(() => JSON.stringify(o, (_k, v) => (typeof v === 'function' ? undefined : v))).not.toThrow()
+    }
+  })
+})
 describe('every legacy chart type', () => {
   const types: ChartType[] = ['bar', 'line', 'area', 'scatter', 'bubble', 'histogram', 'density', 'pie', 'heatmap', 'waterfall', 'funnel', 'calendar']
 

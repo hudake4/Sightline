@@ -443,6 +443,11 @@ describe('describeChange', () => {
     expect(describeChange('spec:A', s0, { ...s0, timeBin: 'year' }).label).toBe('Change date grouping')
   })
 
+  it('spec: trend line and reference lines (typing a level groups into one entry)', () => {
+    expect(describeChange('spec:A', s0, { ...s0, trend: true }).label).toBe('Change trend line')
+    const lines = describeChange('spec:A', s0, { ...s0, refLines: [{ kind: 'average' }] })
+    expect(lines).toEqual({ label: 'Change reference lines', group: 'refLines:A', windowMs: 500 })
+  })
   it('spec: anything else or several at once is Edit chart', () => {
     expect(describeChange('spec:A', s0, { ...s0, limit: 5 }).label).toBe('Edit chart')
     expect(describeChange('spec:A', s0, { ...s0, agg: 'avg', timeBin: 'year' }).label).toBe('Edit chart')

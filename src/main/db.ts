@@ -31,6 +31,8 @@ import { isBarSort, sortApplies } from '../shared/barSort.ts'
 import { latestYears } from '../shared/calendar.ts'
 import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
+import { activeOverlays, needsQuery } from '../shared/overlays.ts'
+import { finite, overlayResult } from './overlays.ts'
 import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 import { cancelChannel, currentLease, outsideLease, withChannel } from './queryChannels.ts'
@@ -380,6 +382,16 @@ function binExpr(col: string, bin: TimeBin): string {
   return `strftime(date_trunc('${unit}', ${ident(col)}), '%Y-%m-%d')`
 }
 
+/** The unit a chart groups dates by (`dimExpr` reads 'none' as month); checked, as it goes into SQL text. */
+function timeUnit(bin: TimeBin): TimeBin {
+  const unit = bin === 'none' ? 'month' : bin
+  if (!BINS.includes(unit)) throw new Error('Invalid time bin')
+  return unit
+}
+
+/** Aggregates whose marks stack when a bar chart is split by color. */
+const ADDITIVE_AGGS = new Set<Agg>(['sum', 'count', 'countd'])
+
 export function where(ds: Dataset, filters: Filter[]): string {
   const parts: string[] = []
   for (const f of filters) {
@@ -663,10 +675,19 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
       `SELECT CAST(${ident(xCol.name)} AS DOUBLE) x, CAST(${ident(yCol.name)} AS DOUBLE) y${sCol ? `, CAST(${ident(sCol.name)} AS DOUBLE) s` : ''}${cs ? `, ${cs} c` : ''}
        FROM (SELECT * FROM ${ds.table} ${w}) USING SAMPLE ${sample} ROWS`
     )
+    // Trend and reference lines describe every matching row, not just the sampled points that are drawn.
+    const active = activeOverlays(spec, xCol)
+    let overlays: Pick<ChartResult, 'trend' | 'reference'> = {}
+    if (needsQuery(active)) {
+      const [px, py] = [`CAST(${ident(xCol.name)} AS DOUBLE)`, `CAST(${ident(yCol.name)} AS DOUBLE)`]
+      const source = `SELECT ${px} x, ${py} y${cs ? `, ${cs} c` : ''} FROM ${ds.table} ${and(w, finite(px, py))}`
+      overlays = await overlayResult(run, active, { fitSource: source, levelSource: source, series: !!cs, temporal: false })
+    }
     return {
       rows: rows.map((r) => ({ x: Number(r.x), y: Number(r.y), ...(sCol ? { s: Number(r.s) } : {}), ...(cs ? { c: String(r.c) } : {}) })),
       truncated: matched > sample,
-      matched
+      matched,
+      ...overlays
     }
   }
 
@@ -729,8 +750,33 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
       x: r.x as string | number | null,
       y: num(r.y),
       ...(ce ? { c: String(r.c) } : {})
-    }))
+    })),
+    ...(await aggregatedOverlays(ds, spec, { xCol, xe, ce, yAgg, agg, w, filters, group, cap, ordered }))
   }
+}
+
+/**
+ * Overlays of bar, line and area charts. The average and median describe every category / period (also those cut off by the
+ * top-N), with one value per drawn mark: per series, except for stacked bars, whose marks are the stack totals. The trend
+ * is fitted to the points that are drawn (the same first `cap` periods), over X as a number or, for dates, as days.
+ */
+async function aggregatedOverlays(
+  ds: Dataset,
+  spec: ChartSpec,
+  q: { xCol: ColumnInfo | undefined; xe: string; ce: string | undefined; yAgg: string; agg: Agg; w: string; filters: string; group: string; cap: number; ordered: boolean }
+): Promise<Pick<ChartResult, 'trend' | 'reference'>> {
+  const active = activeOverlays(spec, q.xCol)
+  if (!needsQuery(active)) return {}
+  const stacked = spec.chart === 'bar' && !!q.ce && ADDITIVE_AGGS.has(q.agg)
+  const split = q.ce && !stacked
+  const levels = `SELECT ${q.xe} x, ${split ? `${q.ce} c,` : ''} ${q.yAgg} y FROM ${ds.table} ${q.filters} GROUP BY ${split ? '1, 2' : '1'}`
+  let fitSource: string | undefined
+  const col = q.xCol
+  if (active.trend && col && q.ordered) {
+    const x = col.kind === 'temporal' ? `epoch(CAST(date_trunc('${timeUnit(spec.timeBin)}', ${ident(col.name)}) AS TIMESTAMP)) / 86400.0` : `CAST(${ident(col.name)} AS DOUBLE)`
+    fitSource = `SELECT x, y${q.ce ? ', c' : ''} FROM (SELECT ${x} x, ${q.ce ? `${q.ce} c,` : ''} ${q.yAgg} y FROM ${ds.table} ${q.w} GROUP BY ${q.group} ORDER BY ${q.group} LIMIT ${q.cap}) WHERE ${finite('x', 'y')}`
+  }
+  return overlayResult(run, active, { fitSource, levelSource: `SELECT y FROM (${levels}) WHERE y IS NOT NULL AND isfinite(y)`, series: !!q.ce, temporal: col?.kind === 'temporal' })
 }
 
 export async function distinctValues(id: string, field: string, limit: number): Promise<string[]> {

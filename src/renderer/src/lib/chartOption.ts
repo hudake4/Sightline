@@ -1,5 +1,5 @@
 import type { EChartsOption } from 'echarts'
-import type { ChartResult, ChartSpec } from '../../../shared/types'
+import type { ChartResult, ChartSpec, LegacyChartType } from '../../../shared/types'
 import { isExtendedChart } from '../../../shared/charts/index.ts'
 import { isBarSort, sortApplies } from '../../../shared/barSort.ts'
 import { calendarSlots, dayYear, formatDay } from '../../../shared/calendar'
@@ -7,6 +7,7 @@ import { base, categoryAxis, colorsOf, crossAxis, escapeHtml, groups, rampColor,
 import { CHART_RENDERERS } from './charts/index.ts'
 import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
 import { compact, density, full, measureLabel, percent } from './format'
+import { withOverlays } from './overlays'
 import { CHROME } from './theme'
 
 // The helpers moved to chartKit.ts; these re-exports keep existing imports working.
@@ -26,6 +27,13 @@ function bubbleDiameter(lo: number, hi: number): (s: number | undefined) => numb
 export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   // Extended chart types build their options in their own module (lib/charts/<type>.ts).
   if (isExtendedChart(spec.chart)) return CHART_RENDERERS[spec.chart].option(spec, res, ctx)
+  return withOverlays(chartOption(spec as LegacySpec, res, ctx), spec, res, ctx)
+}
+
+/** A spec of one of the chart types drawn by the switch below (the extended types have their own modules). */
+type LegacySpec = ChartSpec & { chart: LegacyChartType }
+
+function chartOption(spec: LegacySpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const chrome = CHROME[ctx.dark ? 'dark' : 'light']
   const gs = groups(res.rows, ctx, ctx.colorLabels)
   const yName = measureLabel(spec)
