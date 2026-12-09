@@ -182,6 +182,18 @@ describe('coalescing', () => {
     expect(h.past[1].changes[0]).toEqual({ slot: 'a', before: 3, after: 4 })
   })
 
+  it('does not merge when the clock went backwards (a negative gap)', () => {
+    let h = record(createHistory(), g(1, 2, 100000))
+    h = record(h, g(2, 3, 0))
+    expect(h.past).toHaveLength(2)
+    expect(h.past[0].changes[0]).toEqual({ slot: 'a', before: 1, after: 2 })
+    expect(h.past[1].changes[0]).toEqual({ slot: 'a', before: 2, after: 3 })
+    // ... and the entry made after the jump merges with the one that follows it again
+    h = record(h, g(3, 4, 100))
+    expect(h.past).toHaveLength(2)
+    expect(h.past[1].changes[0]).toEqual({ slot: 'a', before: 2, after: 4 })
+  })
+
   it('starts a new entry for a different group', () => {
     let h = record(createHistory(), g(1, 2, 0))
     h = record(h, g(2, 3, 10, { group: 'opacity:d2' }))

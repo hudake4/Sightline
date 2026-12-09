@@ -3,7 +3,7 @@ import type { ChartSpec, Filter } from '../../../shared/types'
 import { canRedo, canUndo, peekRedo, peekUndo } from './history.ts'
 import type { DashItem, Pin } from './state'
 import type { SharedFilters } from './sharedFilters'
-import type { TextBlock } from './dashLayout.ts'
+import { moveBy, type TextBlock } from './dashLayout.ts'
 import {
   FILTERS_SLOT,
   PINS_SLOT,
@@ -463,7 +463,7 @@ describe('describeChange', () => {
     expect(describeChange(PINS_SLOT, before, [before[0]]).label).toBe('Remove text block')
   })
 
-  it('pins: reorder names the card that moved furthest and groups by it', () => {
+  it('pins: a reorder that moves one card two or more places names that card and groups by it', () => {
     const p = [pin('p1', { title: 'One' }), pin('p2', { title: 'Two' }), pin('p3', { title: 'Three' })]
     expect(describeChange(PINS_SLOT, p, [p[1], p[2], p[0]])).toEqual({
       label: 'Move “One”',
@@ -475,8 +475,31 @@ describe('describeChange', () => {
       group: 'move:p3',
       windowMs: 1000
     })
+    // four cards: the third jumps to the front (distance 2)
+    const q = [...p, pin('p4', { title: 'Four' })]
+    expect(describeChange(PINS_SLOT, q, [q[2], q[0], q[1], q[3]]).label).toBe('Move “Three”')
+  })
+
+  it('pins: a one-place move is a swap, so it gets a neutral label and group whichever direction or card', () => {
+    const p = [pin('a', { title: 'T-a' }), pin('b', { title: 'T-b' }), pin('c', { title: 'T-c' })]
+    const neutral = { label: 'Reorder dashboard', group: 'reorder', windowMs: 1000 }
+    // c up (the reviewer's case: it used to be named after the neighbour, Move “T-b”)
+    expect(describeChange(PINS_SLOT, p, [p[0], p[2], p[1]])).toEqual(neutral)
+    // a down, b up, b down, a/b swapped at the top, in a longer list
+    expect(describeChange(PINS_SLOT, p, [p[1], p[0], p[2]])).toEqual(neutral)
+    const q = [...p, pin('d', { title: 'T-d' })]
+    expect(describeChange(PINS_SLOT, q, [q[0], q[2], q[1], q[3]])).toEqual(neutral)
+    // two pairs swapped at once: no single mover either
+    expect(describeChange(PINS_SLOT, q, [q[1], q[0], q[3], q[2]])).toEqual(neutral)
+    // text blocks swap neutrally too
     const t = [text('t1'), p[0]]
-    expect(describeChange(PINS_SLOT, t, [t[1], t[0]]).group).toBe('move:t1')
+    expect(describeChange(PINS_SLOT, t, [t[1], t[0]])).toEqual(neutral)
+  })
+
+  it('pins: 3-card rotations name the card that travelled two places', () => {
+    const p = [pin('a', { title: 'T-a' }), pin('b', { title: 'T-b' }), pin('c', { title: 'T-c' })]
+    expect(describeChange(PINS_SLOT, p, [p[1], p[2], p[0]])).toEqual({ label: 'Move “T-a”', group: 'move:a', windowMs: 1000 }) // abc → bca
+    expect(describeChange(PINS_SLOT, p, [p[2], p[0], p[1]])).toEqual({ label: 'Move “T-c”', group: 'move:c', windowMs: 1000 }) // abc → cab
   })
 
   it('pins: one item changed', () => {
@@ -514,5 +537,68 @@ describe('describeChange', () => {
     expect(describeChange(FILTERS_SLOT, two, one).label).toBe('Remove dashboard filter')
     expect(describeChange(FILTERS_SLOT, one, { 'a.csv': [flt('f', 'y')] }).label).toBe('Change dashboard filters')
     expect(describeChange(FILTERS_SLOT, one, one).windowMs).toBe(0)
+  })
+})
+
+describe('keyboard reorder (arrow keys on the handle) is one undo step', () => {
+  const ids = (items: DashItem[]): string => items.map((i) => i.id).join('')
+  const start = (): DocState => initDocState({ specs: {}, pins: [pin('a', { title: 'T-a' }), pin('b', { title: 'T-b' }), pin('c', { title: 'T-c' })], filters: {} })
+  const press = (s: DocState, id: string, dir: -1 | 1, at: number): DocState => docReducer(s, { type: 'editPins', update: (items) => moveBy(items, id, dir), at })
+
+  it('ArrowUp twice on the third card: one entry with a neutral label, one undo restores the start', () => {
+    let s = press(press(start(), 'c', -1, 0), 'c', -1, 150)
+    expect(ids(s.doc.pins)).toBe('cab')
+    expect(s.history.past).toHaveLength(1)
+    expect(s.history.past[0].label).toBe('Reorder dashboard')
+    expect(s.history.past[0].group).toBe('reorder')
+    s = docReducer(s, { type: 'undo' })
+    expect(ids(s.doc.pins)).toBe('abc')
+    expect(canUndo(s.history)).toBe(false)
+    s = docReducer(s, { type: 'redo' })
+    expect(ids(s.doc.pins)).toBe('cab')
+  })
+
+  it('ArrowDown twice on the first card: one entry with a neutral label', () => {
+    let s = press(press(start(), 'a', 1, 0), 'a', 1, 150)
+    expect(ids(s.doc.pins)).toBe('bca')
+    expect(s.history.past).toHaveLength(1)
+    expect(s.history.past[0].label).toBe('Reorder dashboard')
+    s = docReducer(s, { type: 'undo' })
+    expect(ids(s.doc.pins)).toBe('abc')
+  })
+
+  it('a single press in either direction is neutral and named the same', () => {
+    const up = press(start(), 'c', -1, 0)
+    const down = press(start(), 'a', 1, 0)
+    expect(up.history.past[0].label).toBe('Reorder dashboard')
+    expect(down.history.past[0].label).toBe('Reorder dashboard')
+    expect(ids(up.doc.pins)).toBe('acb')
+    expect(ids(down.doc.pins)).toBe('bac')
+  })
+
+  it('up then down on the same card inside the window cancels out and leaves no entry', () => {
+    const s = press(press(start(), 'c', -1, 0), 'c', 1, 100)
+    expect(ids(s.doc.pins)).toBe('abc')
+    expect(s.history.past).toHaveLength(0)
+  })
+
+  it('presses more than a second apart are separate steps', () => {
+    let s = press(press(start(), 'c', -1, 0), 'c', -1, 1500)
+    expect(s.history.past).toHaveLength(2)
+    s = docReducer(s, { type: 'undo' })
+    expect(ids(s.doc.pins)).toBe('acb')
+  })
+
+  it('a backwards clock jump between two presses does not merge them', () => {
+    const s = press(press(start(), 'c', -1, 100000), 'c', -1, 0)
+    expect(s.history.past).toHaveLength(2)
+  })
+
+  it('a move of two places (one drag from the end to the front) is one named step, and a following swap is a separate step', () => {
+    let s = docReducer(start(), { type: 'editPins', update: (items) => [items[2], items[0], items[1]], at: 0 })
+    expect(s.history.past[0].label).toBe('Move “T-c”')
+    s = press(s, 'a', 1, 10)
+    expect(s.history.past).toHaveLength(2)
+    expect(s.history.past[1].label).toBe('Reorder dashboard')
   })
 })

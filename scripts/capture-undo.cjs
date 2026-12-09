@@ -46,6 +46,11 @@ const check = (ok, what) => {
   console.log(ok ? 'ok  ' : 'FAIL', what)
   if (!ok) failures.push(what)
 }
+const skipped = []
+const skip = (what, why) => {
+  console.log('SKIP', what, `(${why})`)
+  skipped.push(what)
+}
 
 app.whenReady().then(async () => {
   await sleep(500)
@@ -182,6 +187,7 @@ app.whenReady().then(async () => {
   async function finish() {
     rmSync(bigFile, { force: true })
     await sleep(Number(process.env.SIGHTLINE_CAPTURE_EXIT_WAIT) || 1500)
+    if (skipped.length) console.log(`${skipped.length} check(s) skipped: ${JSON.stringify(skipped)}`)
     console.log(failures.length ? `${failures.length} check(s) failed: ${JSON.stringify(failures)}` : 'all checks passed')
     app.exit(failures.length ? 1 : 0)
   }
@@ -318,7 +324,8 @@ app.whenReady().then(async () => {
   await sleep(500)
   const p3 = await dom()
   check(p3.cards[0].id === order0[1] && p3.cards[1].id === order0[0], 'dragging the second card to the front reordered the dashboard')
-  check(/Move/.test(p3.undo.label ?? ''), `the step is named: "${p3.undo.label}"`)
+  // a one-place move cannot say which of the two cards moved, so the step gets a neutral name
+  check(/Reorder dashboard/.test(p3.undo.label ?? ''), `the step is named: "${p3.undo.label}"`)
   // Full width on the first card
   await realClick(`.dash-item[data-item="${p3.cards[0].id}"] .segmented[aria-label^="Width of"] button`, 'Full')
   await sleep(500)
@@ -438,6 +445,18 @@ app.whenReady().then(async () => {
   await ctrlShiftZ()
   const f1 = await dom()
   check(f1.popover && doc(f1) === doc(f0) && f1.undo.label === f0.undo.label, 'Ctrl+Z and Ctrl+Shift+Z inside the open filter popover change nothing')
+  // a non-text control with focus (the Field select) must not reach the hidden Edit menu's native undo either
+  await js(`document.querySelector('.popover select')?.focus()`)
+  await ctrlZ()
+  await ctrlShiftZ()
+  const f2 = await dom()
+  check(f2.popover && doc(f2) === doc(f0) && f2.undo.label === f0.undo.label, 'Ctrl+Z with the popover Field select focused changes nothing')
+  // focus lost to the page body (clicking the popover padding does this): the open popover still blocks app undo
+  await js('document.activeElement && document.activeElement.blur()')
+  await ctrlZ()
+  await ctrlShiftZ()
+  const f3 = await dom()
+  check(f3.popover && doc(f3) === doc(f0) && f3.undo.label === f0.undo.label, 'Ctrl+Z with focus on the page body and the popover open changes nothing')
   await clickText('Cancel')
   await sleep(300)
   // the calculated-field dialog
@@ -478,7 +497,10 @@ app.whenReady().then(async () => {
   // ---- 7. while data loads the buttons are paused ------------------------------------------------------------------------
   const { DuckDBInstance } = require('@duckdb/node-api')
   const conn = await (await DuckDBInstance.create(':memory:')).connect()
-  const rows = Number(process.env.SIGHTLINE_CAPTURE_ROWS) > 0 ? Number(process.env.SIGHTLINE_CAPTURE_ROWS) : 4_000_000
+  // The generated file only has to keep the import running for a couple of seconds (the checks below need ~1.5 s of "busy"), so
+  // the default is 1.5M rows (~85 MB, deleted again at the end) instead of the 4M (~230 MB) it used to be. If the import still
+  // wins the race on a faster machine, the two checks that need it are reported as SKIP, not FAIL; raise SIGHTLINE_CAPTURE_ROWS.
+  const rows = Number(process.env.SIGHTLINE_CAPTURE_ROWS) > 0 ? Number(process.env.SIGHTLINE_CAPTURE_ROWS) : 1_500_000
   await conn.run(`COPY (SELECT i AS id, 'k' || (i % 977) AS grp, random() * 1000 AS a, random() AS b, 'long text value number ' || i AS note FROM range(${rows}) t(i)) TO '${bigFile.replace(/\\/g, '/')}' (HEADER)`)
   await clickText('Explore')
   await sleep(900)
@@ -488,14 +510,26 @@ app.whenReady().then(async () => {
   check(await until(async () => (await dom()).busy, 8000, 'busy'), 'a large import started')
   await sleep(300)
   const busy = await dom()
-  check(busy.undo.disabled && busy.redo.disabled && /unavailable while data is loading/.test(busy.undo.title ?? ''), `while loading, Undo is greyed out: "${busy.undo.title}" / "${busy.redo.title}"`)
-  await shot('11-undo-paused-while-loading', 0)
-  const mb = spyNow()
-  await ctrlZ()
-  await ctrlShiftZ()
-  const busy2 = await dom()
-  check(busy2.busy && doc(busy2) === doc(busy) && busy2.undo.label === pre.undo.label, `Ctrl+Z does nothing while loading (still busy: ${busy2.busy})`)
-  console.log('menu spy while busy:', JSON.stringify({ menuUndo: spy.menuUndo - mb.menuUndo, nativeUndo: spy.nativeUndo - mb.nativeUndo }))
+  // The checks below only mean something while the import is still running. On a fast machine (or a small file) it can finish
+  // first; that is then reported as a SKIP with the reason, not as a failed check, and the rest of the script carries on.
+  if (!busy.busy) {
+    skip('while loading, Undo is greyed out and Ctrl+Z does nothing', 'the import finished before the first check; raise SIGHTLINE_CAPTURE_ROWS')
+  } else {
+    check(busy.undo.disabled && busy.redo.disabled && /unavailable while data is loading/.test(busy.undo.title ?? ''), `while loading, Undo is greyed out: "${busy.undo.title}" / "${busy.redo.title}"`)
+    await shot('11-undo-paused-while-loading', 0)
+    const mb = spyNow()
+    // Stamp whether the import was still running both before and after the keys, so a finish in between cannot fail the check.
+    const busyBefore = (await dom()).busy
+    await ctrlZ()
+    await ctrlShiftZ()
+    const busy2 = await dom()
+    if (!busyBefore || !busy2.busy) {
+      skip('Ctrl+Z does nothing while loading', 'the import finished while the keys were being sent; raise SIGHTLINE_CAPTURE_ROWS')
+    } else {
+      check(doc(busy2) === doc(busy) && busy2.undo.label === pre.undo.label, `Ctrl+Z does nothing while loading (still busy: ${busy2.busy})`)
+    }
+    console.log('menu spy while busy:', JSON.stringify({ menuUndo: spy.menuUndo - mb.menuUndo, nativeUndo: spy.nativeUndo - mb.nativeUndo }))
+  }
   check(await until(async () => !(await dom()).busy && (await dom()).datasets.length === 3, 120000, 'big import'), 'the large import finished')
   await sleep(1000)
   const after = await dom()

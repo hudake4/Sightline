@@ -101,6 +101,8 @@ export function record(h: History, entry: NewEntry): History {
     entry.group !== undefined &&
     top.group === entry.group &&
     !top.sealed &&
+    // A negative gap means the clock went backwards: the two edits cannot be judged to be one gesture, so they do not merge.
+    entry.at >= top.at &&
     entry.at - top.at <= entry.windowMs
   ) {
     const changes = mergeChanges(top.changes, entry.changes)

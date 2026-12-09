@@ -11,6 +11,8 @@ export interface Applied {
   label: string
 }
 
+// Coalescing compares the times of two edits, so the clock must be monotonic: Date.now() can jump backwards (NTP, a manual
+// change) and a backwards jump would otherwise merge edits made far apart. The reducer also refuses a negative gap.
 // A function updater is applied to the current value inside the reducer, so two edits in one tick both land.
 const asUpdater = <T,>(up: SetStateAction<T>): ((prev: T) => T) => (typeof up === 'function' ? (up as (prev: T) => T) : () => up)
 
@@ -54,9 +56,9 @@ export function useUndoDoc() {
         const f = asUpdater(up)
         send({ type: 'external', update: (doc) => ({ filters: f(doc.filters) }) })
       },
-      editSpec: (spec: ChartSpec): void => send({ type: 'editSpec', spec, at: Date.now() }),
-      editPins: (update: DashItem[] | ((prev: DashItem[]) => DashItem[])): void => send({ type: 'editPins', update, at: Date.now() }),
-      editFilters: (update: SharedFilters | ((prev: SharedFilters) => SharedFilters)): void => send({ type: 'editFilters', update, at: Date.now() }),
+      editSpec: (spec: ChartSpec): void => send({ type: 'editSpec', spec, at: performance.now() }),
+      editPins: (update: DashItem[] | ((prev: DashItem[]) => DashItem[])): void => send({ type: 'editPins', update, at: performance.now() }),
+      editFilters: (update: SharedFilters | ((prev: SharedFilters) => SharedFilters)): void => send({ type: 'editFilters', update, at: performance.now() }),
       forgetDataset: (datasetId: string): void => send({ type: 'forgetDataset', datasetId }),
       /** A whole new document (a workspace was opened): the history starts empty. The dashboard filters stay as they are. */
       reset: (next: { specs: Record<string, ChartSpec>; pins: DashItem[] }): void => send({ type: 'reset', doc: { ...next, filters: latest.current.doc.filters } }),

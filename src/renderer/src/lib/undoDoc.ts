@@ -153,17 +153,24 @@ function describePins(before: unknown, after: unknown): ChangeInfo {
   if (a.length !== b.length || !b.every((i) => aIds.has(i.id))) return edit
 
   if (b.some((item, i) => a[i].id !== item.id)) {
-    // The moved card is the one whose position changed the most; the first such card wins a tie.
-    let best = b[0]
-    let bestDelta = -1
+    // Moving one card k places shifts k cards by one place each, so the mover is the card whose position changed the most,
+    // but only when that is unique (k >= 2). A one-place move, such as one arrow-key press or a drag onto a neighbour, is a
+    // swap: the mover and its neighbour changed by the same amount and which one the user "moved" is not recoverable. That
+    // case gets a neutral label and group, so the same gesture repeated in either direction (ArrowUp twice, or Up then Down)
+    // is named the same and merges into one undo step instead of depending on which neighbour ended up first.
+    let mover: DashItem | null = null
+    let top = 0
+    let ties = 0
     for (let i = 0; i < b.length; i++) {
       const delta = Math.abs(a.findIndex((x) => x.id === b[i].id) - i)
-      if (delta > bestDelta) {
-        best = b[i]
-        bestDelta = delta
-      }
+      if (delta > top) {
+        mover = b[i]
+        top = delta
+        ties = 1
+      } else if (delta === top) ties++
     }
-    return { label: `Move ${itemName(best)}`, group: `move:${best.id}`, windowMs: 1000 }
+    if (mover === null || ties > 1) return { label: 'Reorder dashboard', group: 'reorder', windowMs: 1000 }
+    return { label: `Move ${itemName(mover)}`, group: `move:${mover.id}`, windowMs: 1000 }
   }
 
   const changed = a.filter((item, i) => item !== b[i] && !deepEqual(item, b[i]))

@@ -24,7 +24,7 @@ import { saveSharedFilters } from './lib/sharedFilterStorage'
 import { sharedKey } from './lib/sharedFilters'
 import { defaultSpec, pinMatches, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
-import { isInsideDialog, isTextEditingTarget, undoKeyOf } from './lib/undoKeys'
+import { decideUndoKey, hasOpenDialog, undoKeyOf } from './lib/undoKeys'
 import { useUndoDoc } from './lib/useUndoDoc'
 import { rovingKeyDown } from './lib/a11y'
 import './components/history.css'
@@ -142,6 +142,25 @@ export function App(): React.JSX.Element {
     setActiveId(loaded[loaded.length - 1].id)
     if (waiting === before) setTab('profile')
   }, [setPinsExternal, setSpecsExternal])
+
+  /**
+   * `receive` for a result that was already loaded elsewhere (a created join, a file fetched by the Open from URL dialog).
+   * It can still await the main process (restoring calculated fields) and writes back pins it read before that, so undo
+   * must stay off meanwhile like in every other import. When another import already holds the busy flag, that import
+   * keeps it and clears it itself.
+   */
+  const receiveBusy = useCallback(
+    async (res: OpenResult): Promise<void> => {
+      const own = !busyRef.current
+      if (own) setBusy(true)
+      try {
+        await receive(res)
+      } finally {
+        if (own) setBusy(false)
+      }
+    },
+    [receive, setBusy]
+  )
 
   const openDialog = useCallback(async () => {
     if (importBlocked()) return
@@ -331,11 +350,12 @@ export function App(): React.JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       const step = undoKeyOf(e)
       if (step) {
-        // A text field and the dialogs keep their own Ctrl+Z. Anywhere else the app handles it, and preventDefault also stops
-        // the hidden default Edit menu from running its native undo as well.
-        if (isTextEditingTarget(e.target) || isInsideDialog(e.target)) return
+        // A text field keeps its own Ctrl+Z. While a dialog or popover is open the app does nothing, but still preventDefault
+        // so the hidden default Edit menu cannot run a native undo on the page behind it. Anywhere else the app handles it.
+        const decision = decideUndoKey(e.target, hasOpenDialog(document))
+        if (decision === 'native') return
         e.preventDefault()
-        actions.current.history(step)
+        if (decision === 'app') actions.current.history(step)
         return
       }
       if (!(e.ctrlKey || e.metaKey)) return
@@ -454,7 +474,7 @@ export function App(): React.JSX.Element {
     if (datasets.some((d) => d.id === ds.id)) {
       setActiveId(ds.id)
       setTab('profile')
-    } else await receive({ datasets: [ds], errors: [] })
+    } else await receiveBusy({ datasets: [ds], errors: [] })
   }
 
   const recreateJoin = async (def: JoinDef): Promise<void> => {
@@ -602,7 +622,7 @@ export function App(): React.JSX.Element {
             {announced.text}
             {announced.n % 2 === 1 ? '\u200b' : ''}
           </div>
-          </div>
+        </div>
 
         <UpdatePrompt />
 
@@ -695,7 +715,7 @@ export function App(): React.JSX.Element {
           onClose={() => setOpeningUrl(false)}
           onOpened={(res) => {
             setOpeningUrl(false)
-            void receive(res)
+            void receiveBusy(res)
           }}
         />
       )}
