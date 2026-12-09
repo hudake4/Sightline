@@ -27,7 +27,8 @@ const db = await import('../src/main/db.ts')
 const calc = await import('../src/main/calcFields.ts')
 const { refreshDataset } = await import('../src/main/refresh.ts')
 const { openUrlDataset, urlCleanupsSettled } = await import('../src/main/openUrl.ts')
-const { canRefresh, fitSpecToColumns, refreshSource } = await import('../src/shared/refresh.ts')
+const cleaning = await import('../src/main/cleaning.ts')
+const { canRefresh, cleaningIssues, fitSpecToColumns, refreshSource, summarizeRefresh } = await import('../src/shared/refresh.ts')
 type ChartSpec = import('../src/shared/types.ts').ChartSpec
 type RefreshResult = import('../src/shared/types.ts').RefreshResult
 type ImportProgress = import('../src/shared/import.ts').ImportProgress
@@ -174,6 +175,69 @@ try {
   await urlCleanupsSettled()
   assert.deepEqual(await readdir(scratch), [], 'no leftover download folder')
   ok('a later refresh works and no download folder is left behind')
+
+  // --- cleaning steps (#65): re-applied on the new file contents, before the calculated fields ---------------------------------
+  await db.closeDataset(id)
+  const DUP = ['West', '100', '60']
+  body = csv([HEAD, DUP, DUP, ['East', '200', '120'], ['Mid', '30', ''], ['Mid', '30', '']])
+  const cleaned = await openUrlDataset(url, policy)
+  const cid = cleaned.id
+  assert.equal(cleaned.rowCount, 5)
+  const steps = [
+    { id: 'c1', kind: 'removeDuplicates' as const },
+    { id: 'c2', kind: 'dropMissing' as const, column: 'cost' },
+    { id: 'c3', kind: 'dropMissing' as const, column: 'nope' } // a column this file never had: reported, not fatal
+  ]
+  const applied = await cleaning.setCleaningSteps(cid, steps, 'strict')
+  assert.ok(applied.ok, JSON.stringify(applied))
+  assert.equal(db.get(cid).rowCount, 2, 'West and East remain')
+  assert.ok((await calc.setCalculatedFields(cid, [{ name: 'margin', expression: '[sales] - [cost]' }])).ok)
+
+  body = csv([HEAD, DUP, DUP, ['East', '200', '120'], ['East', '200', '120'], ['Zulu', '5', '1'], ['Mid', '30', ''], ['Alpha', '4', '']])
+  const c1 = good(await refreshDataset(cid, undefined, policy))
+  assert.equal(c1.dataset.id, cid)
+  assert.equal(c1.dataset.rowCount, 3, 'duplicates and rows without a cost are removed again: West, East, Zulu')
+  assert.equal((await db.profile(cid)).rowCount, 3, 'the profile counts the cleaned rows')
+  assert.deepEqual(c1.calcFailures, [])
+  assert.deepEqual(c1.calcFields.map((f) => f.name), ['margin'], 'the calculated field is applied on top of the cleaned data')
+  assert.ok(c1.cleaningStatus, 'the result reports the status of the steps')
+  const by = Object.fromEntries(c1.cleaningStatus.map((s) => [s.id, s]))
+  assert.deepEqual(c1.cleaningStatus.map((s) => s.id), ['c1', 'c2', 'c3'], 'in order, one per step')
+  assert.equal(by.c1.state, 'applied')
+  assert.equal(by.c2.state, 'applied')
+  assert.equal(by.c3.state, 'failed')
+  assert.match(by.c3.error ?? '', /nope/)
+  assert.deepEqual(cleaning.cleaningStepsOf(db.get(cid)).map((s) => s.id), ['c1', 'c2', 'c3'], 'the dataset keeps every step, failed ones included, for the next refresh')
+  const marginRows = (await db.chart(bar(cid, { y: 'margin' }))).rows
+  assert.equal(marginRows.reduce((t, r) => t + (r.y ?? 0), 0), 40 + 80 + 4, 'margin = sales - cost over the three cleaned rows')
+  const quiet = summarizeRefresh({ name: 'orders.csv', rowsBefore: 2, rowsAfter: 3, changes: c1.changes, calcFailures: c1.calcFailures, uses: [], ignoredFilters: [], staleJoins: [], fromUrl: true })
+  assert.deepEqual(quiet.length, 1, 'no cleaning issues, no extra line')
+  const issues = cleaningIssues(steps, c1.cleaningStatus)
+  assert.deepEqual(issues.map((i) => i.step), ['Drop rows where nope is empty'])
+  const lines = summarizeRefresh({ name: 'orders.csv', rowsBefore: 2, rowsAfter: 3, changes: c1.changes, calcFailures: c1.calcFailures, cleaningIssues: issues, uses: [], ignoredFilters: [], staleJoins: [], fromUrl: true })
+  assert.equal(lines.length, 2)
+  assert.match(lines[1], /^Cleaning step "Drop rows where nope is empty" no longer applies to the new data and was skipped: .*nope.*\. It stays in the cleaning steps/)
+  ok('Refresh re-applies the cleaning steps to the new file contents (before the calculated fields), reports their status, and keeps failed steps')
+
+  // The file loses the column a step and a calculated field read: both are reported, the other steps still apply.
+  body = csv([['region', 'sales'], ['West', '1'], ['West', '1'], ['East', '2']])
+  const c2 = good(await refreshDataset(cid, undefined, policy))
+  assert.equal(c2.dataset.rowCount, 2, 'the duplicate is still removed; the step on the vanished column is skipped')
+  assert.deepEqual(c2.changes.removed, ['cost'])
+  assert.deepEqual(c2.calcFailures.map((f) => f.name), ['margin'])
+  assert.deepEqual(c2.cleaningStatus?.map((s) => [s.id, s.state]), [['c1', 'applied'], ['c2', 'failed'], ['c3', 'failed']])
+  assert.match(c2.cleaningStatus?.[1].error ?? '', /cost/)
+  const lines2 = summarizeRefresh({ name: 'orders.csv', rowsBefore: 3, rowsAfter: 2, changes: c2.changes, calcFailures: c2.calcFailures, cleaningIssues: cleaningIssues(steps, c2.cleaningStatus), uses: [], ignoredFilters: [], staleJoins: [], fromUrl: true })
+  assert.equal(lines2.filter((l) => l.startsWith('Cleaning step')).length, 2)
+  ok('A step on a column the file lost is reported and skipped; the rest of the cleaning and the refresh still succeed')
+
+  // A dataset without steps answers without a status (and a refresh of one never touches the cleaning engine's state).
+  await db.closeDataset(cid)
+  body = csv(FIRST)
+  const plain = await openUrlDataset(url, policy)
+  const p1 = good(await refreshDataset(plain.id, undefined, policy))
+  assert.equal(p1.cleaningStatus, undefined)
+  ok('A dataset without cleaning steps refreshes as before and reports no cleaning status')
 
   console.log(`\n${checks} checks passed`)
 } finally {

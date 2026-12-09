@@ -13,6 +13,12 @@ import { get, ident, kindOf, lit, run, type Dataset } from './db.ts'
 //
 // The numeric codes of text columns (encodeText) are the first layers of the same view, so calculated
 // fields can use them too. They are derived from the data on every import, so workspaces do not save them.
+//
+// Data cleaning (#65, cleaning.ts) can put a cleaned copy between the imported table and the view:
+//   TABLE t_1 (raw, never changed) -> TABLE t_1_clean -> VIEW t_1_calc
+// `rebase` moves the view onto another table (the clean one, or back to the raw one). The view keeps the raw
+// table's name + "_calc", and `ds.base` is the raw table whenever `ds.table` is something else, so dropping a
+// dataset can always find every object by the raw name.
 
 const MAX_FIELDS = 100
 const PREVIEW_ROWS = 8
@@ -28,6 +34,9 @@ interface Coded extends Compiled {
 }
 
 interface State {
+  /** The imported table; it names the view (`<raw>_calc`) and never changes. */
+  raw: string
+  /** The table the layers read: `raw`, or its cleaned copy (see `rebase`). */
   base: string
   baseColumns: ColumnInfo[]
   coded: Coded[]
@@ -39,7 +48,8 @@ const states = new WeakMap<Dataset, State>()
 function state(ds: Dataset): State {
   let st = states.get(ds)
   if (!st) {
-    st = { base: ds.table, baseColumns: ds.columns, coded: [], fields: [] }
+    const raw = ds.base ?? ds.table
+    st = { raw, base: raw, baseColumns: ds.columns, coded: [], fields: [] }
     states.set(ds, st)
   }
   return st
@@ -188,17 +198,16 @@ export async function restoreCalculatedFields(ds: Dataset, fields: CalcField[]):
 
 /** Points the dataset at a view of its table with the code layers and then `fields`, and refreshes its columns. */
 async function rebuild(ds: Dataset, st: State, fields: Compiled[]): Promise<void> {
-  const view = `${st.base}_calc`
+  const view = `${st.raw}_calc`
   const all = [...st.coded, ...fields]
   if (all.length) {
     await run(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${layers(st.base, all)}`)
     ds.table = view
-    ds.base = st.base
   } else {
     ds.table = st.base
-    ds.base = undefined
     await run(`DROP VIEW IF EXISTS ${view}`)
   }
+  ds.base = ds.table === st.raw ? undefined : st.raw
   const types = new Map((await run(`DESCRIBE ${ds.table}`)).map((r) => [String(r.column_name), String(r.column_type)]))
   const typeOf = (name: string): string => types.get(name) ?? 'VARCHAR'
   ds.columns = [
@@ -218,13 +227,21 @@ async function rebuild(ds: Dataset, st: State, fields: Compiled[]): Promise<void
  */
 export async function encodeText(ds: Dataset): Promise<void> {
   const st = state(ds)
-  const taken = new Set(st.baseColumns.map((c) => c.name.toLowerCase()))
+  const coded = await codeLayers(st.base, st.baseColumns)
+  if (!coded.length) return
+  st.coded = coded
+  await rebuild(ds, st, [])
+}
+
+/** The code layers ("<column> #") of the text columns of `table`; see encodeText. */
+async function codeLayers(table: string, columns: ColumnInfo[]): Promise<Coded[]> {
+  const taken = new Set(columns.map((c) => c.name.toLowerCase()))
   const coded: Coded[] = []
-  for (const col of st.baseColumns) {
+  for (const col of columns) {
     const name = `${col.name} #`
     if (col.kind !== 'text' || name.length > 64 || taken.has(name.toLowerCase())) continue
     const src = ident(col.name)
-    const rows = await run(`SELECT CAST(${src} AS VARCHAR) v, count(*)::DOUBLE n FROM ${st.base} WHERE ${src} IS NOT NULL GROUP BY 1 LIMIT ${MAX_CODES + 1}`)
+    const rows = await run(`SELECT CAST(${src} AS VARCHAR) v, count(*)::DOUBLE n FROM ${table} WHERE ${src} IS NOT NULL GROUP BY 1 LIMIT ${MAX_CODES + 1}`)
     const total = rows.reduce((s, r) => s + Number(r.n), 0)
     // Needs two or more values, each seen more than once on average; a column of unique values is an identifier.
     if (rows.length < 2 || rows.length > MAX_CODES || total < rows.length * 2) continue
@@ -233,7 +250,52 @@ export async function encodeText(ds: Dataset): Promise<void> {
     coded.push({ name, expression: '', sql: `CASE CAST(${src} AS VARCHAR) ${whens} END`, source: col.name, labels })
     taken.add(name.toLowerCase())
   }
-  if (!coded.length) return
-  st.coded = coded
-  await rebuild(ds, st, [])
+  return coded
+}
+
+/** What `rebase` found: either a refusal (strict mode) or a plan that `apply` puts in place. */
+export type Rebase =
+  | { ok: false; field: string; error: string }
+  | {
+      ok: true
+      /** Calculated fields that do not work on the new table (restore mode only; they are left out). */
+      failures: { name: string; error: string }[]
+      /** Moves the dataset onto the table, by default the one checked; `as` names it when it was renamed since. */
+      apply: (as?: string) => Promise<void>
+    }
+
+/**
+ * Moves the dataset's layers onto another table with the same kind of rows (data cleaning, #65): its cleaned copy, or
+ * the imported table again. The code layers are recomputed from the new table (merged spellings change the labels, a
+ * converted column loses its code) and every calculated field is checked against it. `strict` refuses when any field
+ * would stop working; `restore` leaves those fields out and reports them, like restoreCalculatedFields. Nothing changes
+ * until `apply` is called, so a caller can check against a staging table and apply after renaming it.
+ */
+export async function rebase(ds: Dataset, table: string, columns: ColumnInfo[], mode: 'strict' | 'restore'): Promise<Rebase> {
+  const st = state(ds)
+  const next: State = { raw: st.raw, base: table, baseColumns: columns, coded: await codeLayers(table, columns), fields: [] }
+  const compiled: Compiled[] = []
+  const failures: { name: string; error: string }[] = []
+  for (const f of st.fields) {
+    try {
+      const available = [...fixedNames(next), ...compiled.map((c) => c.name)]
+      const name = checkName(f.name, available)
+      const { sql } = compile(f.expression, available)
+      await evaluate(sql, layers(table, [...next.coded, ...compiled]))
+      compiled.push({ name, expression: f.expression, sql })
+    } catch (e) {
+      if (mode === 'strict') return { ok: false, field: f.name, error: friendly(e) }
+      failures.push({ name: f.name, error: friendly(e) })
+    }
+  }
+  return {
+    ok: true,
+    failures,
+    apply: async (as = table) => {
+      st.base = as
+      st.baseColumns = columns
+      st.coded = next.coded
+      await rebuild(ds, st, compiled)
+    }
+  }
 }

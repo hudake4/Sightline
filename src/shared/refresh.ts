@@ -1,5 +1,6 @@
 // Refresh a dataset from disk (#50): the pure parts, shared by the main process (what to re-read, what changed) and the
 // renderer (what to tell the user, which charts lost columns). No fs / electron / React, so Node test scripts can import it.
+import { describeStep, type CleaningStep, type StepStatus } from './cleaning.ts'
 import { isUrlRef } from './importUrl.ts'
 import { sourceKey } from './join.ts'
 import type { ChartSpec, ColumnInfo, DatasetInfo, Filter, SheetChoice } from './types'
@@ -114,12 +115,34 @@ export interface RefreshReport {
   changes: ColumnChanges
   /** Calculated fields that could not be applied to the new data. */
   calcFailures: { name: string; error: string }[]
+  /** Cleaning steps (#65) that no longer apply to the new data (see `cleaningIssues`). They are kept in the list. */
+  cleaningIssues?: CleaningIssue[]
   uses: ChartUse[]
   /** Fields of dashboard filters that are no longer in the data. */
   ignoredFilters: string[]
   staleJoins: string[]
   /** The dataset was downloaded again (opened from a web address) instead of read from disk. */
   fromUrl?: boolean
+}
+
+/** A cleaning step that could not be applied to the refreshed data: what it does, and why it did not apply. */
+export interface CleaningIssue {
+  step: string
+  error: string
+}
+
+/**
+ * The steps among `steps` whose status is failed (the column is gone, the data no longer fits) or unsupported (from a newer
+ * build). Switched-off and no-op steps are not problems. `status` is `RefreshResult.cleaningStatus`.
+ */
+export function cleaningIssues(steps: CleaningStep[] | undefined, status: StepStatus[] | undefined): CleaningIssue[] {
+  const out: CleaningIssue[] = []
+  for (const s of status ?? []) {
+    if (s.state !== 'failed' && s.state !== 'unsupported') continue
+    const step = steps?.find((x) => x.id === s.id)
+    out.push({ step: step ? describeStep(step) : 'A cleaning step', error: s.state === 'unsupported' ? 'it needs a newer version of Sightline' : s.error || 'it no longer fits the data' })
+  }
+  return out
 }
 
 const count = (n: number): string => n.toLocaleString('en-US')
@@ -137,6 +160,8 @@ export function summarizeRefresh(r: RefreshReport): string[] {
   ]
   if (parts.length) lines.push(`Columns changed: ${parts.join('; ')}.`)
   for (const f of r.calcFailures) lines.push(`Calculated field "${f.name}" no longer works and was removed: ${f.error}`)
+  // Unlike a calculated field, a step that no longer applies is kept (switched to "could not apply") so it can come back.
+  for (const c of r.cleaningIssues ?? []) lines.push(`Cleaning step "${c.step}" no longer applies to the new data and was skipped: ${c.error}. It stays in the cleaning steps; remove it if you no longer need it.`)
   if (r.uses.length) lines.push(`Charts that used removed columns: ${r.uses.map((u) => `${u.where} (${quoted(u.removed)})`).join('; ')}. They keep everything else.`)
   if (r.ignoredFilters.length) lines.push(`Dashboard filters on removed columns are ignored: ${quoted(r.ignoredFilters)}.`)
   if (r.staleJoins.length) {

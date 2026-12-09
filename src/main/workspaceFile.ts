@@ -6,7 +6,9 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as db from './db'
 import type { DatasetInfo, SheetChoice } from '../shared/types'
+import type { StepStatus } from '../shared/cleaning'
 import { setCalculatedFields } from './calcFields'
+import { setCleaningSteps } from './cleaning'
 import { createJoin } from './join'
 import { openUrlDataset } from './openUrl'
 import { isFileSource, isUrlSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
@@ -69,7 +71,42 @@ async function restoreCalculatedFields(d: WorkspaceDataset, entry: OpenedEntry):
   if (res.ok) {
     entry.dataset = res.dataset
     entry.calculatedFields = d.calculatedFields
-  } else entry.message = `Calculated field "${res.field}" could not be restored: ${res.error}`
+  } else {
+    const calc = `Calculated field "${res.field}" could not be restored: ${res.error}`
+    entry.message = entry.message ? `${entry.message} ${calc}` : calc
+  }
+}
+
+/**
+ * Re-applies a dataset's saved cleaning steps (#65). This runs before the calculated fields, which may read columns the steps
+ * create or retype. It is forgiving (`restore`): a step that no longer applies is reported in `entry.cleaningStatus` and
+ * skipped, but every step, failed ones included, stays in `entry.cleaning` so the next save does not lose it.
+ */
+async function restoreCleaning(d: WorkspaceDataset, entry: OpenedEntry): Promise<void> {
+  const steps = d.cleaning
+  if (!steps?.length || !entry.dataset) return
+  entry.cleaning = steps
+  const rows = entry.dataset.rowCount
+  const allFailed = (error: string): StepStatus[] => steps.map((s) => ({ id: s.id, state: 'failed', error, rowsBefore: rows, rowsAfter: rows, cellsChanged: 0 }))
+  try {
+    const res = await setCleaningSteps(entry.dataset.id, steps, 'restore')
+    if (res.ok) {
+      entry.dataset = res.dataset
+      entry.cleaningStatus = res.status
+    } else {
+      // Reported once per step, with the reason, by `cleaningNotes` from this status: no second message here.
+      entry.cleaningStatus = allFailed(res.error)
+    }
+  } catch (e) {
+    const error = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    entry.cleaningStatus = allFailed(error)
+  }
+}
+
+/** What a freshly loaded dataset gets from its workspace entry: the cleaning steps first, then the calculated fields that read the cleaned columns. */
+async function restoreEntry(d: WorkspaceDataset, entry: OpenedEntry): Promise<void> {
+  await restoreCleaning(d, entry)
+  await restoreCalculatedFields(d, entry)
 }
 
 const failure = (id: string, status: 'missing' | 'unsupported' | 'error', e: unknown): OpenedEntry => ({
@@ -94,7 +131,7 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
     if (!def) return failure(d.id, 'error', 'The saved join is not valid.')
     try {
       const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await createJoin(def) }
-      await restoreCalculatedFields(d, entry)
+      await restoreEntry(d, entry)
       return entry
     } catch (e) {
       // Typically one of the files it joins is not open; the entry stays so the join can be re-created.
@@ -105,7 +142,7 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
     // No "missing" check: the address is tried. A failure (offline, 404, not data) leaves the entry under "Not loaded" with the reason.
     try {
       const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await loadUrl(d.source.url) }
-      await restoreCalculatedFields(d, entry)
+      await restoreEntry(d, entry)
       return entry
     } catch (e) {
       return failure(d.id, 'error', e)
@@ -117,7 +154,7 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
     // An Excel source names its worksheet and the header row the user picked; other files have neither. A file saved
     // before the header row was remembered (or with an unusable value) falls back to the suggested row.
     const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await load(d.source.path, sheetChoiceOf(d.source) ?? undefined) }
-    await restoreCalculatedFields(d, entry)
+    await restoreEntry(d, entry)
     return entry
   } catch (e) {
     return failure(d.id, 'error', e)

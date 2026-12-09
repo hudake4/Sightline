@@ -22,6 +22,7 @@ const db = await import('../src/main/db.ts')
 const joins = await import('../src/main/join.ts')
 const jk = await import('../src/shared/join.ts')
 const calc = await import('../src/main/calcFields.ts')
+const cleaning = await import('../src/main/cleaning.ts')
 const st = await import('../src/renderer/src/lib/workspaceState.ts')
 const { defaultSpec } = await import('../src/renderer/src/lib/state.ts')
 
@@ -129,6 +130,98 @@ await ok('unknown fields round-trip untouched (top level, dataset, source, spec,
   assert.equal(once.warnings.length, 0)
   const again = ws.parseWorkspace(ws.serializeWorkspace(once.workspace))
   assert.deepEqual(again.workspace, JSON.parse(JSON.stringify(future)))
+})
+
+// ---- cleaning steps (#65): the format and the renderer state, no data layer needed ----
+const cleanSteps = [
+  { id: 's1', kind: 'removeDuplicates' },
+  { id: 's2', kind: 'convertType', column: 'amount', to: 'number', enabled: false },
+  { id: 's3', kind: 'fillMissing', column: 'units', with: 'value', value: 0 },
+  // A step kind from a newer build: kept exactly as it is, with every field it has.
+  { id: 's4', kind: 'blankValues', column: 'note', tokens: ['n/a', '-'], nested: { deep: [1, { x: null }] } }
+]
+const wsWith = (cleaningValue: unknown) => ({ ...good, datasets: [{ id: 'd1', source: { kind: 'file', path: 'a.csv' }, cleaning: cleaningValue }], pins: [] })
+const fakeInfo = { id: 'rt-1', name: 'a.csv', path: 'C:\\data\\a.csv', rowCount: 4, columns: [{ name: 'amount' }, { name: 'units' }, { name: 'note' }] }
+const cleanSpec = { chart: 'bar', x: 'amount', timeBin: 'month', agg: 'count', filters: [], limit: 30 }
+const cleanState = (over: object = {}) =>
+  ({ datasets: [fakeInfo], specs: { [fakeInfo.id]: { ...cleanSpec, datasetId: fakeInfo.id } }, calcs: {}, cleaning: { [fakeInfo.id]: cleanSteps }, pins: [], unresolved: [], tab: 'explore', activeId: fakeInfo.id, base: null, ...over }) as never as import('../src/renderer/src/lib/workspaceState.ts').SessionState
+const stat = (id: string, state: string, error?: string) => ({ id, state, ...(error ? { error } : {}), rowsBefore: 4, rowsAfter: 4, cellsChanged: 0 })
+
+await ok('cleaning steps round trip through validate, serialize and parse; an unknown kind survives untouched; nothing is warned about', () => {
+  const once = ws.validateWorkspace(wsWith(cleanSteps))
+  assert.deepEqual(once.warnings, [])
+  assert.deepEqual(once.workspace.datasets[0].cleaning, cleanSteps)
+  const again = ws.parseWorkspace(ws.serializeWorkspace(once.workspace))
+  assert.deepEqual(again.warnings, [])
+  assert.deepEqual(again.workspace.datasets[0].cleaning, JSON.parse(JSON.stringify(cleanSteps)))
+  assert.equal(again.workspace.version, 1, 'no version bump: an older build keeps the field and reads the file')
+})
+
+await ok('malformed cleaning steps are dropped with one warning, the valid ones (and the entry) are kept', () => {
+  const r = ws.validateWorkspace(
+    wsWith([
+      cleanSteps[0],
+      { kind: 'convertType', column: 'a', to: 'number' }, // no id
+      { id: 'x1', kind: 'convertType', column: 'a', to: 'text' }, // not a target we know
+      'junk',
+      { id: 's1', kind: 'dropMissing', column: 'a' }, // repeats an id
+      cleanSteps[3]
+    ])
+  )
+  assert.deepEqual(r.workspace.datasets[0].cleaning, [cleanSteps[0], cleanSteps[3]])
+  assert.equal(r.warnings.length, 1, r.warnings.join('\n'))
+  assert.match(r.warnings[0], /Dropped 4 cleaning steps for "d1"/)
+  const one = ws.validateWorkspace(wsWith([cleanSteps[0], { id: 'bad' }]))
+  assert.match(one.warnings[0], /Dropped 1 cleaning step for "d1" that was not valid/)
+  const junk = ws.validateWorkspace(wsWith('junk'))
+  assert.equal(junk.workspace.datasets[0].cleaning, undefined)
+  assert.equal(junk.warnings.length, 1)
+  const empty = ws.validateWorkspace(wsWith([]))
+  assert.equal(empty.workspace.datasets[0].cleaning, undefined, 'an empty list is not stored')
+  assert.deepEqual(empty.warnings, [])
+})
+
+await ok('toWorkspace writes the steps (off and unsupported ones included) and drops the field when the list is empty; status is never written', () => {
+  const out = st.toWorkspace(cleanState())
+  assert.deepEqual(out.datasets[0].cleaning, cleanSteps)
+  assert.ok(!JSON.stringify(out).includes('rowsBefore'), 'status is not part of the workspace')
+  const cleared = st.toWorkspace(cleanState({ cleaning: { [fakeInfo.id]: [] }, base: out }))
+  assert.equal(cleared.datasets[0].cleaning, undefined, 'removing every step removes the saved field, even when the opened file had it')
+  assert.ok(!('cleaning' in cleared.datasets[0]))
+  const omitted = st.toWorkspace(cleanState({ cleaning: {}, base: out }))
+  assert.equal(omitted.datasets[0].cleaning, undefined)
+})
+
+await ok('fromOpened keeps every step, hands back the status, notes the failed and unsupported ones, and is stable (no phantom unsaved change)', () => {
+  const out = st.toWorkspace(cleanState())
+  const status = [stat('s1', 'applied'), stat('s2', 'off'), stat('s3', 'failed', 'Column units is no longer in the data'), stat('s4', 'unsupported')]
+  const opened = { file: null, restored: false, workspace: out, warnings: [], entries: [{ id: 'd1', status: 'loaded', dataset: fakeInfo, cleaning: cleanSteps, cleaningStatus: status }] }
+  const back = st.fromOpened(opened as never, defaultSpec)
+  assert.deepEqual(back.state.cleaning, { [fakeInfo.id]: cleanSteps })
+  assert.deepEqual(back.cleaningStatus, { [fakeInfo.id]: status })
+  assert.equal(back.notes.length, 2, back.notes.join('\n'))
+  assert.match(back.notes[0], /Fill empty units with .*could not be applied \(Column units is no longer in the data\).*remove it/s)
+  assert.match(back.notes[1], /Unsupported step \(blankValues\).*newer version of Sightline/s)
+  assert.equal(st.snapshot(st.toWorkspace(back.state)), st.snapshot(out), 'failed steps stay in the list, so saving writes them back')
+  // A dataset without steps has neither.
+  const plain = st.fromOpened({ ...opened, entries: [{ id: 'd1', status: 'loaded', dataset: fakeInfo }] } as never, defaultSpec)
+  assert.deepEqual(plain.state.cleaning, {})
+  assert.deepEqual(plain.cleaningStatus, {})
+})
+
+await ok('a dataset that is not loaded keeps its steps in the entry, and adopt hands them to whoever re-applies them', () => {
+  const out = st.toWorkspace(cleanState())
+  const opened = { file: null, restored: false, workspace: out, warnings: [], entries: [{ id: 'd1', status: 'missing', message: 'File not found' }] }
+  const { state } = st.fromOpened(opened as never, defaultSpec)
+  assert.equal(state.unresolved.length, 1)
+  assert.deepEqual(state.unresolved[0].entry.cleaning, cleanSteps)
+  assert.deepEqual(st.toWorkspace(state).datasets[0].cleaning, cleanSteps, 'saving while it is missing keeps them')
+  const waiting = st.findWaiting(fakeInfo as never, state.unresolved, state.unresolved[0])
+  assert.deepEqual(waiting?.entry.cleaning, cleanSteps)
+  const adopted = st.adopt(fakeInfo as never, state.unresolved, state.pins, state.base, defaultSpec, state.unresolved[0])
+  assert.deepEqual(adopted.cleaning, cleanSteps)
+  const none = st.adopt(fakeInfo as never, [], [], null, defaultSpec)
+  assert.equal(none.cleaning, undefined)
 })
 
 // ---- paths ----
@@ -609,6 +702,106 @@ await ok('a located file gets its calculated fields back before its chart is che
   assert.equal(adopted.notes.length, 0)
   const after = st.toWorkspace({ ...state, datasets: [info2], specs: { [info2.id]: adopted.spec }, calcs: { [info2.id]: fields }, unresolved: adopted.unresolved, pins: adopted.pins, base: adopted.base } as never)
   assert.deepEqual(after.datasets.find((d) => d.id === 'd1')?.calculatedFields, fields, 'and the definitions are saved again under the same entry')
+  await db.closeDataset(info2.id)
+})
+
+// ---- cleaning steps (#65) against the real engine ----
+const dirtyCsv = join(dataDir, 'dirty.csv')
+const dirtyText = 'id,amount_text,region,units\n1,100,north,5\n2,"1,200",North,6\n3,abc,south,7\n3,abc,south,7\n4,50,south,\n'
+writeFileSync(dirtyCsv, dirtyText)
+const dirtySteps = [
+  { id: 'c1', kind: 'removeDuplicates' },
+  { id: 'c2', kind: 'convertType', column: 'amount_text', to: 'number' },
+  { id: 'c3', kind: 'dropMissing', column: 'ghost' }, // a column the file does not have
+  { id: 'c4', kind: 'blankValues', column: 'region', tokens: ['n/a'] } // from a newer build
+]
+const dirtyFields = [{ name: 'double', expression: '[amount_text] * 2' }]
+type StepStat = { id: string; state: string; error?: string }
+const entryOf = (opened: { entries: { id: string; cleaningStatus?: StepStat[] }[] }, id: string) => opened.entries.find((e) => e.id === id)!
+const sumBy = async (id: string, y: string) => (await db.chart({ chart: 'bar', x: 'id', y, agg: 'sum', timeBin: 'month', filters: [], limit: 30, datasetId: id } as never)).rows.reduce((t, r) => t + (r.y ?? 0), 0)
+
+await ok('opening a workspace re-applies cleaning before calculated fields; failed and unsupported steps are reported and kept', async () => {
+  const w = ws.emptyWorkspace()
+  w.datasets = [{ id: 'd1', source: { kind: 'file', path: dirtyCsv }, calculatedFields: dirtyFields, cleaning: dirtySteps as never }]
+  const f = join(wsDir, 'dirty.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const opened = await open(f)
+  const entry = entryOf(opened, 'd1') as unknown as { status: string; message?: string; dataset: { id: string; rowCount: number }; cleaning?: unknown; calculatedFields?: unknown; cleaningStatus: StepStat[] }
+  assert.equal(entry.status, 'loaded')
+  assert.equal(entry.message, undefined, `nothing could not be restored: ${entry.message}`)
+  assert.equal(entry.dataset.rowCount, 4, 'the duplicate row is gone')
+  assert.deepEqual(entry.cleaning, dirtySteps, 'every step stays, failed and unknown ones included, in order')
+  assert.deepEqual(entry.calculatedFields, dirtyFields, 'the calculated field only type-checks on the converted column, so cleaning ran first')
+  const byId = Object.fromEntries(entry.cleaningStatus.map((s) => [s.id, s]))
+  assert.equal(byId.c1.state, 'applied')
+  assert.equal(byId.c2.state, 'applied')
+  assert.equal(byId.c3.state, 'failed')
+  assert.match(byId.c3.error ?? '', /ghost/)
+  assert.equal(byId.c4.state, 'unsupported')
+  assert.equal(await sumBy(entry.dataset.id, 'double'), 2 * (100 + 1200 + 50), 'unparseable text became empty, the rest is numeric')
+  assert.ok(!JSON.stringify(w).includes('rowsBefore'))
+
+  // The renderer state: steps kept, status handed over separately, one note per step that did not apply.
+  const back = st.fromOpened(opened as never, defaultSpec)
+  const rid = back.state.datasets[0].id
+  assert.deepEqual(back.state.cleaning[rid], dirtySteps)
+  assert.equal(back.cleaningStatus[rid].length, 4)
+  assert.equal(back.notes.filter((n) => /cleaning step|newer version/.test(n)).length, 2, back.notes.join('\n'))
+  assert.equal(back.notes.length, 2, `exactly one line per step that did not apply, no summary or second message on top:\n${back.notes.join('\n')}`)
+  // Saving and reopening: the failed steps are still there and nothing about their status is written.
+  const out = st.toWorkspace(back.state)
+  assert.deepEqual(out.datasets[0].cleaning, dirtySteps)
+  const f2 = join(wsDir, 'dirty2.sightline')
+  await files.saveWorkspaceFile(out, f2)
+  assert.deepEqual(JSON.parse(readFileSync(f2, 'utf8')).datasets[0].cleaning, dirtySteps)
+  assert.ok(!/cleaningStatus|rowsBefore/.test(readFileSync(f2, 'utf8')))
+  await db.closeDataset(rid)
+})
+
+await ok('a file source and a joined dataset that were cleaned are both restored; the join reads the cleaned input', async () => {
+  const w = ws.emptyWorkspace()
+  const dirtyKeys = join(dataDir, 'dirty-keys.csv')
+  writeFileSync(dirtyKeys, 'id,tag\n1,a\n2,b\n3,c\n4,d\n')
+  const a = await db.importFile(dirtyCsv)
+  const b = await db.importFile(dirtyKeys)
+  const def = { type: 'inner' as const, left: jk.sourceKey(a), right: jk.sourceKey(b), keys: [{ left: 'id', right: 'id' }] }
+  await db.closeDataset(a.id)
+  await db.closeDataset(b.id)
+  w.datasets = [
+    { id: 'd1', source: { kind: 'file', path: dirtyCsv }, cleaning: [dirtySteps[0]] as never },
+    { id: 'd2', source: { kind: 'file', path: dirtyKeys } },
+    { id: 'd3', source: ws.joinSourceOf(def), cleaning: [{ id: 'j1', kind: 'dropMissing', column: 'units' }] as never }
+  ]
+  const f = join(wsDir, 'dirty-join.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const opened = await open(f)
+  const rows = Object.fromEntries(opened.entries.map((e) => [e.id, e.dataset?.rowCount]))
+  assert.deepEqual(rows, { d1: 4, d2: 4, d3: 3 }, 'the join of the cleaned file (4 rows) lost the row without units')
+  assert.deepEqual(opened.entries.map((e) => e.status), ['loaded', 'loaded', 'loaded'])
+  assert.equal(entryOf(opened, 'd3').cleaningStatus?.[0].state, 'applied')
+  for (const e of opened.entries) await db.closeDataset(e.dataset!.id)
+})
+
+await ok('a located file gets its cleaning steps back (the renderer applies them with setCleaningSteps, then adopts)', async () => {
+  const w = ws.emptyWorkspace()
+  w.datasets = [{ id: 'd1', source: { kind: 'file', path: join(dataDir, 'dirty-gone.csv') }, cleaning: [dirtySteps[0], dirtySteps[1]] as never, calculatedFields: dirtyFields }]
+  const f = join(wsDir, 'dirty-missing.sightline')
+  await files.saveWorkspaceFile(w, f)
+  const { state } = st.fromOpened((await open(f)) as never, defaultSpec)
+  assert.equal(state.unresolved.length, 1)
+  const located = await db.importFile(dirtyCsv)
+  const waiting = st.findWaiting(located, state.unresolved, state.unresolved[0])
+  const res = await cleaning.setCleaningSteps(located.id, waiting!.entry.cleaning!, 'restore')
+  assert.ok(res.ok, JSON.stringify(res))
+  const cleaned = (res as { dataset: typeof located }).dataset
+  assert.equal(cleaned.rowCount, 4)
+  const applied = await calc.setCalculatedFields(cleaned.id, waiting!.entry.calculatedFields!)
+  assert.ok(applied.ok, JSON.stringify(applied))
+  const info2 = (applied as { dataset: typeof located }).dataset
+  const adopted = st.adopt(info2, state.unresolved, state.pins, state.base, defaultSpec, state.unresolved[0])
+  assert.deepEqual(adopted.cleaning, [dirtySteps[0], dirtySteps[1]])
+  const after = st.toWorkspace({ ...state, datasets: [info2], specs: { [info2.id]: adopted.spec }, calcs: { [info2.id]: dirtyFields }, cleaning: { [info2.id]: adopted.cleaning! }, unresolved: adopted.unresolved, pins: adopted.pins, base: adopted.base } as never)
+  assert.deepEqual(after.datasets.find((d) => d.id === 'd1')?.cleaning, [dirtySteps[0], dirtySteps[1]], 'and the steps are saved again under the same entry')
   await db.closeDataset(info2.id)
 })
 
