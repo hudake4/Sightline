@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
 import { chartDef, isExtendedChart } from '../../../shared/charts/index.ts'
 import { wellFields, wellsReady } from '../../../shared/charts/wells.ts'
+import { queryOverlays } from '../../../shared/overlays.ts'
 import { buildOption } from '../lib/chartOption'
 import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
 import { chartAltText } from '../lib/chartSummary'
@@ -97,8 +98,10 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   const [loading, setLoading] = useState(false)
   const channel = useQueryChannel('chart')
 
-  // Opacity is cosmetic: changing it must redraw, not re-run (and re-sample) the query.
-  const key = JSON.stringify({ ...spec, opacity: undefined })
+  // Opacity and constant reference lines are cosmetic: changing them must redraw, not re-run (and re-sample) the query.
+  const forQuery = queryOverlays(spec)
+  const key = JSON.stringify({ ...spec, opacity: undefined, trend: forQuery.trend || undefined, refLines: forQuery.refLines.length > 0 ? forQuery.refLines : undefined })
+  const overlaysKey = JSON.stringify([spec.trend ?? null, spec.refLines ?? null])
   // The spec `result` was computed for. While a newer spec is loading, the old result stays on screen but is never
   // drawn (or tabulated) as if it belonged to the new spec.
   const resultKey = useRef<string | null>(null)
@@ -218,7 +221,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
       setError(`This chart couldn’t be drawn: ${cleanError(e)}`)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, xKind, dictionaries])
+  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, overlaysKey, xKind, dictionaries])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
   const shown = resultKey.current === key ? result : null

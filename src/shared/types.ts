@@ -184,8 +184,39 @@ export interface ChartSpec {
   options?: Record<string, string | number | boolean>
   /** Order of a bar chart's categories, applied in the query before the top-N cut. Unset means value, high to low. */
   sort?: BarSort
+  /** Draw a least-squares trend line (with its R²) over scatter, bubble, line and area charts; see shared/overlays.ts. */
+  trend?: boolean
+  /** Horizontal reference lines (average, median, a fixed value) on charts with a value axis; see shared/overlays.ts. */
+  refLines?: RefLine[]
   filters: Filter[]
   limit: number
+}
+
+/** A reference line across a chart. `average` and `median` are worked out by the query; `constant` is `value`. */
+export interface RefLine {
+  kind: 'average' | 'median' | 'constant'
+  /** The level of a `constant` line. */
+  value?: number
+}
+
+/** A fitted trend line, worked out in the query over every matching row (not the sampled points that are drawn). */
+export interface TrendFit {
+  /** The series (color value) the line belongs to; absent when the chart is not split by color. */
+  c?: string
+  /** Points the fit is based on. */
+  n: number
+  slope: number
+  intercept: number
+  /** Share of the variation in Y the line explains (0-1); null when Y does not vary. */
+  r2: number | null
+  /**
+   * Ends of the line in chart coordinates: the smallest and largest X of the series and the fitted Y there. On a date
+   * axis X is a timestamp in milliseconds and the slope is per day.
+   */
+  x0: number
+  y0: number
+  x1: number
+  y1: number
 }
 
 export interface ChartRow {
@@ -210,6 +241,10 @@ export interface ChartResult {
   matched: number
   /** Scalar results that are not rows (a KPI's headline value and its prior period...), keyed by the chart's own names. */
   stats?: Record<string, number | null>
+  /** Trend lines the spec asked for, one per series; absent when none was requested or none could be fitted. */
+  trend?: TrendFit[]
+  /** Levels of the `average` and `median` reference lines the spec asked for (null when there is nothing to average). */
+  reference?: { average?: number | null; median?: number | null }
 }
 
 export type InsightSeverity = 'info' | 'notable' | 'warning'

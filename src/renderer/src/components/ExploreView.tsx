@@ -9,7 +9,9 @@ import { rovingKeyDown } from '../lib/a11y'
 import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
+import { fitOverlays } from '../../../shared/overlays.ts'
 import { CalcFieldDialog } from './CalcFieldDialog'
+import { hasOverlayControls, OverlayControls } from './OverlayControls'
 import { dictionariesFor, resultTableData } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
 import { DriversPanel } from './DriversPanel'
@@ -76,7 +78,7 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
   const coded = (n?: string): boolean => !!ds.columns.find((c) => c.name === n)?.coded
   // Extended chart types are fitted from their well definitions.
   const def = chartDef(spec.chart)
-  if (def) return fitSort(fitWells(spec, def, ds.columns), undefined)
+  if (def) return fitOverlays(fitSort(fitWells(spec, def, ds.columns), undefined), undefined)
   const next = { ...spec }
   if (next.chart === 'scatter') {
     if (kind(next.x) !== 'numeric') next.x = undefined
@@ -99,8 +101,10 @@ function fit(spec: ChartSpec, ds: DatasetInfo): ChartSpec {
     next.color = undefined
   }
   if (kind(next.y) !== 'numeric' && next.agg !== 'count' && next.agg !== 'countd') next.y = undefined
-  // Only a bar chart of categories can be sorted; any other chart or X field drops the choice.
-  return fitSort(next, ds.columns.find((c) => c.name === next.x))
+  // Only a bar chart of categories can be sorted; any other chart or X field drops the choice. Likewise a trend line
+  // needs numbers or dates on X, and reference lines need a chart with a value axis.
+  const xColumn = ds.columns.find((c) => c.name === next.x)
+  return fitOverlays(fitSort(next, xColumn), xColumn)
 }
 
 /** Choosing the calendar picks the first date field for X when the current one is not a date. */
@@ -293,6 +297,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
               />
             </label>
           )}
+          {!def && hasOverlayControls(spec, xCol) && <OverlayControls spec={spec} xCol={xCol} onChange={(patch) => update(patch)} />}
           {showAgg && (
             <label className="field-label compact">
               Aggregate
