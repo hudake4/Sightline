@@ -220,6 +220,8 @@ export function sanitizeSpec(raw: unknown): SavedSpec | null {
   if (raw.sort !== undefined && !isBarSort(raw.sort)) delete out.sort
   // Trend and reference lines (#57): a switch, and a short list of average / median / constant lines.
   if (raw.trend !== undefined && typeof raw.trend !== 'boolean') delete out.trend
+  // A forecast (#67) is a switch too.
+  if (raw.forecast !== undefined && typeof raw.forecast !== 'boolean') delete out.forecast
   if (raw.refLines !== undefined) {
     const lines = sanitizeRefLines(raw.refLines)
     if (lines.length > 0) out.refLines = lines

@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import type { ChartSpec, ColumnInfo, RefLine } from '../../../shared/types'
-import { MAX_REF_LINES, refLinesApply, sanitizeRefLines, trendApplies } from '../../../shared/overlays.ts'
+import { MIN_PERIODS } from '../../../shared/forecast.ts'
+import { forecastApplies, MAX_REF_LINES, refLinesApply, sanitizeRefLines, trendApplies } from '../../../shared/overlays.ts'
 
 interface Props {
   spec: ChartSpec
   /** The column on the X shelf, which decides whether a line chart can have a trend line. */
   xCol: ColumnInfo | undefined
   /** Only the setting that changed, so a setting hidden by the chart type (a trend on a bar chart) is not wiped by another. */
-  onChange: (patch: Partial<Pick<ChartSpec, 'trend' | 'refLines'>>) => void
+  onChange: (patch: Partial<Pick<ChartSpec, 'trend' | 'forecast' | 'refLines'>>) => void
 }
 
-/** True when the chart has anything to offer here: a trend line, or reference lines. */
+/** True when the chart has anything to offer here: a trend line, a forecast, or reference lines. */
 export const hasOverlayControls = (spec: ChartSpec, xCol: ColumnInfo | undefined): boolean => refLinesApply(spec.chart) || trendApplies(spec.chart, spec.x, xCol)
 
 /**
@@ -44,6 +45,11 @@ export function OverlayControls({ spec, xCol, onChange }: Props): React.JSX.Elem
       {trendApplies(spec.chart, spec.x, xCol) && (
         <label className="check">
           <input type="checkbox" checked={spec.trend === true} onChange={(e) => onChange({ trend: e.target.checked || undefined })} /> Trend line
+        </label>
+      )}
+      {forecastApplies(spec.chart, spec.x, xCol) && (
+        <label className="check" title={`An estimate of the next periods from the history, with a 95% interval. Needs at least ${MIN_PERIODS} periods.`}>
+          <input type="checkbox" checked={spec.forecast === true} onChange={(e) => onChange({ forecast: e.target.checked || undefined })} /> Forecast
         </label>
       )}
       {refLinesApply(spec.chart) && (

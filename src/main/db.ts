@@ -33,6 +33,7 @@ import { isExtendedChart } from '../shared/charts/index.ts'
 import { wellFields } from '../shared/charts/wells.ts'
 import { activeOverlays, needsQuery } from '../shared/overlays.ts'
 import { finite, overlayResult } from './overlays.ts'
+import type { ForecastBin } from '../shared/forecast.ts'
 import { CHART_QUERIES, type QueryContext } from './charts/index.ts'
 import { extractSheet, type ExtractedSheet } from './excel.ts'
 import { cancelChannel, currentLease, outsideLease, withChannel } from './queryChannels.ts'
@@ -751,20 +752,21 @@ export async function chart(spec: ChartSpec): Promise<ChartResult> {
       y: num(r.y),
       ...(ce ? { c: String(r.c) } : {})
     })),
-    ...(await aggregatedOverlays(ds, spec, { xCol, xe, ce, yAgg, agg, w, filters, group, cap, ordered }))
+    ...(await aggregatedOverlays(ds, spec, { xCol, xe, ce, yAgg, agg, w, filters, group, cap, ordered, cut: rows.length > cap }))
   }
 }
 
 /**
  * Overlays of bar, line and area charts. The average and median describe every category / period (also those cut off by the
  * top-N), with one value per drawn mark: per series, except for stacked bars, whose marks are the stack totals. The trend
- * is fitted to the points that are drawn (the same first `cap` periods), over X as a number or, for dates, as days.
+ * is fitted to the points that are drawn (the same first `cap` periods), over X as a number or, for dates, as days. A forecast
+ * (#67) continues those same points, series by series; when the chart cut the history short (`cut`) it is refused.
  */
 async function aggregatedOverlays(
   ds: Dataset,
   spec: ChartSpec,
-  q: { xCol: ColumnInfo | undefined; xe: string; ce: string | undefined; yAgg: string; agg: Agg; w: string; filters: string; group: string; cap: number; ordered: boolean }
-): Promise<Pick<ChartResult, 'trend' | 'reference'>> {
+  q: { xCol: ColumnInfo | undefined; xe: string; ce: string | undefined; yAgg: string; agg: Agg; w: string; filters: string; group: string; cap: number; ordered: boolean; cut: boolean }
+): Promise<Pick<ChartResult, 'trend' | 'reference' | 'forecast'>> {
   const active = activeOverlays(spec, q.xCol)
   if (!needsQuery(active)) return {}
   const stacked = spec.chart === 'bar' && !!q.ce && ADDITIVE_AGGS.has(q.agg)
@@ -772,11 +774,17 @@ async function aggregatedOverlays(
   const levels = `SELECT ${q.xe} x, ${split ? `${q.ce} c,` : ''} ${q.yAgg} y FROM ${ds.table} ${q.filters} GROUP BY ${split ? '1, 2' : '1'}`
   let fitSource: string | undefined
   const col = q.xCol
-  if (active.trend && col && q.ordered) {
+  if ((active.trend || active.forecast) && col && q.ordered) {
     const x = col.kind === 'temporal' ? `epoch(CAST(date_trunc('${timeUnit(spec.timeBin)}', ${ident(col.name)}) AS TIMESTAMP)) / 86400.0` : `CAST(${ident(col.name)} AS DOUBLE)`
     fitSource = `SELECT x, y${q.ce ? ', c' : ''} FROM (SELECT ${x} x, ${q.ce ? `${q.ce} c,` : ''} ${q.yAgg} y FROM ${ds.table} ${q.w} GROUP BY ${q.group} ORDER BY ${q.group} LIMIT ${q.cap}) WHERE ${finite('x', 'y')}`
   }
-  return overlayResult(run, active, { fitSource, levelSource: `SELECT y FROM (${levels}) WHERE y IS NOT NULL AND isfinite(y)`, series: !!q.ce, temporal: col?.kind === 'temporal' })
+  return overlayResult(run, active, {
+    fitSource,
+    levelSource: `SELECT y FROM (${levels}) WHERE y IS NOT NULL AND isfinite(y)`,
+    series: !!q.ce,
+    temporal: col?.kind === 'temporal',
+    forecast: { bin: timeUnit(spec.timeBin) as ForecastBin, ...(q.cut ? { cutAt: q.cap } : {}) }
+  })
 }
 
 export async function distinctValues(id: string, field: string, limit: number): Promise<string[]> {

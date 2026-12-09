@@ -1,6 +1,6 @@
 // Dev tool: draws charts with trend and reference lines (issue #57) in Explore and saves a screenshot of each, in light
 // and dark. Each chart is `chart,x,y[,agg[,bin]]` followed by `+line` switches, e.g. `scatter,Height,Weight+trend+average`.
-// Switches: trend, average, median, constant=<value>. (Commas, not colons: Electron exits at startup on `scheme:path` arguments.)
+// Switches: trend, forecast (#67), average, median, constant=<value>. (Commas, not colons: Electron exits at startup on `scheme:path` arguments.)
 // Usage: electron scripts/capture-overlays.cjs <data-file> <out-dir> <chart> [<chart> ...]
 const { app, BrowserWindow, nativeTheme } = require('electron')
 const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs')
@@ -23,7 +23,7 @@ app.whenReady().then(async () => {
   try {
     await sleep(500)
     const win = BrowserWindow.getAllWindows()[0]
-    win.setSize(1440, 900)
+    win.setSize(1440, Number(process.env.SIGHTLINE_CAPTURE_HEIGHT) || 900)
     const js = (code) => win.webContents.executeJavaScript(code)
     const setSelect = (index, value) =>
       js(`(() => { const s = document.querySelectorAll('.shelves select')[${index}]; if (!s) return 'missing select ${index}'; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return 'ok' })()`)
@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
       const file = join(outDir, 'session', 'last-session.sightline')
       const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
       const pins = saved ? saved.pins.filter((p) => p.spec) : []
-      const mine = (s) => s && JSON.stringify([s.trend ?? null, s.refLines ?? null])
+      const mine = (s) => s && JSON.stringify([s.trend ?? null, s.forecast ?? null, s.refLines ?? null])
       log('session', saved ? `dataset ${mine(saved.datasets[0].spec)} | last pin ${mine(pins[pins.length - 1]?.spec)}` : 'no autosaved session')
       await tab('Explore')
       await sleep(800)
@@ -75,6 +75,7 @@ app.whenReady().then(async () => {
       if (bin) log('bin', await setSelect(await label('Group dates by'), bin))
       for (const s of switches) {
         if (s === 'trend') log('trend', await check('Trend line'))
+        else if (s === 'forecast') log('forecast', await check('Forecast'))
         else if (s === 'average') log('average', await check('Average'))
         else if (s === 'median') log('median', await check('Median'))
         else if (s.startsWith('constant=')) {

@@ -1,10 +1,11 @@
-// Trend lines and reference-line levels (issue #57), worked out in DuckDB so a chart over millions of rows stays fast and
+// Trend lines, reference-line levels (issue #57) and forecasts (issue #67), worked out in DuckDB so a chart over millions of rows stays fast and
 // the numbers describe every matching row, not the few thousand points a scatter plot draws.
 //
 // Every function takes `source`: a SELECT that yields the numbers to describe as columns `x`, `y` and, when the chart is
 // split by color, `c`. The caller guarantees `x` and `y` are finite DOUBLEs (see `finite`).
-import type { ChartResult, TrendFit } from '../shared/types'
+import type { ChartResult, ForecastResult, TrendFit } from '../shared/types'
 import type { ActiveOverlays } from '../shared/overlays.ts'
+import { forecastSeries, type ForecastBin, type SeriesPoint } from '../shared/forecast.ts'
 
 type Row = Record<string, unknown>
 type Run = (sql: string) => Promise<Row[]>
@@ -68,18 +69,69 @@ export async function referenceLevels(run: Run, source: string, want: { average:
 }
 
 /**
+ * Forecasts every series of a line chart over dates (issue #67). `source` is the points that are drawn: X as a number of
+ * days (the same as the trend's) and Y, plus `c` when the chart is split by color. `cutAt` is set when the chart drew only
+ * the first `cutAt` periods of a longer history: it then stops before the latest data, and a forecast from there would be
+ * a projection of the past, so every series is refused instead.
+ */
+export async function forecastResult(
+  run: Run,
+  source: string,
+  opts: { series: boolean; bin: ForecastBin; cutAt?: number }
+): Promise<ForecastResult> {
+  const c = opts.series ? 'c, ' : ''
+  const rows = await run(`SELECT ${c}x, y FROM (${source}) ORDER BY ${c}x`)
+  const bySeries = new Map<string | undefined, SeriesPoint[]>()
+  for (const r of rows) {
+    const x = real(r.x)
+    const y = real(r.y)
+    if (x === null || y === null) continue
+    const key = opts.series ? String(r.c) : undefined
+    const list = bySeries.get(key) ?? []
+    list.push({ t: Math.round(x * MS_PER_DAY), y })
+    bySeries.set(key, list)
+  }
+  const out: ForecastResult = { bands: [], refused: [] }
+  if (bySeries.size === 0) {
+    out.refused.push({ reason: 'there is no data to forecast from' })
+    return out
+  }
+  // A series that stopped before the chart's latest period has nothing recent to continue from.
+  const latest = Math.max(...[...bySeries.values()].map((p) => p[p.length - 1].t))
+  for (const [series, points] of bySeries) {
+    const named = series === undefined ? {} : { c: series }
+    if (opts.cutAt !== undefined) {
+      out.refused.push({ ...named, reason: `the chart shows only the first ${opts.cutAt.toLocaleString('en-US')} periods, not the latest data` })
+      continue
+    }
+    if (points[points.length - 1].t < latest) {
+      out.refused.push({ ...named, reason: 'its data stops before the chart’s latest period' })
+      continue
+    }
+    const outcome = forecastSeries(points, opts.bin)
+    if (outcome.ok) out.bands.push({ ...named, ...outcome.band })
+    else out.refused.push({ ...named, reason: outcome.reason })
+  }
+  return out
+}
+
+/**
  * What a chart's overlays add to its result. `fitSource` is the points the trend is fitted to, `levelSource` the values
  * the average and median describe; they differ when the drawn points are only part of the data (a capped line chart).
+ * `forecast` says how to forecast the drawn points of a line chart over dates (the same source as the trend's).
  */
 export async function overlayResult(
   run: Run,
   active: ActiveOverlays,
-  sources: { fitSource?: string; levelSource: string; series: boolean; temporal: boolean }
-): Promise<Pick<ChartResult, 'trend' | 'reference'>> {
-  const out: Pick<ChartResult, 'trend' | 'reference'> = {}
+  sources: { fitSource?: string; levelSource: string; series: boolean; temporal: boolean; forecast?: { bin: ForecastBin; cutAt?: number } }
+): Promise<Pick<ChartResult, 'trend' | 'reference' | 'forecast'>> {
+  const out: Pick<ChartResult, 'trend' | 'reference' | 'forecast'> = {}
   if (active.trend && sources.fitSource) {
     const trend = await trendFits(run, sources.fitSource, { series: sources.series, temporal: sources.temporal })
     if (trend.length > 0) out.trend = trend
+  }
+  if (active.forecast && sources.fitSource && sources.forecast) {
+    out.forecast = await forecastResult(run, sources.fitSource, { series: sources.series, ...sources.forecast })
   }
   if (active.average || active.median) out.reference = await referenceLevels(run, sources.levelSource, active)
   return out
