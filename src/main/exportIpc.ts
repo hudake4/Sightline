@@ -2,6 +2,7 @@ import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electro
 import { extname } from 'node:path'
 import type { ExportFormat, ExportResult, Filter } from '../shared/types'
 import { exportDatasetFile, exportTableFile, type ExportOutcome } from './exportData'
+import { exportSql } from './sqlConsole'
 
 const FORMATS: Record<ExportFormat, { name: string; label: string }> = {
   csv: { name: 'CSV (comma separated)', label: 'CSV' },
@@ -46,4 +47,6 @@ export function registerExportIpc(): void {
   ipcMain.handle('export-dataset', (event, id: unknown, filters: Filter[], format: unknown, name: unknown) =>
     saveAs(event, format, name, (path, fmt) => exportDatasetFile(path, fmt, String(id), filters ?? []))
   )
+  // Every row of a SQL console query (#60), checked and run like the console does.
+  ipcMain.handle('export-sql', (event, query: unknown, format: unknown, name: unknown) => saveAs(event, format, name, (path, fmt) => exportSql(path, fmt, query)))
 }

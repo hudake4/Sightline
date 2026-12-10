@@ -1,5 +1,5 @@
 // Runs both test suites and exits non-zero if either failed:
-//   1. every Node-only test script (test-*.mts, smoke-*.mts, hostile-calc.mts), one process each,
+//   1. every Node-only test script (test-*.mts, smoke-*.mts, hostile-*.mts), one process each,
 //      keeping going after a failure. These are the source of truth for anything that needs DuckDB.
 //   2. Vitest (`vitest run`, config in vitest.config.ts) over src/**/*.test.ts: pure renderer lib and shared code.
 //
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 const dir = fileURLToPath(new URL('.', import.meta.url))
 const filters = process.argv.slice(2)
 
-const isTest = (f) => /^(test-|smoke-).+\.mts$/.test(f) || f === 'hostile-calc.mts'
+const isTest = (f) => /^(test-|smoke-|hostile-).+\.mts$/.test(f)
 const tests = readdirSync(dir)
   .filter(isTest)
   .filter((f) => filters.length === 0 || filters.some((s) => f.includes(s)))

@@ -1,6 +1,7 @@
 import type { CleaningFix, CleaningMode, CleaningPreview, CleaningResult, CleaningStep, CleaningStepDraft, StepStatus } from './cleaning'
 import type { ImportEvent } from './import'
 import type { ColumnChanges } from './refresh'
+import type { SqlDef, SqlResult } from './sql'
 import type { Workspace, WorkspaceOpenResult, WorkspaceSaveResult } from './workspace'
 import type { UpdateState } from './updateState'
 
@@ -35,6 +36,8 @@ export interface DatasetInfo {
   warnings?: string[]
   /** Set on joined datasets: how to rebuild them. Their `path` is derived from it (see shared/join.ts). */
   join?: JoinDef
+  /** Set on datasets saved from a query of the SQL console (#60): the query that builds them. Their `path` is derived from it (see shared/sql.ts). */
+  sql?: SqlDef
 }
 
 export type JoinType = 'inner' | 'left' | 'right' | 'full'
@@ -478,6 +481,15 @@ export interface SightlineApi {
   setCleaningSteps(datasetId: string, steps: CleaningStep[], mode?: CleaningMode): Promise<CleaningResult>
   joinPreview(def: JoinDef): Promise<JoinPreview>
   createJoin(def: JoinDef): Promise<DatasetInfo>
+  /**
+   * Runs a read-only query of the SQL console (#60) against the loaded datasets (named as in `sqlTables`). Only SELECT-style
+   * queries are accepted. A newer call replaces the one still running (see `chart`); `cancelQueries('sql')` stops it.
+   */
+  runSql(query: string): Promise<SqlResult>
+  /** Builds a dataset from a query (the same checks as `runSql`); the same name and query give the dataset already loaded. */
+  saveSql(query: string, name: string): Promise<DatasetInfo>
+  /** Saves every row of a query's result after asking where; `defaultName` has no extension. */
+  exportSql(query: string, format: ExportFormat, defaultName: string): Promise<ExportResult>
   /** Saves a table (a chart's Table view, the findings list) after asking where; `defaultName` has no extension. */
   exportTable(table: ExportTable, format: ExportFormat, defaultName: string): Promise<ExportResult>
   /** Saves the dataset's rows that pass `filters` (calculated fields included, automatic codes left out) after asking where. */

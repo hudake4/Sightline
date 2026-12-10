@@ -141,7 +141,7 @@ function checkPath(path: string, format: ExportFormat): void {
 }
 
 /** Runs `produce` against a temporary file beside `path` and moves it into place only when it succeeds. */
-async function atomic<T>(path: string, format: ExportFormat, produce: (tmp: string) => Promise<T>): Promise<T> {
+export async function atomic<T>(path: string, format: ExportFormat, produce: (tmp: string) => Promise<T>): Promise<T> {
   checkPath(path, format)
   const tmp = `${path}.${randomBytes(4).toString('hex')}.part`
   try {

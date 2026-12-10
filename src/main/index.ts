@@ -8,6 +8,7 @@ import { checkCalculatedField, setCalculatedFields } from './calcFields'
 import { insights } from './insights'
 import { previewCleaningStep, setCleaningSteps } from './cleaning'
 import * as joins from './join'
+import { runSql, saveSql } from './sqlConsole'
 import { registerExportIpc } from './exportIpc'
 import { registerDashboardExportIpc } from './exportDashboardIpc'
 import { withPaper } from './exportDashboard'
@@ -127,6 +128,9 @@ function registerIpc(): void {
   ipcMain.handle('set-cleaning', (_e, id: string, steps: CleaningStep[], mode?: CleaningMode) => setCleaningSteps(id, steps, mode))
   ipcMain.handle('join-preview', (_e, def: JoinDef) => joins.joinPreview(def))
   ipcMain.handle('create-join', (_e, def: JoinDef) => joins.createJoin(def))
+  // The SQL console (#60). One query per window runs at a time: a newer one replaces it, and `cancelQueries('sql')` stops it.
+  ipcMain.handle('sql-run', (e, query: unknown) => db.cancellable(`${e.sender.id}:sql`, () => runSql(query)))
+  ipcMain.handle('sql-save', (_e, query: unknown, name: unknown) => saveSql(query, name))
   ipcMain.handle('export-pdf', async (event, defaultName: string) => {
     const win = windowFor(event)
     const res = await dialog.showSaveDialog(win, {

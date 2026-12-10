@@ -10,8 +10,9 @@ import type { StepStatus } from '../shared/cleaning'
 import { setCalculatedFields } from './calcFields'
 import { setCleaningSteps } from './cleaning'
 import { createJoin } from './join'
+import { saveSql } from './sqlConsole'
 import { openUrlDataset } from './openUrl'
-import { isFileSource, isUrlSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
+import { isFileSource, isUrlSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, sqlDefOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
   workspace: Workspace
@@ -138,6 +139,18 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
       return failure(d.id, 'error', e)
     }
   }
+  if (d.source.kind === 'sql') {
+    const def = sqlDefOf(d.source)
+    if (!def) return failure(d.id, 'error', 'The saved query is not valid.')
+    try {
+      const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await saveSql(def.query, def.name) }
+      await restoreEntry(d, entry)
+      return entry
+    } catch (e) {
+      // Typically a dataset the query reads is not open; the entry stays so the result can be built again.
+      return failure(d.id, 'error', e)
+    }
+  }
   if (isUrlSource(d.source)) {
     // No "missing" check: the address is tried. A failure (offline, 404, not data) leaves the entry under "Not loaded" with the reason.
     try {
@@ -163,7 +176,9 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
 
 /**
  * Loads every dataset the workspace names. A file that is missing or fails to import never stops the others.
- * Files load first, then joins, since a join reads the datasets its files produced.
+ * Files load first. Joins and saved queries (#60) are built from loaded datasets, and may read each other (a join of a query's
+ * result, a query over a join), so they are tried in rounds: whatever could not be built is tried again after the others,
+ * until a round builds nothing new.
  */
 export async function loadEntries(
   ws: Workspace,
@@ -172,8 +187,18 @@ export async function loadEntries(
   loadUrl: UrlLoader = (url) => openUrlDataset(url)
 ): Promise<OpenedEntry[]> {
   const byId = new Map<string, OpenedEntry>()
-  for (const joins of [false, true]) {
-    for (const d of ws.datasets) if ((d.source.kind === 'join') === joins) byId.set(d.id, await loadEntry(d, found, load, loadUrl))
+  const derived = (d: WorkspaceDataset): boolean => d.source.kind === 'join' || d.source.kind === 'sql'
+  for (const d of ws.datasets) if (!derived(d)) byId.set(d.id, await loadEntry(d, found, load, loadUrl))
+  let waiting = ws.datasets.filter(derived)
+  while (waiting.length > 0) {
+    const failed: WorkspaceDataset[] = []
+    for (const d of waiting) {
+      const entry = await loadEntry(d, found, load, loadUrl)
+      byId.set(d.id, entry)
+      if (entry.status !== 'loaded') failed.push(d)
+    }
+    if (failed.length === waiting.length) break // nothing new in this round: what is left cannot be built
+    waiting = failed
   }
   return ws.datasets.map((d) => byId.get(d.id)!)
 }

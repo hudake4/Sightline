@@ -26,6 +26,7 @@ import type {
 } from '../shared/types'
 import { ImportCanceledError, type ImportProgress } from '../shared/import.ts'
 import { isSuperseded } from '../shared/queryChannel.ts'
+import type { SqlDef } from '../shared/sql.ts'
 import { encodeText } from './calcFields.ts'
 import { isBarSort, sortApplies } from '../shared/barSort.ts'
 import { latestYears } from '../shared/calendar.ts'
@@ -57,6 +58,11 @@ async function conn(): Promise<DuckDBConnection> {
   if (!connection) {
     instance = await DuckDBInstance.create(':memory:')
     connection = await instance.connect()
+    // Sightline needs no extension beyond those built in (CSV, Parquet, JSON, time zones). Without these a query that names
+    // a function or type of a "known" extension (spatial, httpfs ...) would download and load it; the SQL console (#60) relies on
+    // this being off. The settings are database-wide, so they cover every connection.
+    await connection.run('SET autoinstall_known_extensions = false')
+    await connection.run('SET autoload_known_extensions = false')
   }
   return connection
 }
@@ -354,21 +360,35 @@ export function loadedDatasets(): Dataset[] {
   return [...datasets.values()]
 }
 
-export async function materialize(select: string, name: string, path: string, join?: JoinDef): Promise<DatasetInfo> {
+/**
+ * Builds a dataset from a query: a join (`join`) or a query of the SQL console (`sql`, #60). `select` may end with a comment or
+ * a semicolon, so it is always followed by a line break. Nothing is left behind when the query fails.
+ */
+export async function materialize(select: string, name: string, path: string, join?: JoinDef, sql?: SqlDef): Promise<DatasetInfo> {
   const id = `ds${++counter}`
   const table = `t_${counter}`
-  await run(`CREATE TABLE ${table} AS ${select}`)
-  const columns: ColumnInfo[] = (await run(`DESCRIBE ${table}`)).map((r) => ({
-    name: String(r.column_name),
-    type: String(r.column_type),
-    kind: kindOf(String(r.column_type))
-  }))
-  const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
-  const ds: Dataset = { id, table, name, path, rowCount: Number(n), columns, ...(join ? { join } : {}) }
-  datasets.set(id, ds)
-  await encodeText(ds)
-  const { table: _t, base: _b, profile: _p, ...info } = ds
-  return info
+  try {
+    await run(`CREATE TABLE ${table} AS ${select}\n`)
+    const columns: ColumnInfo[] = (await run(`DESCRIBE ${table}`)).map((r) => ({
+      name: String(r.column_name),
+      type: String(r.column_type),
+      kind: kindOf(String(r.column_type))
+    }))
+    const [{ n }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
+    const ds: Dataset = { id, table, name, path, rowCount: Number(n), columns, ...(join ? { join } : {}), ...(sql ? { sql } : {}) }
+    datasets.set(id, ds)
+    try {
+      await encodeText(ds)
+    } catch (e) {
+      datasets.delete(id)
+      throw e
+    }
+    const { table: _t, base: _b, profile: _p, ...info } = ds
+    return info
+  } catch (e) {
+    await outsideLease(() => dropBuilt(table)).catch(() => undefined)
+    throw e
+  }
 }
 
 // ---------------------------------------------------------------------------
