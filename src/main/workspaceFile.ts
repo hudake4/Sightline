@@ -12,6 +12,8 @@ import { setCleaningSteps } from './cleaning'
 import { createJoin } from './join'
 import { saveSql } from './sqlConsole'
 import { openUrlDataset } from './openUrl'
+import { openDatabaseTable } from './openDatabase'
+import { connectionKey, DatabaseError, dbOriginOf, type DbOrigin } from '../shared/database'
 import { isFileSource, isUrlSource, joinDefOf, parseWorkspace, serializeWorkspace, sheetChoiceOf, sqlDefOf, type OpenedEntry, type Workspace, type WorkspaceDataset } from '../shared/workspace'
 
 export interface LoadedWorkspaceFile {
@@ -124,9 +126,18 @@ const failure = (id: string, status: 'missing' | 'unsupported' | 'error', e: unk
 export type FileLoader = (path: string, sheet?: SheetChoice) => Promise<DatasetInfo>
 /** How a `url` source is loaded: downloaded again, every time the workspace opens (see openUrl.ts). */
 export type UrlLoader = (url: string) => Promise<DatasetInfo>
+/**
+ * How a `db` source is loaded: the table is read again from the database, with the password this session remembers for the
+ * connection (main/dbCredentials.ts). Without one, or with the database unreachable, the dataset stays under "Not loaded" with
+ * the reason, and its charts and pins are kept.
+ */
+export type DbLoader = (origin: DbOrigin) => Promise<DatasetInfo>
 
-/** Loads one workspace dataset: a file is imported, a web address is downloaded, a join is rebuilt from the datasets that are already loaded. */
-async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, load: FileLoader, loadUrl: UrlLoader): Promise<OpenedEntry> {
+/** Connections found unreachable while one workspace opens (by `connectionKey`), with the message: tried once, not once per table. */
+type DownConnections = Map<string, string>
+
+/** Loads one workspace dataset: a file is imported, a web address is downloaded, a table is read from its database, a join is rebuilt from the datasets that are already loaded. */
+async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, load: FileLoader, loadUrl: UrlLoader, loadDb: DbLoader, down: DownConnections): Promise<OpenedEntry> {
   if (d.source.kind === 'join') {
     const def = joinDefOf(d.source)
     if (!def) return failure(d.id, 'error', 'The saved join is not valid.')
@@ -161,6 +172,22 @@ async function loadEntry(d: WorkspaceDataset, found: Record<string, boolean>, lo
       return failure(d.id, 'error', e)
     }
   }
+  if (d.source.kind === 'db') {
+    const origin = dbOriginOf(d.source)
+    if (!origin) return failure(d.id, 'error', 'The saved database connection is not valid.')
+    const key = connectionKey(origin.connection)
+    const known = down.get(key)
+    if (known) return failure(d.id, 'error', known)
+    try {
+      const entry: OpenedEntry = { id: d.id, status: 'loaded', dataset: await loadDb(origin) }
+      await restoreEntry(d, entry)
+      return entry
+    } catch (e) {
+      // Offline, a wrong password, a missing file: the other tables of this connection are not tried (each would wait for the same timeout).
+      if (e instanceof DatabaseError && e.connection) down.set(key, e.message)
+      return failure(d.id, 'error', e)
+    }
+  }
   if (!isFileSource(d.source)) return failure(d.id, 'unsupported', `Needs a newer version of Sightline (dataset source "${d.source.kind}").`)
   if (!found[d.id]) return failure(d.id, 'missing', 'File not found')
   try {
@@ -184,16 +211,18 @@ export async function loadEntries(
   ws: Workspace,
   found: Record<string, boolean>,
   load: FileLoader = (path, sheet) => db.importFile(path, sheet),
-  loadUrl: UrlLoader = (url) => openUrlDataset(url)
+  loadUrl: UrlLoader = (url) => openUrlDataset(url),
+  loadDb: DbLoader = (origin) => openDatabaseTable(origin.connection, origin.table)
 ): Promise<OpenedEntry[]> {
   const byId = new Map<string, OpenedEntry>()
+  const down: DownConnections = new Map()
   const derived = (d: WorkspaceDataset): boolean => d.source.kind === 'join' || d.source.kind === 'sql'
-  for (const d of ws.datasets) if (!derived(d)) byId.set(d.id, await loadEntry(d, found, load, loadUrl))
+  for (const d of ws.datasets) if (!derived(d)) byId.set(d.id, await loadEntry(d, found, load, loadUrl, loadDb, down))
   let waiting = ws.datasets.filter(derived)
   while (waiting.length > 0) {
     const failed: WorkspaceDataset[] = []
     for (const d of waiting) {
-      const entry = await loadEntry(d, found, load, loadUrl)
+      const entry = await loadEntry(d, found, load, loadUrl, loadDb, down)
       byId.set(d.id, entry)
       if (entry.status !== 'loaded') failed.push(d)
     }

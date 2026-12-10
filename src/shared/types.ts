@@ -1,4 +1,5 @@
 import type { CleaningFix, CleaningMode, CleaningPreview, CleaningResult, CleaningStep, CleaningStepDraft, StepStatus } from './cleaning'
+import type { DbConnection, DbOrigin, DbTableRef, DbTablesResult } from './database'
 import type { ImportEvent } from './import'
 import type { ColumnChanges } from './refresh'
 import type { SqlDef, SqlResult } from './sql'
@@ -38,6 +39,11 @@ export interface DatasetInfo {
   join?: JoinDef
   /** Set on datasets saved from a query of the SQL console (#60): the query that builds them. Their `path` is derived from it (see shared/sql.ts). */
   sql?: SqlDef
+  /**
+   * Set on datasets read from a database (#64): the connection (never its password) and the table. A snapshot, like a file:
+   * Refresh reads the table again. Their `path` is derived from it (see shared/database.ts `dbRef`).
+   */
+  db?: DbOrigin
 }
 
 export type JoinType = 'inner' | 'left' | 'right' | 'full'
@@ -435,6 +441,18 @@ export interface SightlineApi {
    * import events (phase `downloading`) and `cancelImport` stops it; a problem comes back in `errors`, a cancel as `canceled`.
    */
   openUrl(url: string): Promise<OpenResult>
+  /**
+   * Connects to a database and lists its tables (#64). The password is sent once, used for this connection and kept in the main
+   * process's memory for the session; it is never saved. Without `password` the one remembered for this session is used (see
+   * `dbSession`). A problem comes back as `{ ok: false, error }`, worded for the user.
+   */
+  dbTables(connection: DbConnection, password?: string): Promise<DbTablesResult>
+  /** Reads the chosen tables with the connection `dbTables` just opened (or an earlier one this session) into datasets. Progress and Cancel work as for `openUrl`. */
+  dbOpen(connection: DbConnection, tables: DbTableRef[]): Promise<OpenResult>
+  /** Whether the main process still holds a password for this connection (so the dialog need not ask again). Never returns the password. */
+  dbSession(connection: DbConnection): Promise<boolean>
+  /** Asks where a SQLite file is; null when cancelled. */
+  dbPickFile(): Promise<string | null>
   /** Import the chosen sheets of a workbook returned in `OpenResult.workbooks`, one dataset per sheet. */
   openSheets(path: string, choices: SheetChoice[]): Promise<OpenResult>
   pathForFile(file: File): string

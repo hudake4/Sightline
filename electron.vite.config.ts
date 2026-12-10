@@ -8,7 +8,8 @@ const { version } = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 
 
 export default defineConfig({
   main: {
-    build: { rollupOptions: { external: ['@duckdb/node-api', 'exceljs'] } }
+    // pg and pg-cursor (#64) are plain CommonJS packages read at run time like the others; node:sqlite is part of Node.
+    build: { rollupOptions: { external: ['@duckdb/node-api', 'exceljs', 'pg', 'pg-cursor'] } }
   },
   preload: {},
   renderer: {

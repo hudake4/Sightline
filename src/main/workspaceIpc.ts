@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { beginImport } from './importIpc'
 import { openUrlDataset } from './openUrl'
+import { openDatabaseTable } from './openDatabase'
 import { urlPolicy } from './openUrlIpc'
 import { loadEntries, loadWorkspaceFile, saveSessionFile, saveWorkspaceFile } from './workspaceFile'
 import {
@@ -43,13 +44,15 @@ async function openWorkspace(file: string, sender: Electron.WebContents, restore
   }
   // Loading the files is an import operation: progress goes to the window, Cancel skips the files not loaded yet.
   // A web address is downloaded again each time (Open from URL, #49), under the same operation.
-  const op = beginImport(sender, workspace.datasets.filter((d) => isFileSource(d.source) || isUrlSource(d.source)).length)
+  // A table of a database (#64) is read again too, when this session knows the password; otherwise it waits under "Not loaded".
+  const op = beginImport(sender, workspace.datasets.filter((d) => isFileSource(d.source) || isUrlSource(d.source) || d.source.kind === 'db').length)
   try {
     const entries = await loadEntries(
       workspace,
       found,
       (path, sheet) => op.importFile(path, sheet),
-      (url) => openUrlDataset(url, { ...urlPolicy(), run: op })
+      (url) => openUrlDataset(url, { ...urlPolicy(), run: op }),
+      (origin) => openDatabaseTable(origin.connection, origin.table, { run: op })
     )
     return { file: linked, restored, workspace, entries, warnings }
   } finally {

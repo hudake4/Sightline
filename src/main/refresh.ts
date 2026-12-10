@@ -8,6 +8,7 @@ import { cleaningStepsOf, restoreCleaningSteps } from './cleaning.ts'
 import * as db from './db.ts'
 import { releaseWorkbook } from './excel.ts'
 import { openUrlDataset, type OpenUrlOptions } from './openUrl.ts'
+import { openDatabaseTable } from './openDatabase.ts'
 
 // Refresh a dataset from disk (#50): re-import its file into the same dataset id.
 //
@@ -15,7 +16,9 @@ import { openUrlDataset, type OpenUrlOptions } from './openUrl.ts'
 // when it is complete, so a missing file, an unreadable file, a sheet that is gone, or a Cancel leaves the old data exactly
 // as it was. What this module adds is what `importFile` deliberately leaves to its caller:
 //  - the same file, worksheet and header row as the dataset was opened with (shared/refresh.ts `refreshSource`); a dataset
-//    opened from a web address is downloaded again with openUrlDataset (#49) through the same `replaceId` and `prepare`;
+//    opened from a web address is downloaded again with openUrlDataset (#49) through the same `replaceId` and `prepare`, and a
+//    table of a database (#64) is read again with openDatabaseTable, using the password this session remembers (a session
+//    without it fails with a message that says to connect again; the old data stays);
 //  - the dataset's calculated fields, re-applied one by one so a field whose input column vanished is reported and the others
 //    still work (calcFields.ts `restoreCalculatedFields`), inside importFile's `prepare` hook so the id never answers with a
 //    half-restored dataset;
@@ -57,7 +60,7 @@ export async function refreshDataset(id: string, importer: Importer = db.importF
   if (running.has(id)) return { ok: false, canceled: false, error: `${old.name} is already being refreshed.` }
   running.add(id)
   try {
-    if (!source.url) {
+    if (!source.url && !source.db) {
       try {
         if (!(await stat(source.path)).isFile()) throw Object.assign(new Error('not a file'), { code: 'EISDIR' })
       } catch (e) {
@@ -79,9 +82,11 @@ export async function refreshDataset(id: string, importer: Importer = db.importF
       // Closed while it was loading: do not bring it back.
       if (!db.loadedDatasets().some((d) => d.id === id)) throw new Error(`${old.name} was closed`)
     }
-    const dataset = source.url
-      ? await openUrlDataset(source.path, { ...urlOptions, prepare }, id)
-      : await importer(source.path, source.sheet, { replaceId: id, prepare })
+    const dataset = source.db
+      ? await openDatabaseTable(source.db.connection, source.db.table, { run: urlOptions.run, signal: urlOptions.signal, onProgress: urlOptions.onProgress, prepare }, id)
+      : source.url
+        ? await openUrlDataset(source.path, { ...urlOptions, prepare }, id)
+        : await importer(source.path, source.sheet, { replaceId: id, prepare })
     return { ok: true, dataset, changes: diffColumns(old.columns, dataset.columns), calcFields: outcome.applied, calcFailures: outcome.failures, ...(steps.length ? { cleaningStatus } : {}) }
   } catch (e) {
     if (isImportCanceled(e)) return { ok: false, canceled: true, error: `Refresh of ${old.name} was canceled.${unchanged}` }

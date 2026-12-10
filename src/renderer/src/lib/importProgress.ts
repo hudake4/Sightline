@@ -36,6 +36,7 @@ export function foldImportEvent(prev: ImportEvent | null, next: ImportEvent): Im
 
 const PHASE: Record<ImportEvent['phase'], string> = {
   downloading: 'Downloading',
+  fetching: 'Reading from the database',
   preparing: 'Reading the workbook',
   reading: 'Loading the file',
   finishing: 'Finishing up'
@@ -58,6 +59,10 @@ export function describeImport(e: ImportEvent | null, canceling: boolean): Impor
     const got = formatBytes(e.bytes ?? 0)
     detail = `Downloading… ${e.totalBytes ? `${got} of ${formatBytes(e.totalBytes)}` : got}${percent === null ? '' : ` · ${percent}%`} · ${elapsed}`
     spoken = `Downloading ${e.file}`
+  } else if (e.phase === 'fetching') {
+    // The size of a table is not known up front, so there is no percentage: rows and bytes so far, and the time.
+    detail = `${PHASE.fetching}… ${(e.rows ?? 0).toLocaleString('en-US')} rows · ${formatBytes(e.bytes ?? 0)} · ${elapsed}`
+    spoken = `Reading ${e.file} from the database`
   } else if (percent === null) {
     // Nothing from DuckDB: say so honestly instead of inventing a percentage.
     detail = e.phase === 'reading' ? `${PHASE.reading}, detecting column types… ${elapsed}` : `${PHASE[e.phase]}… ${elapsed}`

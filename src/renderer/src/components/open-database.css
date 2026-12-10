@@ -1,0 +1,18 @@
+.open-database { max-width: 600px; }
+.db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.db-grid .db-wide { grid-column: 1 / -1; }
+.db-grid .db-host { grid-column: 1 / 2; }
+.db-grid .db-port { grid-column: 2 / 3; }
+.db-file { display: flex; gap: 8px; }
+.db-file .url-input { flex: 1 1 auto; min-width: 0; }
+select.url-input { appearance: auto; }
+.db-where { margin: 0; overflow-wrap: anywhere; }
+.db-tables { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.db-table { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.db-table:hover { background: var(--accent-soft); }
+.db-table:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.db-table-name { flex: 1 1 auto; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .db-grid { grid-template-columns: 1fr; }
+  .db-grid .db-host, .db-grid .db-port { grid-column: 1 / -1; }
+}

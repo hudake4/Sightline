@@ -1,6 +1,7 @@
 // Refresh a dataset from disk (#50): the pure parts, shared by the main process (what to re-read, what changed) and the
 // renderer (what to tell the user, which charts lost columns). No fs / electron / React, so Node test scripts can import it.
 import { describeStep, type CleaningStep, type StepStatus } from './cleaning.ts'
+import { isDbRef, type DbOrigin } from './database.ts'
 import { isUrlRef } from './importUrl.ts'
 import { sourceKey } from './join.ts'
 import type { ChartSpec, ColumnInfo, DatasetInfo, Filter, SheetChoice } from './types'
@@ -39,7 +40,7 @@ export const hasColumnChanges = (c: ColumnChanges): boolean => c.added.length + 
  * What Refresh re-imports: the file, and for Excel the worksheet and header row the dataset was opened with. For a dataset
  * opened from a web address (#49) `path` is that address and `url` is set: it is downloaded again, not read from disk.
  */
-export type RefreshSource = { ok: true; path: string; sheet?: SheetChoice; url?: true } | { ok: false; error: string }
+export type RefreshSource = { ok: true; path: string; sheet?: SheetChoice; url?: true; db?: DbOrigin } | { ok: false; error: string }
 
 /** `https://…`, `s3://…`: two or more letters before `://`, so a Windows drive (`C:\` or `C:/`) is never mistaken for one. */
 const SCHEME = /^[a-z][a-z0-9+.-]+:\/\//i
@@ -50,8 +51,11 @@ const SCHEME = /^[a-z][a-z0-9+.-]+:\/\//i
  * a web address (#49) is downloaded again (`url: true`; main/refresh.ts does it with openUrlDataset). Any other scheme
  * (`s3://…`) has no way to be re-read and answers with a reason.
  */
-export function refreshSource(ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'>): RefreshSource {
+export function refreshSource(ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'> & { db?: DbOrigin }): RefreshSource {
   if (ds.join) return { ok: false, error: `${ds.name} is a joined dataset, a snapshot of other datasets. Refresh the files it was built from, then create the join again.` }
+  // A table of a database (#64) is read again from the database (main/refresh.ts), with the password this session remembers.
+  if (ds.db) return { ok: true, path: ds.path, db: ds.db }
+  if (isDbRef(ds.path)) return { ok: false, error: `${ds.name} was read from a database, but its connection is not known any more. Open the table again from Open database…` }
   if (isUrlRef(ds.path)) return { ok: true, path: ds.path, url: true }
   if (SCHEME.test(ds.path)) return { ok: false, error: `${ds.name} did not come from a file on this computer, so there is nothing on disk to refresh.` }
   if (ds.sheet === undefined) return { ok: true, path: ds.path }
@@ -60,7 +64,7 @@ export function refreshSource(ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 
 }
 
 /** Whether the sidebar should offer Refresh for this dataset. */
-export const canRefresh = (ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'>): boolean => refreshSource(ds).ok
+export const canRefresh = (ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'> & { db?: DbOrigin }): boolean => refreshSource(ds).ok
 
 // ---- What the session keeps ------------------------------------------------------------------------------------------
 
@@ -123,6 +127,8 @@ export interface RefreshReport {
   staleJoins: string[]
   /** The dataset was downloaded again (opened from a web address) instead of read from disk. */
   fromUrl?: boolean
+  /** The table was read again from the database (#64). */
+  fromDb?: boolean
 }
 
 /** A cleaning step that could not be applied to the refreshed data: what it does, and why it did not apply. */
@@ -151,7 +157,7 @@ const quoted = (names: string[]): string => names.map((n) => `"${n}"`).join(', '
 /** The one notice shown after a refresh: one line per kind of thing that needs attention. Never empty. */
 export function summarizeRefresh(r: RefreshReport): string[] {
   const rows = r.rowsBefore === r.rowsAfter ? `${count(r.rowsAfter)} rows` : `${count(r.rowsBefore)} → ${count(r.rowsAfter)} rows`
-  const lines = [`Refreshed ${r.name} ${r.fromUrl ? 'by downloading it again' : 'from disk'}: ${rows}. Charts, filters, calculated fields and dashboard pins were kept.`]
+  const lines = [`Refreshed ${r.name} ${r.fromDb ? 'by reading the table again from the database' : r.fromUrl ? 'by downloading it again' : 'from disk'}: ${rows}. Charts, filters, calculated fields and dashboard pins were kept.`]
   const { added, removed, retyped } = r.changes
   const parts = [
     ...(added.length ? [`added ${quoted(added)}`] : []),

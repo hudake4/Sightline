@@ -4,12 +4,16 @@
 // Compatibility rules:
 // - `version` only changes for breaking changes. New features add optional fields instead; every object keeps the
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
-// - A dataset `source` is a discriminated union on `kind`. `file`, `join`, `sql` and `url` are loaded; a later kind is kept by
-//   older builds (as an unresolved dataset) instead of rejecting the file. `url` and `sql` were added without a version bump this
+// - A dataset `source` is a discriminated union on `kind`. `file`, `join`, `sql`, `url` and `db` are loaded; a later kind is kept by
+//   older builds (as an unresolved dataset) instead of rejecting the file. `url`, `sql` and `db` were added without a version bump this
 //   way: a build that predates them lists the dataset under "Not loaded" ("Needs a newer version of Sightline") and
 //   writes the entry back unchanged.
+// - A workspace never holds a password. A `db` source names the server, database, user and table; the password is asked for
+//   when the workspace is opened and kept in memory for the session only. Anything in a `db` source that looks like a secret
+//   is dropped when the file is read and again when it is written (shared/database.ts `withoutSecrets`).
 import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
+import { dbOriginOf, withoutSecrets } from './database.ts'
 import { mapWells } from './charts/wells.ts'
 import { sanitizeCleaningSteps, type CleaningStep, type StepStatus } from './cleaning.ts'
 import { sanitizeRefLines } from './overlays.ts'
@@ -32,6 +36,12 @@ export type FileSource = { kind: 'file'; path: string; absolutePath?: string; sh
  * like a file path. Anything in it, including a token in the query string, is saved in the workspace file.
  */
 export type UrlSource = { kind: 'url'; url: string } & Extra
+
+/**
+ * A table of a database (#64): `{ kind: 'db', engine, path | host, port, database, user, ssl, schema?, table }`, built by
+ * `dbSourceOf` (shared/database.ts). Read again, as a snapshot, every time the workspace opens; there is no password in it.
+ */
+export type DbSource = { kind: 'db' } & Extra
 
 export type SavedSpec = Omit<ChartSpec, 'datasetId'>
 
@@ -146,6 +156,11 @@ export function isFileSource(source: DatasetSource): source is FileSource {
 
 export function isUrlSource(source: DatasetSource): source is UrlSource {
   return source.kind === 'url' && isString(source.url)
+}
+
+/** A well-formed database source (connection details and a table). */
+export function isDbSource(source: DatasetSource): source is DbSource {
+  return source.kind === 'db' && dbOriginOf(source) !== null
 }
 
 /**
@@ -320,7 +335,18 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
       warnings.push(`Skipped dataset "${d.id}": its query is missing.`)
       continue
     }
+    if (d.source.kind === 'db' && !dbOriginOf(d.source as DatasetSource)) {
+      warnings.push(`Skipped dataset "${d.id}": its database connection or table is missing.`)
+      continue
+    }
     const entry = { ...d } as WorkspaceDataset
+    if (d.source.kind === 'db') {
+      const { source, removed } = withoutSecrets(d.source as DatasetSource)
+      if (removed.length > 0) {
+        entry.source = source
+        warnings.push(`Ignored ${removed.map((k) => `"${k}"`).join(', ')} in the database connection of "${d.id}": a workspace never keeps a password. Sightline asks for it when the workspace opens.`)
+      }
+    }
     if (d.spec !== undefined) {
       const spec = sanitizeSpec(d.spec)
       if (spec) entry.spec = spec
@@ -394,5 +420,8 @@ export function parseWorkspace(text: string): ParsedWorkspace {
 
 export function serializeWorkspace(ws: Workspace): string {
   const { format: _f, version: _v, ...rest } = ws
+  // The last line of defence for "a workspace never contains a password": whatever the app state holds, a database source is
+  // written without anything that looks like a secret. (`rest` keeps its key order, so files stay stable for diffs.)
+  if (Array.isArray(rest.datasets)) rest.datasets = rest.datasets.map((d) => (d.source?.kind === 'db' ? { ...d, source: withoutSecrets(d.source).source } : d))
   return JSON.stringify({ format: WORKSPACE_FORMAT, version: WORKSPACE_VERSION, ...rest }, null, 2) + '\n'
 }

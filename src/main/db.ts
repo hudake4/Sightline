@@ -25,6 +25,7 @@ import type {
   TimeBin
 } from '../shared/types'
 import { ImportCanceledError, type ImportProgress } from '../shared/import.ts'
+import { NULL_TOKEN, type DbColumn, type DbOrigin } from '../shared/database.ts'
 import { isSuperseded } from '../shared/queryChannel.ts'
 import type { SqlDef } from '../shared/sql.ts'
 import { encodeText } from './calcFields.ts'
@@ -136,6 +137,9 @@ export function kindOf(type: string): ColumnKind {
  *  - `prepare`     Called with the finished dataset right before it is registered (and the one it replaces is dropped), so
  *                  Refresh can re-apply calculated fields and keep the name without a moment where the id answers with a
  *                  half-restored dataset. If it throws, or the import is cancelled meanwhile, nothing is registered.
+ *  - `typed`       The file is a CSV written by main/database.ts (#64): no header, every value quoted text, NULL as NULL_TOKEN.
+ *                  It is read with exactly these column names and types instead of detecting them.
+ *  - `db`          Where a table of a database came from; kept on the dataset (never a password, see shared/database.ts).
  *
  * `sheet` picks the worksheet (and header row) of an Excel workbook; without it the first sheet with data is read.
  * Excel is written out as CSV by exceljs first, a step DuckDB cannot interrupt: cancelling then takes effect when that
@@ -148,6 +152,8 @@ export interface ImportOptions {
   origin?: { path?: string; name?: string }
   format?: string
   prepare?: (ds: Dataset) => Promise<void>
+  typed?: DbColumn[]
+  db?: DbOrigin
 }
 
 const PROGRESS_POLL_MS = 250
@@ -159,7 +165,14 @@ export async function importsSettled(): Promise<void> {
   while (stopping.size > 0) await Promise.allSettled([...stopping])
 }
 
-function importSource(ext: string, path: string): string | null {
+/** A CSV from main/database.ts: no header, no type detection (the types come from the database), NULL spelled as NULL_TOKEN. */
+function typedCsv(path: string, columns: DbColumn[]): string {
+  const cols = columns.map((c) => `${lit(c.name)}: ${lit(c.type)}`).join(', ')
+  return `read_csv(${lit(path)}, columns={${cols}}, header=false, delim=',', quote='"', escape='"', nullstr=${lit(NULL_TOKEN)}, auto_detect=false)`
+}
+
+function importSource(ext: string, path: string, typed?: DbColumn[]): string | null {
+  if (typed) return ext === '.csv' ? typedCsv(path, typed) : null
   switch (ext) {
     case '.csv':
     case '.tsv':
@@ -193,7 +206,7 @@ export async function importFile(path: string, sheet?: SheetChoice, opts: Import
   const ext = (opts.format ?? extname(path)).toLowerCase()
   const isExcel = ext === '.xlsx' || ext === '.xlsm'
   const shown = origin?.path ?? path
-  if (!isExcel && importSource(ext, path) === null) throw new Error(`Unsupported file type "${ext || basename(path)}"`)
+  if (!isExcel && importSource(ext, path, opts.typed) === null) throw new Error(`Unsupported file type "${ext || basename(path)}"`)
   if (signal?.aborted) throw new ImportCanceledError()
   const replacing = replaceId === undefined ? undefined : get(replaceId)
   const n = ++counter
@@ -234,7 +247,7 @@ export async function importFile(path: string, sheet?: SheetChoice, opts: Import
         excel = await extractSheet(path, sheet, tempDir)
         aborted() // exceljs cannot be interrupted; check once it is done, before DuckDB starts
         source = `read_csv(${lit(excel.csv)}, header=true, sample_size=-1)`
-      } else source = importSource(ext, path)!
+      } else source = importSource(ext, path, opts.typed)!
       // DuckDB tracks progress per connection when asked; without it `progress` stays at -1. Silence its console bar.
       await run('PRAGMA enable_progress_bar')
       await run('PRAGMA disable_print_progress_bar')
@@ -265,7 +278,7 @@ export async function importFile(path: string, sheet?: SheetChoice, opts: Import
         kind: kindOf(String(r.column_type))
       }))
       const [{ n: rowCount }] = await run(`SELECT count(*)::DOUBLE n FROM ${table}`)
-      const ds: Dataset = { id, table, name: origin?.name ?? basename(shown), path: shown, rowCount: Number(rowCount), columns }
+      const ds: Dataset = { id, table, name: origin?.name ?? basename(shown), path: shown, rowCount: Number(rowCount), columns, ...(opts.db ? { db: opts.db } : {}) }
       if (excel) {
         ds.sheet = excel.sheet
         ds.sheetIndex = excel.sheetIndex

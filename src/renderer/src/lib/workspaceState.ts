@@ -6,6 +6,7 @@ import { describeStep } from '../../../shared/cleaning.ts'
 import { joinKey } from '../../../shared/join'
 import { sqlKey } from '../../../shared/sql'
 import { isUrlRef } from '../../../shared/importUrl.ts'
+import { dbOriginOf, dbRef, dbSourceOf, isDbRef, parseDbRef } from '../../../shared/database.ts'
 import {
   isFileSource,
   isTextItem,
@@ -66,6 +67,9 @@ type DefaultSpec = (ds: DatasetInfo) => ChartSpec
 export function refOf(entry: WorkspaceDataset): string {
   if (isFileSource(entry.source)) return entry.source.path
   if (isUrlSource(entry.source)) return entry.source.url
+  // A table of a database (#64) is known by its reference (connection without password, and table): the `path` of the dataset and of its pins.
+  const db = dbOriginOf(entry.source)
+  if (db) return dbRef(db.connection, db.table)
   // A joined dataset is known by its definition's key, which is also the `path` of the dataset and of its pins.
   const join = joinDefOf(entry.source)
   if (join) return joinKey(join)
@@ -116,9 +120,11 @@ export function toWorkspace(s: SessionState): Workspace {
         ? d.source.kind === 'join' && refOf(d) === ds.path
         : ds.sql
           ? d.source.kind === 'sql' && refOf(d) === ds.path
-          : fromUrl
-            ? isUrlSource(d.source) && d.source.url === ds.path
-            : isFileSource(d.source) && sourceMatches(d.source, ds)
+          : ds.db
+            ? d.source.kind === 'db' && refOf(d) === ds.path
+            : fromUrl
+              ? isUrlSource(d.source) && d.source.url === ds.path
+              : isFileSource(d.source) && sourceMatches(d.source, ds)
     )
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
@@ -129,6 +135,8 @@ export function toWorkspace(s: SessionState): Workspace {
       ? { ...oldSource, ...joinSourceOf(ds.join) }
       : ds.sql
         ? { ...oldSource, ...sqlSourceOf(ds.name, ds.sql.query) }
+        : ds.db
+        ? { ...oldSource, ...dbSourceOf(ds.db) } // where the table is, never a password
         : fromUrl
         ? { ...oldSource, kind: 'url', url: ds.path } // the address as it was entered, never made relative or absolute
         : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}), ...(ds.headerRow !== undefined ? { headerRow: ds.headerRow } : {}) }
@@ -164,7 +172,8 @@ export function toWorkspace(s: SessionState): Workspace {
       if (!id) {
         id = claim()
         bare.set(key, id)
-        entries.push({ id, source: isUrlRef(path) ? { kind: 'url', url: path } : { kind: 'file', path, ...(item.sheet !== undefined ? { sheet: item.sheet } : {}) } })
+        const origin = isDbRef(path) ? parseDbRef(path) : null
+        entries.push({ id, source: origin ? dbSourceOf(origin) : isUrlRef(path) ? { kind: 'url', url: path } : { kind: 'file', path, ...(item.sheet !== undefined ? { sheet: item.sheet } : {}) } })
       }
     }
     return { ...rest, dataset: id } as WorkspacePin
@@ -176,6 +185,19 @@ export function toWorkspace(s: SessionState): Workspace {
   else delete ws.activeDataset
   ws.activeTab = s.tab
   return ws
+}
+
+/**
+ * The notice shown when a workspace opened with datasets that could not be loaded: what to do depends on what they are (a file
+ * is located, a table of a database is connected to again; #64). Empty when nothing is waiting.
+ */
+export function pendingNote(pending: Unresolved[]): string {
+  const n = pending.length
+  if (n === 0) return ''
+  const databases = pending.filter((u) => u.entry.source.kind === 'db').length
+  if (databases === 0) return `${n} file${n === 1 ? '' : 's'} could not be loaded. Locate ${n === 1 ? 'it' : 'them'} in the sidebar; the rest of the workspace is ready.`
+  if (databases === n) return `${n} table${n === 1 ? '' : 's'} of a database could not be read. Use Connect… under “Not loaded” in the sidebar (the password is asked for again: it is never saved); the rest of the workspace is ready.`
+  return `${n} datasets could not be loaded. Under “Not loaded” in the sidebar, locate the files and connect to the databases (the password is asked for again: it is never saved); the rest of the workspace is ready.`
 }
 
 /** Used to tell whether anything worth saving changed; where you are looking (tab, dataset) does not count. */
@@ -278,7 +300,7 @@ export function findWaiting(info: DatasetInfo, unresolved: Unresolved[], target?
         ? sourceMatches(u.entry.source, info)
         : isUrlSource(u.entry.source)
           ? u.entry.source.url === info.path
-          : (info.join !== undefined || info.sql !== undefined) && refOf(u.entry) === info.path
+          : (info.join !== undefined || info.sql !== undefined || info.db !== undefined) && refOf(u.entry) === info.path
     )
   )
 }

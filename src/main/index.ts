@@ -15,6 +15,7 @@ import { withPaper } from './exportDashboard'
 import { beginImport, registerImportIpc, type ImportOperation } from './importIpc'
 import { registerRefreshIpc } from './refreshIpc'
 import { registerOpenUrlIpc } from './openUrlIpc'
+import { registerDatabaseIpc } from './databaseIpc'
 import { registerWorkspaceIpc } from './workspaceIpc'
 import { registerUpdaterIpc, startAutoUpdate } from './updater'
 import { cancelChannel } from './queryChannels'
@@ -92,6 +93,7 @@ function registerIpc(): void {
   registerImportIpc()
   registerRefreshIpc()
   registerOpenUrlIpc()
+  registerDatabaseIpc()
   // Each open action is one import operation: it reports progress to the window and can be cancelled (importIpc.ts).
   const imported = async <T>(e: IpcMainInvokeEvent, count: number, work: (op: ImportOperation) => Promise<T>): Promise<T> => {
     const op = beginImport(e.sender, count)
