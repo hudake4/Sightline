@@ -1,8 +1,9 @@
 import { isUrlRef, urlDisplayName } from '../../../shared/importUrl.ts'
+import { parseSqlKey } from '../../../shared/sql.ts'
 import type { ChartSpec, DatasetInfo } from '../../../shared/types'
 import type { CardLayout, TextBlock } from './dashLayout.ts'
 
-export type Tab = 'data' | 'profile' | 'explore' | 'insights' | 'dashboard'
+export type Tab = 'data' | 'profile' | 'explore' | 'insights' | 'sql' | 'dashboard'
 
 export interface Pin {
   id: string
@@ -31,6 +32,8 @@ export function pinMatches(pin: Pick<Pin, 'path' | 'sheet'>, ds: Pick<DatasetInf
 
 /** Human label for what a pin needs opened, e.g. `book.xlsx / Q1`. */
 export function pinSource(pin: Pick<Pin, 'path' | 'sheet'>): string {
+  const sql = parseSqlKey(pin.path)
+  if (sql) return sql.name
   const file = isUrlRef(pin.path) ? urlDisplayName(pin.path) : (pin.path.split(/[\\/]/).pop() ?? pin.path)
   return pin.sheet === undefined ? file : `${file} / ${pin.sheet}`
 }

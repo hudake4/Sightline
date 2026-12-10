@@ -4,6 +4,7 @@ import type { CalcField, ChartSpec, DatasetInfo } from '../../../shared/types'
 import type { CleaningStep, StepStatus } from '../../../shared/cleaning.ts'
 import { describeStep } from '../../../shared/cleaning.ts'
 import { joinKey } from '../../../shared/join'
+import { sqlKey } from '../../../shared/sql'
 import { isUrlRef } from '../../../shared/importUrl.ts'
 import {
   isFileSource,
@@ -13,6 +14,8 @@ import {
   joinSourceOf,
   reconcileSpec,
   sanitizeSpec,
+  sqlDefOf,
+  sqlSourceOf,
   WORKSPACE_FORMAT,
   WORKSPACE_VERSION,
   type FileSource,
@@ -26,7 +29,7 @@ import {
 import { isTextBlock, sanitizeItems } from './dashLayout'
 import { pinMatches, type DashItem, type Pin, type Tab } from './state'
 
-export const TAB_IDS: Tab[] = ['data', 'profile', 'explore', 'insights', 'dashboard']
+export const TAB_IDS: Tab[] = ['data', 'profile', 'explore', 'insights', 'sql', 'dashboard']
 
 /** A dataset the workspace names but that is not loaded: file missing, failed to import, or not supported by this build. */
 export interface Unresolved {
@@ -65,7 +68,10 @@ export function refOf(entry: WorkspaceDataset): string {
   if (isUrlSource(entry.source)) return entry.source.url
   // A joined dataset is known by its definition's key, which is also the `path` of the dataset and of its pins.
   const join = joinDefOf(entry.source)
-  return join ? joinKey(join) : entry.id
+  if (join) return joinKey(join)
+  // So is the result of a SQL query (#60), by its name and query.
+  const sql = sqlDefOf(entry.source)
+  return sql ? sqlKey(sql.name, sql.query) : entry.id
 }
 
 export function samePath(a: string, b: string): boolean {
@@ -106,16 +112,24 @@ export function toWorkspace(s: SessionState): Workspace {
   for (const ds of s.datasets) {
     const fromUrl = !ds.join && isUrlRef(ds.path)
     const old = base?.datasets.find((d) =>
-      ds.join ? d.source.kind === 'join' && refOf(d) === ds.path : fromUrl ? isUrlSource(d.source) && d.source.url === ds.path : isFileSource(d.source) && sourceMatches(d.source, ds)
+      ds.join
+        ? d.source.kind === 'join' && refOf(d) === ds.path
+        : ds.sql
+          ? d.source.kind === 'sql' && refOf(d) === ds.path
+          : fromUrl
+            ? isUrlSource(d.source) && d.source.url === ds.path
+            : isFileSource(d.source) && sourceMatches(d.source, ds)
     )
     const id = claim(old?.id)
     idByDataset.set(ds.id, id)
     const spec = s.specs[ds.id]
     const { sheet: _sheet, headerRow: _headerRow, ...oldSource } = (old?.source ?? {}) as Record<string, unknown>
-    // A joined dataset is stored as its definition, never as a file path (its `path` is only a key).
+    // A joined dataset is stored as its definition, never as a file path (its `path` is only a key); so is a SQL result.
     const source = ds.join
       ? { ...oldSource, ...joinSourceOf(ds.join) }
-      : fromUrl
+      : ds.sql
+        ? { ...oldSource, ...sqlSourceOf(ds.name, ds.sql.query) }
+        : fromUrl
         ? { ...oldSource, kind: 'url', url: ds.path } // the address as it was entered, never made relative or absolute
         : { ...oldSource, kind: 'file', path: ds.path, ...(ds.sheet !== undefined ? { sheet: ds.sheet } : {}), ...(ds.headerRow !== undefined ? { headerRow: ds.headerRow } : {}) }
     const entry: WorkspaceDataset = { ...old, id, source, ...(spec ? { spec: withoutId(spec) } : {}) }
@@ -260,7 +274,11 @@ export function findWaiting(info: DatasetInfo, unresolved: Unresolved[], target?
   return (
     target ??
     unresolved.find((u) =>
-      isFileSource(u.entry.source) ? sourceMatches(u.entry.source, info) : isUrlSource(u.entry.source) ? u.entry.source.url === info.path : info.join !== undefined && refOf(u.entry) === info.path
+      isFileSource(u.entry.source)
+        ? sourceMatches(u.entry.source, info)
+        : isUrlSource(u.entry.source)
+          ? u.entry.source.url === info.path
+          : (info.join !== undefined || info.sql !== undefined) && refOf(u.entry) === info.path
     )
   )
 }

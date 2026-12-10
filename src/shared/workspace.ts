@@ -4,9 +4,9 @@
 // Compatibility rules:
 // - `version` only changes for breaking changes. New features add optional fields instead; every object keeps the
 //   fields this code does not know about, so a newer file round-trips through an older build untouched.
-// - A dataset `source` is a discriminated union on `kind`. `file`, `join` and `url` are loaded; a later kind is kept by
-//   older builds (as an unresolved dataset) instead of rejecting the file. `url` was added without a version bump this
-//   way: a build that predates it lists the dataset under "Not loaded" ("Needs a newer version of Sightline") and
+// - A dataset `source` is a discriminated union on `kind`. `file`, `join`, `sql` and `url` are loaded; a later kind is kept by
+//   older builds (as an unresolved dataset) instead of rejecting the file. `url` and `sql` were added without a version bump this
+//   way: a build that predates them lists the dataset under "Not loaded" ("Needs a newer version of Sightline") and
 //   writes the entry back unchanged.
 import { isBarSort } from './barSort.ts'
 import { CHART_TYPES } from './charts/index.ts'
@@ -179,6 +179,20 @@ export function joinSourceOf(def: JoinDef): DatasetSource {
   return { kind: 'join', type: def.type, left: def.left, right: def.right, keys: def.keys.map((k) => ({ left: k.left, right: k.right })) }
 }
 
+/**
+ * The result of a SQL console query (#60) a dataset source describes, or null when it is not a well-formed one. Like a join it is stored
+ * as its definition, never as rows: `{ kind: 'sql', name, query }`, and rebuilt after the datasets the query reads are loaded.
+ */
+export function sqlDefOf(source: DatasetSource): { name: string; query: string } | null {
+  if (source.kind !== 'sql') return null
+  const { name, query } = source
+  return isString(name) && isString(query) ? { name, query } : null
+}
+
+export function sqlSourceOf(name: string, query: string): DatasetSource {
+  return { kind: 'sql', name, query }
+}
+
 export function emptyWorkspace(): Workspace {
   return { format: WORKSPACE_FORMAT, version: WORKSPACE_VERSION, datasets: [], pins: [] }
 }
@@ -300,6 +314,10 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
     }
     if (d.source.kind === 'url' && !isString(d.source.url)) {
       warnings.push(`Skipped dataset "${d.id}": its web address is missing.`)
+      continue
+    }
+    if (d.source.kind === 'sql' && !sqlDefOf(d.source as DatasetSource)) {
+      warnings.push(`Skipped dataset "${d.id}": its query is missing.`)
       continue
     }
     const entry = { ...d } as WorkspaceDataset

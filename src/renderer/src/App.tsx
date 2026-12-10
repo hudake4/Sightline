@@ -16,6 +16,7 @@ import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
+import { INITIAL_SQL, SqlView, type SqlState } from './components/SqlView'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
@@ -37,6 +38,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'profile', label: 'Profile' },
   { id: 'explore', label: 'Explore' },
   { id: 'insights', label: 'Insights' },
+  { id: 'sql', label: 'SQL' },
   { id: 'dashboard', label: 'Dashboard' }
 ]
 
@@ -93,6 +95,8 @@ export function App(): React.JSX.Element {
   const [ready, setReady] = useState(false)
   const legacyIds = useRef<string[]>([])
   const [joining, setJoining] = useState(false)
+  // The SQL tab (#60): the editor text and the latest result, kept here so they survive a change of tab. Session only.
+  const [sql, setSql] = useState<SqlState>(INITIAL_SQL)
   const [openingUrl, setOpeningUrl] = useState(false)
   const [coloring, setColoring] = useState(false)
   // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
@@ -781,6 +785,8 @@ export function App(): React.JSX.Element {
                   setTab('explore')
                 }}
               />
+            ) : tab === 'sql' ? (
+              <SqlView datasets={datasets} state={sql} setState={setSql} busy={busy} onSaved={(ds) => void addJoined(ds)} />
             ) : tab === 'explore' && specs[active.id] ? (
               <ExploreView
                 dataset={active}
