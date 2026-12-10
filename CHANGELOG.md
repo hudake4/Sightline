@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/hudake4/Sightline/compare/v0.9.0...v0.10.0) (2026-12-10)
+
+
+### Features
+
+* **charts:** forecast for time series on line charts ([#67](https://github.com/hudake4/Sightline/issues/67)) ([751dcc3](https://github.com/hudake4/Sightline/commit/751dcc32c9c0d55fe9c3ab7a87e144a0609943ec))
+* **charts:** trend lines and reference lines ([#57](https://github.com/hudake4/Sightline/issues/57)) ([c9f3d30](https://github.com/hudake4/Sightline/commit/c9f3d301c5964a6ad6b511c4e247f82b1b3f5fbd))
+* **database:** open SQLite and PostgreSQL tables ([#64](https://github.com/hudake4/Sightline/issues/64)) ([98840fd](https://github.com/hudake4/Sightline/commit/98840fd1a9a7ca08c0c621ee94b0992ffa466b95))
+* **sql:** read-only SQL console ([#60](https://github.com/hudake4/Sightline/issues/60)) ([81c0411](https://github.com/hudake4/Sightline/commit/81c041124284093aaf3c78c5e600852c87628030))
+
+
+### Bug Fixes
+
+* **undo:** address review findings for undo and redo ([#63](https://github.com/hudake4/Sightline/issues/63)) ([db0d22d](https://github.com/hudake4/Sightline/commit/db0d22ddd06f1783eb1ebd4a1110b470318692ef))
+
 ## [0.9.0](https://github.com/hudake4/Sightline/compare/v0.8.0...v0.9.0) (2026-12-08)
 
 
