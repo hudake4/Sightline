@@ -1,3 +1,4 @@
+import { dbRefLabel, isDbRef } from '../../../shared/database.ts'
 import { isUrlRef, urlDisplayName } from '../../../shared/importUrl.ts'
 import { parseSqlKey } from '../../../shared/sql.ts'
 import type { ChartSpec, DatasetInfo } from '../../../shared/types'
@@ -34,6 +35,7 @@ export function pinMatches(pin: Pick<Pin, 'path' | 'sheet'>, ds: Pick<DatasetInf
 export function pinSource(pin: Pick<Pin, 'path' | 'sheet'>): string {
   const sql = parseSqlKey(pin.path)
   if (sql) return sql.name
+  if (isDbRef(pin.path)) return dbRefLabel(pin.path)
   const file = isUrlRef(pin.path) ? urlDisplayName(pin.path) : (pin.path.split(/[\\/]/).pop() ?? pin.path)
   return pin.sheet === undefined ? file : `${file} / ${pin.sheet}`
 }

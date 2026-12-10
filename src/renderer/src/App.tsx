@@ -3,6 +3,7 @@ import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, O
 import type { CleaningStep, StepStatus } from '../../shared/cleaning'
 import { canRefresh, cleaningIssues, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
 import { isUrlRef } from '../../shared/importUrl'
+import { dbOriginOf } from '../../shared/database'
 import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
 import { DashboardView } from './components/DashboardView'
@@ -12,6 +13,7 @@ import { HistoryButtons } from './components/HistoryButtons'
 import { ExploreView } from './components/ExploreView'
 import { ImportProgress, useImportProgress } from './components/ImportProgress'
 import { OpenUrlDialog } from './components/OpenUrlDialog'
+import { OpenDatabaseDialog, type DbPrefill } from './components/OpenDatabaseDialog'
 import { InsightsView } from './components/InsightsView'
 import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
@@ -31,7 +33,7 @@ import { useUndoDoc } from './lib/useUndoDoc'
 import { rovingKeyDown } from './lib/a11y'
 import './components/history.css'
 import './components/refresh.css'
-import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
+import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, pendingNote, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
@@ -98,6 +100,8 @@ export function App(): React.JSX.Element {
   // The SQL tab (#60): the editor text and the latest result, kept here so they survive a change of tab. Session only.
   const [sql, setSql] = useState<SqlState>(INITIAL_SQL)
   const [openingUrl, setOpeningUrl] = useState(false)
+  // The Open database dialog (#64): `{}` for a new connection, or the details a workspace remembered (never a password).
+  const [openingDb, setOpeningDb] = useState<{ prefill?: DbPrefill } | null>(null)
   const [coloring, setColoring] = useState(false)
   // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
   // Profile / Insights views remount on a new count), and the columns the Explore chart lost, shown until it is edited.
@@ -263,7 +267,7 @@ export function App(): React.JSX.Element {
     setSaved(opened.restored ? null : snapshot(toWorkspace(state)))
     setErrors([])
     // `opening` already has one line for each step that could not be applied (fromOpened), so no summary is added here.
-    setNotes(pending > 0 ? [`${pending} file${pending === 1 ? '' : 's'} could not be loaded. Locate ${pending === 1 ? 'it' : 'them'} in the sidebar; the rest of the workspace is ready.`, ...opening] : opening)
+    setNotes(pending > 0 ? [pendingNote(state.unresolved), ...opening] : opening)
   }, [resetDoc])
 
   const openWorkspace = async (file?: string): Promise<void> => {
@@ -323,6 +327,13 @@ export function App(): React.JSX.Element {
     } finally {
       setBusy(false)
     }
+  }
+
+  /** A table of a database that a workspace remembers but could not read (offline, or this session has no password): connect again. */
+  const connectDb = (u: Unresolved): void => {
+    const origin = dbOriginOf(u.entry.source)
+    if (!origin || importBlocked()) return
+    setOpeningDb({ prefill: origin })
   }
 
   // Undo and redo (#63). They are paused while data loads: the loader writes back pins it read before an await.
@@ -496,7 +507,8 @@ export function App(): React.JSX.Element {
           uses,
           ignoredFilters: [...new Set(filtersWithout(shared[sharedKey(next)] ?? [], next.columns).map((f) => f.field))],
           staleJoins: staleJoins(next, all).map((d) => d.name),
-          fromUrl: isUrlRef(next.path)
+          fromUrl: isUrlRef(next.path),
+          fromDb: next.db !== undefined
         })
       )
       setRefreshed(id)
@@ -640,6 +652,9 @@ export function App(): React.JSX.Element {
         <button className="btn block" onClick={() => setOpeningUrl(true)} disabled={busy}>
           Open from URL…
         </button>
+        <button className="btn block" onClick={() => setOpeningDb({})} disabled={busy}>
+          Open database…
+        </button>
         <ImportProgress state={imports} />
         <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
@@ -655,8 +670,8 @@ export function App(): React.JSX.Element {
               {canRefresh(d) && (
                 <button
                   className={`ds-refresh${refreshing === d.id ? ' working' : ''}${refreshed === d.id ? ' done' : ''}`}
-                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} ${isUrlRef(d.path) ? 'by downloading it again' : 'from disk'}`}
-                  title={refreshing === d.id ? 'Refreshing…' : isUrlRef(d.path) ? 'Refresh by downloading again' : 'Refresh from disk'}
+                  aria-label={refreshing === d.id ? `Refreshing ${d.name}…` : `Refresh ${d.name} ${d.db ? 'from the database' : isUrlRef(d.path) ? 'by downloading it again' : 'from disk'}`}
+                  title={refreshing === d.id ? 'Refreshing…' : d.db ? 'Refresh from the database' : isUrlRef(d.path) ? 'Refresh by downloading again' : 'Refresh from disk'}
                   // Not `disabled`: a disabled button drops keyboard focus, and this one has it while it works.
                   aria-disabled={busy}
                   onClick={() => void refresh(d.id)}
@@ -679,6 +694,7 @@ export function App(): React.JSX.Element {
           busy={busy}
           onLocate={(u) => void reconnect(u)}
           onRetry={(u) => void retryUrl(u)}
+          onConnect={connectDb}
           onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
         />
         <h3 className="side-title">Appearance</h3>
@@ -769,7 +785,7 @@ export function App(): React.JSX.Element {
                 onRecreateJoin={(def) => void recreateJoin(def)}
               />
             ) : !active ? (
-              <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} />
+              <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />
             ) : tab === 'data' ? (
               <DataView key={`${active.id}:${revisions[active.id] ?? 0}`} dataset={active} />
             ) : tab === 'profile' ? (
@@ -841,6 +857,21 @@ export function App(): React.JSX.Element {
         />
       )}
 
+      {openingDb && (
+        <OpenDatabaseDialog
+          prefill={openingDb.prefill}
+          blocked={busy}
+          onWorking={(working) => {
+            urlRunning.current = working // like Open from URL: it has its own progress, and no second import may start beside it
+          }}
+          onClose={() => setOpeningDb(null)}
+          onOpened={(res) => {
+            setOpeningDb(null)
+            void receiveBusy(res)
+          }}
+        />
+      )}
+
       {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
 
       {dragging && (
@@ -852,7 +883,7 @@ export function App(): React.JSX.Element {
   )
 }
 
-function Welcome({ onOpen, onOpenUrl }: { onOpen: () => void; onOpenUrl: () => void }): React.JSX.Element {
+function Welcome({ onOpen, onOpenUrl, onOpenDatabase }: { onOpen: () => void; onOpenUrl: () => void; onOpenDatabase: () => void }): React.JSX.Element {
   return (
     <div className="empty-state">
       <h1>See what’s in your data</h1>
@@ -865,6 +896,9 @@ function Welcome({ onOpen, onOpenUrl }: { onOpen: () => void; onOpenUrl: () => v
       </button>
       <button className="btn" onClick={onOpenUrl}>
         Open from URL…
+      </button>
+      <button className="btn" onClick={onOpenDatabase}>
+        Open database…
       </button>
       <p className="muted small-text">or drag a file anywhere onto this window</p>
     </div>

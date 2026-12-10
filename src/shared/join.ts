@@ -1,3 +1,4 @@
+import { dbRefLabel, isDbRef } from './database.ts'
 import { isUrlRef, urlDisplayName } from './importUrl.ts'
 import type { DatasetInfo, JoinDef, JoinType } from './types'
 
@@ -48,6 +49,8 @@ export function sourceLabel(key: string): string {
   if (!def) {
     // A web address (#49) is a source key as it is; its `#` is a fragment, not a worksheet.
     if (isUrlRef(key)) return urlDisplayName(key)
+    // A table of a database (#64): its reference ends in `#table`, which is not a worksheet either.
+    if (isDbRef(key)) return dbRefLabel(key)
     // `file.xlsx#Sheet`: Excel sheet names cannot contain path separators, so a `#` followed by none marks the sheet.
     const hash = key.lastIndexOf('#')
     const sheet = hash > 0 && !/[\\/]/.test(key.slice(hash + 1)) ? key.slice(hash + 1) : null

@@ -1,5 +1,5 @@
 import { sourceLabel } from '../../../shared/join'
-import { isFileSource, isUrlSource } from '../../../shared/workspace'
+import { isDbSource, isFileSource, isUrlSource } from '../../../shared/workspace'
 import { refOf, type Unresolved } from '../lib/workspaceState'
 
 interface BarProps {
@@ -40,11 +40,13 @@ interface MissingProps {
   onLocate: (u: Unresolved) => void
   /** For a web address that could not be downloaded. */
   onRetry: (u: Unresolved) => void
+  /** For a table of a database (#64): opens the connection dialog, with the saved details filled in, to enter the password again. */
+  onConnect: (u: Unresolved) => void
   onDismiss: (u: Unresolved) => void
 }
 
 /** Datasets the workspace refers to that could not be loaded. Skipping them leaves the rest of the workspace usable. */
-export function MissingFiles({ items, busy, onLocate, onRetry, onDismiss }: MissingProps): React.JSX.Element | null {
+export function MissingFiles({ items, busy, onLocate, onRetry, onConnect, onDismiss }: MissingProps): React.JSX.Element | null {
   const shown = items.filter((u) => !u.skipped)
   if (shown.length === 0) return null
   return (
@@ -58,6 +60,8 @@ export function MissingFiles({ items, busy, onLocate, onRetry, onDismiss }: Miss
           const canLocate = u.status !== 'unsupported' && isFileSource(u.entry.source)
           // A web address has no file to browse for: it can only be downloaded again.
           const canRetry = u.status !== 'unsupported' && isUrlSource(u.entry.source)
+          // A table of a database needs the password again (it is never saved): connect, and the workspace's chart and pins come back.
+          const canConnect = u.status !== 'unsupported' && isDbSource(u.entry.source)
           return (
             <li key={u.entry.id}>
               <div className="ds-name" title={ref}>
@@ -73,6 +77,11 @@ export function MissingFiles({ items, busy, onLocate, onRetry, onDismiss }: Miss
                 {canRetry && (
                   <button className="btn small" onClick={() => onRetry(u)} disabled={busy}>
                     Try again
+                  </button>
+                )}
+                {canConnect && (
+                  <button className="btn small" onClick={() => onConnect(u)} disabled={busy}>
+                    Connect…
                   </button>
                 )}
                 <button className="btn small ghost" onClick={() => onDismiss(u)} title="Leave it out for now; it stays in the workspace">
