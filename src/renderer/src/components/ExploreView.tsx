@@ -10,7 +10,9 @@ import { BUBBLE_OPACITY } from '../lib/chartOption'
 import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { fitOverlays } from '../../../shared/overlays.ts'
+import { groupCharts } from '../lib/chartGroups'
 import { CalcFieldDialog } from './CalcFieldDialog'
+import { ChartIcon } from './ChartIcon'
 import { hasOverlayControls, OverlayControls } from './OverlayControls'
 import { dictionariesFor, hasForecastRows, resultTableData, withForecastRows } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
@@ -55,6 +57,8 @@ const CHARTS: { type: ChartType; label: string; planned?: boolean }[] = [
     .filter((d) => d.status === 'ready')
     .map((d) => ({ type: d.type, label: d.label }))
 ]
+
+const CHART_SECTIONS = groupCharts(CHARTS)
 
 const SHELF_LABELS: Record<LegacyChartType, { x: string; y?: string; color?: string; size?: string }> = {
   bar: { x: 'X · category', y: 'Y · measure', color: 'Split by' },
@@ -144,6 +148,8 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   const [result, setResult] = useState<ChartResult | null>(null)
   const [drivers, setDrivers] = useState(true)
   const [calcEditor, setCalcEditor] = useState<{ field?: CalcField } | null>(null)
+  // The field being dragged from the list, so the shelves that can take it light up.
+  const [dragging, setDragging] = useState<string | null>(null)
   const handle = useRef<ChartHandle | null>(null)
   // The height the chart was dragged to, remembered between visits to this page; undefined is the automatic height.
   const [chartHeight, setChartHeight] = useState<number | undefined>(() => readSize(HEIGHT_KEY, CHART_HEIGHT))
@@ -278,9 +284,9 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
         <button className="btn small new-calc" onClick={() => setCalcEditor({})}>
           + New calculated field
         </button>
-        <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} />
-        <FieldGroup title="Measures" columns={measures} onEdit={editCalc} />
-        {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} />}
+        <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} onDragging={setDragging} />
+        <FieldGroup title="Measures" columns={measures} onEdit={editCalc} onDragging={setDragging} />
+        {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} onDragging={setDragging} />}
         <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
       </aside>
       {calcEditor && (
@@ -296,17 +302,27 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
 
       <section className="canvas">
         <div className="chart-types" role="toolbar" aria-label="Chart type" onKeyDown={(e) => rovingKeyDown(e, 'button')}>
-          {CHARTS.map((c) => (
-            <button
-              key={c.type}
-              aria-pressed={spec.chart === c.type}
-              tabIndex={c.type === pickerStop ? 0 : -1}
-              className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
-              title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
-              onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset), ...mapDefaults(c.type, rawSpec, dataset.columns) })}
-            >
-              {c.label}
-            </button>
+          {CHART_SECTIONS.map((g) => (
+            <div className="chart-group" role="group" aria-label={g.label} key={g.label}>
+              <span className="chart-group-label" aria-hidden>
+                {g.label}
+              </span>
+              <div className="chart-group-items">
+                {g.items.map((c) => (
+                  <button
+                    key={c.type}
+                    aria-pressed={spec.chart === c.type}
+                    tabIndex={c.type === pickerStop ? 0 : -1}
+                    className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
+                    title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
+                    onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset), ...mapDefaults(c.type, rawSpec, dataset.columns) })}
+                  >
+                    <ChartIcon type={c.type} />
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
 
@@ -314,15 +330,15 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
           {def &&
             def.wells.map((w) =>
               w.max === 1 ? (
-                <Shelf key={w.id} label={w.label} value={wellFields(spec, w.id)[0]} columns={wellColumns(w, dataset.columns)} emptyLabel={w.emptyLabel} onChange={(f) => setWell(w, f ? [f] : [])} />
+                <Shelf dragging={dragging} key={w.id} label={w.label} value={wellFields(spec, w.id)[0]} columns={wellColumns(w, dataset.columns)} emptyLabel={w.emptyLabel} onChange={(f) => setWell(w, f ? [f] : [])} />
               ) : (
-                <MultiShelf key={w.id} well={w} value={wellFields(spec, w.id)} columns={wellColumns(w, dataset.columns)} onChange={(fields) => setWell(w, fields)} />
+                <MultiShelf dragging={dragging} key={w.id} well={w} value={wellFields(spec, w.id)} columns={wellColumns(w, dataset.columns)} onChange={(fields) => setWell(w, fields)} />
               )
             )}
-          {labels && <Shelf label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />}
-          {labels?.y && <Shelf label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' || spec.chart === 'bubble' ? 'None' : 'Count of records'} onChange={setY} />}
-          {labels?.color && <Shelf label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
-          {labels?.size && <Shelf label={labels.size} value={spec.size} columns={measures} onChange={(size) => update({ size })} />}
+          {labels && <Shelf dragging={dragging} label={labels.x} value={spec.x} columns={dataset.columns.filter(xAllowed)} onChange={(x) => update({ x })} />}
+          {labels?.y && <Shelf dragging={dragging} label={labels.y} value={spec.y} columns={dataset.columns.filter(yAllowed)} emptyLabel={spec.chart === 'scatter' || spec.chart === 'bubble' ? 'None' : 'Count of records'} onChange={setY} />}
+          {labels?.color && <Shelf dragging={dragging} label={labels.color} value={spec.color} columns={dataset.columns.filter(cAllowed)} onChange={(color) => update({ color })} />}
+          {labels?.size && <Shelf dragging={dragging} label={labels.size} value={spec.size} columns={measures} onChange={(size) => update({ size })} />}
           {spec.chart === 'bubble' && (
             <label className="field-label compact">
               Bubble opacity · {Math.round((spec.opacity ?? BUBBLE_OPACITY.initial) * 100)}%
@@ -463,7 +479,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   )
 }
 
-function FieldGroup({ title, columns, onEdit }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void }): React.JSX.Element {
+function FieldGroup({ title, columns, onEdit, onDragging }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void; onDragging: (name: string | null) => void }): React.JSX.Element {
   const headingId = useId()
   return (
     <div className="field-group">
@@ -479,7 +495,9 @@ function FieldGroup({ title, columns, onEdit }: { title: string; columns: Column
             onDragStart={(e) => {
               e.dataTransfer.setData('text/plain', c.name)
               e.dataTransfer.effectAllowed = 'copy'
+              onDragging(c.name)
             }}
+            onDragEnd={() => onDragging(null)}
             title={c.coded ? `${c.name} · ${c.coded.labels.map((l, i) => `${i + 1} = ${l}`).join(', ')}` : `${c.name} · ${c.type}${c.calculated ? ' · calculated' : ''}`}
           >
             <span className="glyph" aria-hidden>
@@ -502,7 +520,7 @@ function FieldGroup({ title, columns, onEdit }: { title: string; columns: Column
  * A well that holds several fields, in order: chips for the chosen fields (move earlier, remove) and a list to add one.
  * Fields can also be dragged onto it from the field list.
  */
-function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: string[]; columns: ColumnInfo[]; onChange: (fields: string[]) => void }): React.JSX.Element {
+function MultiShelf({ well, value, columns, dragging, onChange }: { well: WellDef; value: string[]; columns: ColumnInfo[]; dragging: string | null; onChange: (fields: string[]) => void }): React.JSX.Element {
   const [over, setOver] = useState(false)
   const full = value.length >= well.max
   const add = (name: string): void => {
@@ -533,7 +551,7 @@ function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: 
   const missing = well.min - value.length
   return (
     <div
-      className={`shelf multi ${over ? 'over' : ''}`}
+      className={`shelf multi ${value.length > 0 ? 'filled' : 'empty'} ${over ? 'over' : ''} ${dropState(dragging, columns, !full, value)}`}
       role="group"
       aria-label={well.label}
       onDragOver={(e) => {
@@ -580,12 +598,22 @@ function MultiShelf({ well, value, columns, onChange }: { well: WellDef; value: 
   )
 }
 
-function Shelf({ label, value, columns, emptyLabel = 'None', onChange }: { label: string; value?: string; columns: ColumnInfo[]; emptyLabel?: string; onChange: (v?: string) => void }): React.JSX.Element {
+/**
+ * While a field is dragged from the list: 'can-drop' on a shelf that would take it (the field is among its columns and
+ * the shelf has room), 'no-drop' on one that would not. Empty when nothing is being dragged.
+ */
+function dropState(dragging: string | null, columns: ColumnInfo[], hasRoom = true, already: string[] = []): string {
+  if (!dragging) return ''
+  return hasRoom && columns.some((c) => c.name === dragging) && !already.includes(dragging) ? 'can-drop' : 'no-drop'
+}
+
+function Shelf({ label, value, columns, emptyLabel = 'None', dragging, onChange }: { label: string; value?: string; columns: ColumnInfo[]; emptyLabel?: string; dragging: string | null; onChange: (v?: string) => void }): React.JSX.Element {
   const [over, setOver] = useState(false)
   const labelId = useId()
+  const column = value ? columns.find((c) => c.name === value) : undefined
   return (
     <label
-      className={`shelf ${over ? 'over' : ''}`}
+      className={`shelf ${value ? 'filled' : 'empty'} ${over ? 'over' : ''} ${dropState(dragging, columns)}`}
       onDragOver={(e) => {
         e.preventDefault()
         setOver(true)
@@ -601,14 +629,21 @@ function Shelf({ label, value, columns, emptyLabel = 'None', onChange }: { label
       <span className="shelf-label" id={labelId}>
         {label}
       </span>
-      <select aria-labelledby={labelId} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
-        <option value="">{emptyLabel}</option>
-        {columns.map((c) => (
-          <option key={c.name} value={c.name}>
-            {c.name}
-          </option>
-        ))}
-      </select>
+      <span className="shelf-body">
+        {column && (
+          <span className="glyph" aria-hidden>
+            {kindGlyph(column.kind)}
+          </span>
+        )}
+        <select aria-labelledby={labelId} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
+          <option value="">{emptyLabel}</option>
+          {columns.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </span>
     </label>
   )
 }

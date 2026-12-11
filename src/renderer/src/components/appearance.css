@@ -3,10 +3,10 @@
 
 .chart-colors { max-width: 520px; }
 .palette-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.palette-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.palette-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 button.palette-card:hover { border-color: var(--muted); }
 .palette-card.selected { border-color: var(--accent); background: var(--accent-soft); }
-.palette-name { font-weight: 600; font-size: 13px; }
+.palette-name { font-weight: 600; font-size: var(--fs-md); }
 .swatches { display: flex; gap: 4px; }
 .swatches i { flex: 1; height: 18px; border-radius: 4px; }
 .swatches.editable input[type='color'] { flex: 1; min-width: 0; height: 26px; padding: 0; border: 1px solid var(--axis); border-radius: 4px; background: none; cursor: pointer; }

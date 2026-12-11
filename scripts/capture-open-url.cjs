@@ -122,7 +122,7 @@ app.whenReady().then(async () => {
       })
     })()`).then(JSON.parse)
   const click = (sel) => js(`(() => { const b = document.querySelector(${jsLiteral(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
-  const clickText = (sel, text) => js(`(() => { const b = [...document.querySelectorAll(${jsLiteral(sel)})].find((x) => x.textContent.trim() === ${jsLiteral(text)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  const clickText = (sel, text, prefix = false) => js(`(() => { const b = [...document.querySelectorAll(${jsLiteral(sel)})].find((x) => x.textContent.trim()${prefix ? '.startsWith(' : ' === '}${jsLiteral(text)}${prefix ? ')' : ''}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
   const setUrl = (v) =>
     js(`(() => { const i = document.querySelector('.url-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${jsLiteral(v)}); i.dispatchEvent(new Event('input', { bubbles: true })); return 'ok' })()`)
   const until = async (fn, ms, what) => {
@@ -167,9 +167,10 @@ app.whenReady().then(async () => {
 
   // ---- dialog mode ----
   await js(`document.getElementById('open-data').focus()`)
-  const opener = await js(`(() => { const b = [...document.querySelectorAll('.sidebar button')].find((x) => x.textContent.trim() === 'Open from URL…'); b.focus(); return b ? 'found' : 'missing' })()`)
-  check(opener === 'found', 'the sidebar has an "Open from URL…" button')
-  check((await clickText('.sidebar button', 'Open from URL…')) === 'ok', 'Open from URL… clicked')
+  // Open from URL… is in the menu beside Open data… (the chevron); the dialog gives focus back to the chevron.
+  const openMenu = () => js(`(() => { const b = document.querySelector('.sidebar .split-toggle'); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  check((await openMenu()) === 'ok', 'the sidebar has an Open data menu')
+  check((await clickText('.sidebar [role=menuitem]', 'Open from URL…', true)) === 'ok', 'Open from URL… clicked')
   check(await until(async () => (await dom()).dialog, 3000, 'dialog'), 'the dialog opens')
   let s = await dom()
   await shot('1-empty')
@@ -281,13 +282,14 @@ app.whenReady().then(async () => {
   const sent = requests[requests.length - 1]
   check(sent.url === '/retail-orders.csv?token=abc' && !sent.headers.cookie && !sent.headers.authorization && !sent.headers.referer && sent.headers['user-agent'] === 'Sightline', `the request: ${sent.url} ${JSON.stringify(Object.keys(sent.headers))}`)
   check(requests.length > startCount, 'the server saw the requests')
-  check(await js(`document.activeElement && document.activeElement.textContent.trim() === 'Open from URL…'`), 'focus returned to the button that opened the dialog')
+  check(await js(`document.activeElement && document.activeElement.classList.contains('split-toggle')`), 'focus returned to the menu button that opened the dialog')
 
   // Escape closes an idle dialog and gives focus back.
-  await clickText('.sidebar button', 'Open from URL…')
+  await openMenu()
+  await clickText('.sidebar [role=menuitem]', 'Open from URL…', true)
   check(await until(async () => (await dom()).dialog, 3000, 'dialog'), 'the dialog opens again')
   key('Escape')
   check(await until(async () => !(await dom()).dialog, 3000, 'close'), 'Escape closes the dialog')
-  check(await js(`document.activeElement && document.activeElement.textContent.trim() === 'Open from URL…'`), 'focus is back on the button')
+  check(await js(`document.activeElement && document.activeElement.classList.contains('split-toggle')`), 'focus is back on the menu button')
   await finish()
 })

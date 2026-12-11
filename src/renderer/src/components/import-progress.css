@@ -1,5 +1,5 @@
-.import-progress { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.import-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-progress { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); }
+.import-title { font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .import-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; position: relative; }
 .import-fill { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.25s ease-out; }
 /* No percentage from DuckDB: a block that slides, so the bar still shows the app is alive. */

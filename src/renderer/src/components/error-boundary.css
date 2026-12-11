@@ -1,6 +1,6 @@
 /* Fallback shown by ErrorBoundary in place of the part of the UI that threw. */
-.error-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 160px; padding: 24px; text-align: center; color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 12px; }
-.error-fallback strong { font-size: 15px; }
+.error-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 160px; padding: 24px; text-align: center; color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad); border-radius: var(--r-lg); }
+.error-fallback strong { font-size: var(--fs-lg); }
 .error-fallback-message { max-width: 70ch; color: var(--ink-2); font: 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
 .error-fallback.compact { min-height: 120px; padding: 16px; }
 /* A card's chart area keeps its height so the layout does not jump when a chart fails. */
