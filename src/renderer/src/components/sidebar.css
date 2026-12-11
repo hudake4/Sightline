@@ -1,0 +1,15 @@
+/* Sidebar: the Open data split button and the Appearance menu at the foot. */
+.split-btn { position: relative; display: flex; }
+.split-btn #open-data { flex: 1; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-toggle { display: grid; place-items: center; padding: 0 var(--sp-3); border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--accent-ink) 35%, transparent); }
+.split-btn button:focus-visible { outline-offset: -2px; }
+
+.menu { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; padding: var(--sp-1); background: var(--raised); border: 1px solid var(--axis); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+.menu-up { top: auto; bottom: calc(100% + 6px); }
+.menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font-size: var(--fs-md); }
+.menu-item:hover { background: var(--accent-soft); }
+.menu-item:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.settings { position: relative; }
+.settings-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.settings-panel { right: auto; width: 224px; padding: var(--sp-3); gap: var(--sp-2); }

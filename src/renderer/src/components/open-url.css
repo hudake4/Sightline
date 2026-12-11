@@ -1,10 +1,10 @@
 .open-url { max-width: 560px; }
-.url-input { width: 100%; background: var(--plane); color: var(--ink); border: 1px solid var(--axis); border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+.url-input { width: 100%; background: var(--plane); color: var(--ink); border: 1px solid var(--axis); border-radius: var(--r-sm); padding: 8px 10px; font-size: 14px; }
 .url-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .url-input[aria-invalid='true'] { border-color: var(--bad); }
 .url-input[readonly] { opacity: 0.7; }
-.url-note { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 6px 8px; }
-.url-error { color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 6px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; }
-.url-info { color: var(--ink-2); background: var(--accent-soft); border-radius: 6px; padding: 6px 8px; }
-.url-progress { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.url-note { color: var(--warn); background: var(--warn-soft); border-radius: var(--r-sm); padding: 6px 8px; }
+.url-error { color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad); border-radius: var(--r-sm); padding: 8px 10px; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.url-info { color: var(--ink-2); background: var(--accent-soft); border-radius: var(--r-sm); padding: 6px 8px; }
+.url-progress { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .url-form { display: flex; flex-direction: column; gap: 12px; }

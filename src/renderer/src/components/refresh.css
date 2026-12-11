@@ -1,6 +1,6 @@
 /* Refresh from disk (#50): the sidebar button and the notes on charts that lost columns. */
 
-.ds-refresh { background: none; border: 0; color: var(--muted); padding: 0 8px; font-size: 16px; line-height: 1; border-radius: 6px; }
+.ds-refresh { background: none; border: 0; color: var(--muted); padding: 0 8px; font-size: 16px; line-height: 1; border-radius: var(--r-sm); }
 .ds-refresh:hover { color: var(--ink); }
 .ds-refresh[aria-disabled='true'] { cursor: default; opacity: 0.55; }
 .ds-refresh[aria-disabled='true']:hover { color: var(--muted); }
@@ -19,11 +19,11 @@
   gap: 10px;
   align-items: baseline;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   color: var(--warn);
   background: var(--warn-soft);
   border: 1px solid var(--warn);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   overflow-wrap: anywhere;
 }
 .removed-mark { font-weight: 650; white-space: nowrap; }

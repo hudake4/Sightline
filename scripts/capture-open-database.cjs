@@ -127,7 +127,7 @@ app.whenReady().then(async () => {
       })
     })()`).then(JSON.parse)
   const click = (sel) => js(`(() => { const b = document.querySelector(${jsLiteral(sel)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
-  const clickText = (sel, text) => js(`(() => { const b = [...document.querySelectorAll(${jsLiteral(sel)})].find((x) => x.textContent.trim() === ${jsLiteral(text)}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
+  const clickText = (sel, text, prefix = false) => js(`(() => { const b = [...document.querySelectorAll(${jsLiteral(sel)})].find((x) => x.textContent.trim()${prefix ? '.startsWith(' : ' === '}${jsLiteral(text)}${prefix ? ')' : ''}); if (!b) return 'missing'; b.click(); return 'ok' })()`)
   /** Sets an input or select inside the dialog, found by the start of its label. */
   const setField = (label, value) =>
     js(`(() => {
@@ -202,9 +202,10 @@ app.whenReady().then(async () => {
   }
 
   // ---- dialog mode ----
-  const opener = await js(`(() => { const b = [...document.querySelectorAll('.sidebar button')].find((x) => x.textContent.trim() === 'Open database…'); if (b) b.focus(); return b ? 'found' : 'missing' })()`)
-  check(opener === 'found', 'the sidebar has an "Open database…" button')
-  check((await clickText('.sidebar button', 'Open database…')) === 'ok', 'Open database… clicked')
+  // Open database… is in the menu beside Open data… (the chevron).
+  const opener = await js(`(() => { const b = document.querySelector('.sidebar .split-toggle'); if (b) b.click(); return b ? 'found' : 'missing' })()`)
+  check(opener === 'found', 'the sidebar has an Open data menu')
+  check((await clickText('.sidebar [role=menuitem]', 'Open database…', true)) === 'ok', 'Open database… clicked')
   check(await until(async () => (await dom()).dialog, 3000, 'dialog'), 'the dialog opens')
   let s = await dom()
   await shot('1-empty')
@@ -310,7 +311,8 @@ app.whenReady().then(async () => {
   }
 
   // ---- SQLite ----
-  await clickText('.sidebar button', 'Open database…')
+  await js(`document.querySelector('.sidebar .split-toggle').click()`)
+  await clickText('.sidebar [role=menuitem]', 'Open database…', true)
   check(await until(async () => (await dom()).dialog, 3000, 'dialog'), 'the dialog opens again')
   await setField('Database type', 'sqlite')
   await sleep(200)

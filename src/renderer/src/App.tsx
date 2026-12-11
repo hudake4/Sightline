@@ -5,7 +5,8 @@ import { canRefresh, cleaningIssues, filtersWithout, fitSpecToColumns, staleJoin
 import { isUrlRef } from '../../shared/importUrl'
 import { dbOriginOf } from '../../shared/database'
 import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
-import { ChartColorsDialog, ThemeSwitch } from './components/Appearance'
+import { ChartColorsDialog } from './components/Appearance'
+import { AddDataButton, SettingsMenu } from './components/SidebarMenus'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -646,15 +647,7 @@ export function App(): React.JSX.Element {
           </svg>
           Sightline
         </div>
-        <button id="open-data" className="btn primary block" onClick={() => void openDialog()} disabled={busy}>
-          {busy ? 'Loading…' : 'Open data…'}
-        </button>
-        <button className="btn block" onClick={() => setOpeningUrl(true)} disabled={busy}>
-          Open from URL…
-        </button>
-        <button className="btn block" onClick={() => setOpeningDb({})} disabled={busy}>
-          Open database…
-        </button>
+        <AddDataButton busy={busy} onOpenFiles={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />
         <ImportProgress state={imports} />
         <WorkspaceBar name={wsName} dirty={dirty} busy={busy} onOpen={() => void openWorkspace()} onSave={() => void saveWorkspace(false)} onSaveAs={() => void saveWorkspace(true)} />
         <h3 className="side-title">Datasets</h3>
@@ -684,7 +677,12 @@ export function App(): React.JSX.Element {
               </button>
             </li>
           ))}
-          {datasets.length === 0 && <li className="muted small-text pad">No data loaded</li>}
+          {datasets.length === 0 && (
+            <li className="muted small-text pad">
+              No data loaded
+              <div>CSV, TSV, Excel, Parquet or JSON. Drop a file anywhere to open it.</div>
+            </li>
+          )}
         </ul>
         <button className="btn block" onClick={() => setJoining(true)} disabled={datasets.length < 2}>
           Join datasets…
@@ -697,14 +695,9 @@ export function App(): React.JSX.Element {
           onConnect={connectDb}
           onDismiss={(u) => setUnresolved((list) => list.map((x) => (x === u ? { ...x, skipped: true } : x)))}
         />
-        <h3 className="side-title">Appearance</h3>
-        <ThemeSwitch />
-        <button className="btn block" onClick={() => setColoring(true)}>
-          Chart colors…
-        </button>
-        <div className="side-foot muted small-text">
-          <div>CSV, TSV, Excel, Parquet, JSON</div>
-          <div>Version {__APP_VERSION__}</div>
+        <div className="side-foot">
+          <SettingsMenu onChartColors={() => setColoring(true)} />
+          <span className="muted small-text">v{__APP_VERSION__}</span>
         </div>
       </aside>
 
