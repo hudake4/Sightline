@@ -78,9 +78,14 @@ interface Props {
   paper?: boolean
   /** What the chart is called where it sits (a dashboard card's title); defaults to the generated title of the spec. */
   title?: string
+  /** A height in px the user has dragged the chart to; without it the chart takes the height its container gives (see styles.css). */
+  height?: number
 }
 
-export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title }: Props): React.JSX.Element {
+/** How far the width has to change before the chart is redrawn: labels are laid out for the width they have. */
+const REDRAW_WIDTH_STEP = 12
+
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title, height }: Props): React.JSX.Element {
   const dark = useDark() && !paper
   const appearance = useAppearance()
   const colors = useMemo(() => resolveColors(appearance, dark ? 'dark' : 'light'), [appearance, dark])
@@ -106,6 +111,10 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   // drawn (or tabulated) as if it belonged to the new spec.
   const resultKey = useRef<string | null>(null)
   const mapView = useRef<MapView | null>(null)
+  // The width the chart was last laid out for. Resizing scales the drawing at once; once the width has settled the option
+  // is rebuilt for it (`widthTick` is what triggers that), so axis labels show as much text as the new width allows.
+  const drawnWidth = useRef<number | undefined>(undefined)
+  const [widthTick, setWidthTick] = useState(0)
   const ready = useMemo(() => isReady(spec, dataset), [spec, dataset])
   const xKind = dataset.columns.find((c) => c.name === spec.x)?.kind
   const dictionaries = useMemo(() => dictionariesFor(spec, dataset), [spec, dataset])
@@ -195,10 +204,22 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     })
     // Panning and zooming a map is remembered, so redrawing it for new filters or another measure does not reset the view.
     inst.on('georoam', () => rememberMapView(inst, mapView))
-    const ro = new ResizeObserver(() => inst.resize())
-    ro.observe(host.current)
+    const el = host.current
+    drawnWidth.current = el.clientWidth
+    let settle: ReturnType<typeof setTimeout> | undefined
+    const ro = new ResizeObserver(() => {
+      inst.resize()
+      clearTimeout(settle)
+      settle = setTimeout(() => {
+        if (drawnWidth.current !== undefined && Math.abs(el.clientWidth - drawnWidth.current) < REDRAW_WIDTH_STEP) return
+        drawnWidth.current = el.clientWidth
+        setWidthTick((n) => n + 1)
+      }, 150)
+    })
+    ro.observe(el)
     if (handle) handle.current = { png: () => inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: CHROME[dark ? 'dark' : 'light'].surface }) }
     return () => {
+      clearTimeout(settle)
       ro.disconnect()
       inst.dispose()
       chart.current = null
@@ -211,7 +232,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     if (view !== 'chart' || !chart.current || !result || resultKey.current !== key) return
     // A renderer or ECharts that throws is reported like a failed query, so the rest of the card stays usable.
     try {
-      let option = buildOption(spec, result, { dark, colors, xKind, ...dictionaries })
+      let option = buildOption(spec, result, { dark, colors, xKind, width: drawnWidth.current, ...dictionaries })
       if (spec.chart === 'map') option = keepMapView(spec, option, mapView)
       chart.current.setOption(paper ? { ...option, animation: false } : option, true)
       setError(null)
@@ -221,7 +242,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
       setError(`This chart couldn’t be drawn: ${cleanError(e)}`)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, overlaysKey, xKind, dictionaries])
+  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, overlaysKey, xKind, dictionaries, widthTick])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
   const shown = resultKey.current === key ? result : null
@@ -244,7 +265,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   )
 
   return (
-    <div className="chart-wrap">
+    <div className="chart-wrap" style={height ? { height, minHeight: height, flex: 'none' } : undefined}>
       {view === 'chart' ? (
         <div
           ref={host}

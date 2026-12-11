@@ -25,6 +25,8 @@ export interface SnapshotChart {
   title: string
   width: SnapshotWidth
   height: SnapshotHeight
+  /** The height in px the user dragged the chart to; it replaces `height`'s preset. Whole pixels within `CHART_PX`. */
+  px?: number
   notes: SnapshotNote[]
   /** The drawn chart as a `data:image/png;base64,...` URL, or null when nothing was drawn (see `message`). */
   image: string | null
@@ -51,6 +53,8 @@ export interface DashboardSnapshot {
 
 /** Width of the dashboard on paper: 273 mm (A4 landscape less the margins) at 96 dpi, as in styles.css (`.dashboard.paper`). */
 export const PAPER_WIDTH_PX = Math.round((273 / 25.4) * 96)
+/** The range a dragged chart height can have (the dashboard's own limits, `CARD_PX` in the renderer's dashLayout.ts). */
+export const CHART_PX = { min: 200, max: 900 }
 /** Space around the dashboard in the file and in the PNG. */
 export const FRAME_PX = 16
 
@@ -109,11 +113,13 @@ export function parseSnapshot(input: unknown): { snapshot: DashboardSnapshot; no
       const marker = clean(o.marker, 60).trim()
       return { ...(marker ? { marker } : {}), text: clean(o.text, 2_000).trim() }
     })
+    const px = typeof it.px === 'number' && Number.isFinite(it.px) ? Math.min(CHART_PX.max, Math.max(CHART_PX.min, Math.round(it.px))) : undefined
     items.push({
       kind: 'chart',
       title: clean(it.title, 500),
       width,
       height: it.height === 'tall' ? 'tall' : 'normal',
+      ...(px !== undefined ? { px } : {}),
       notes: noteList.filter((n) => n.text !== '' || n.marker),
       image,
       message: image ? null : (message ?? (unusable ? 'This chart could not be included.' : null)),
@@ -177,7 +183,9 @@ function itemHtml(it: SnapshotItem): string {
     : it.message
       ? `<div class="msg">${escapeHtml(it.message)}</div>`
       : ''
-  return `<section class="item card ${w} h-${it.height}"><header><h3 title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</h3></header>${it.notes.map(noteHtml).join('')}<div class="chart">${body}</div></section>`
+  // A dragged height is a fixed size, as on screen; `px` is a clamped whole number, so it is safe in a style attribute.
+  const size = it.px !== undefined ? ` style="height:${it.px}px;min-height:${it.px}px;flex:none"` : ''
+  return `<section class="item card ${w} h-${it.height}"><header><h3 title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</h3></header>${it.notes.map(noteHtml).join('')}<div class="chart"${size}>${body}</div></section>`
 }
 
 /** The snapshot as one self-contained HTML page. `title` is the document title (the caller's, not the page's). */

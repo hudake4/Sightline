@@ -18,6 +18,8 @@ export interface ChartContext {
   /** Dictionaries for axes that show code numbers (scatter X, and Y when it is a code): ticks and tooltips name the value. */
   xAxisLabels?: string[]
   yAxisLabels?: string[]
+  /** Width of the drawing area in px, when known. Category labels use it to decide how much text they can show. */
+  width?: number
 }
 
 export interface Group {
@@ -96,13 +98,83 @@ export function valueAxis(ctx: ChartContext, name?: string, labels?: string[]): 
   }
 }
 
-export function categoryAxis(ctx: ChartContext, data: string[], inverse = false): Record<string, unknown> {
+const LABEL_FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif'
+/** Label width a chart of unknown size is given, and the least a label on a crowded axis keeps. */
+const LABEL_WIDTH = 120
+/** The most room a category label gets on the side axis (a share of the chart's width, never more than this). */
+const SIDE_LABEL_MAX = 360
+/** The most a tilted label gets. */
+const TILTED_LABEL_MAX = 160
+/** Up to this many categories are tilted when their names do not fit side by side; more are thinned out instead. */
+const TILT_UP_TO = 12
+
+let measure: ((text: string) => number) | undefined
+
+/** Width of a label in px, as the chart draws it. Without a canvas (tests, Node) it is estimated from the length. */
+export function textWidth(text: string): number {
+  if (!measure) {
+    let g: CanvasRenderingContext2D | null
+    try {
+      g = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
+    } catch {
+      g = null
+    }
+    if (g) {
+      const c = g
+      c.font = LABEL_FONT
+      measure = (t) => c.measureText(t).width
+    } else measure = (t) => t.length * 6.8
+  }
+  return measure(text)
+}
+
+/**
+ * How much of its text a category axis label shows. A fixed width cut long names short however large the chart was, so
+ * the width follows the names and the room: the side (Y) axis may take up to 40% of the chart; names that do not fit
+ * side by side along the bottom (X) axis are tilted when there are few of them, and thinned out when there are many.
+ */
+export function categoryLabelLayout(ctx: ChartContext, data: string[], side: 'x' | 'y', tilt = true): { width: number; rotate?: number } {
+  const longest = Math.ceil(data.slice(0, 500).reduce((m, s) => Math.max(m, textWidth(s)), 0)) + 4
+  if (!ctx.width) return { width: Math.min(longest, LABEL_WIDTH) }
+  if (side === 'y') return { width: Math.max(24, Math.min(longest, Math.max(LABEL_WIDTH, Math.min(SIDE_LABEL_MAX, ctx.width * 0.4)))) }
+  // About 70px of the width goes to the value axis beside the categories.
+  const slot = (ctx.width - 70) / Math.max(data.length, 1)
+  if (longest <= slot - 6) return { width: longest }
+  if (tilt && data.length <= TILT_UP_TO) return { width: Math.min(longest, TILTED_LABEL_MAX), rotate: 35 }
+  return { width: Math.min(longest, Math.max(LABEL_WIDTH, Math.min(TILTED_LABEL_MAX, slot - 6))) }
+}
+
+/** About what the value axis' tick labels take at the left of the plot. */
+const VALUE_LABEL_ROOM = 30
+
+/**
+ * Room at the left for tilted category names. A tilted name hangs down and to the left of its tick, so one that is long
+ * enough pokes out past the chart's left edge (ECharts keeps room for the first label only) and is clipped there.
+ */
+export function padForTiltedLabels(option: EChartsOption, ctx: ChartContext): EChartsOption {
+  const x = (Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis) as { type?: string; data?: string[]; axisLabel?: { rotate?: number; width?: number } } | undefined
+  const rotate = x?.axisLabel?.rotate
+  if (!ctx.width || !x?.data?.length || x.type !== 'category' || !rotate) return option
+  const slot = (ctx.width - 70) / x.data.length
+  const cos = Math.cos((Math.abs(rotate) * Math.PI) / 180)
+  const cap = x.axisLabel?.width ?? Infinity
+  let overhang = 0
+  x.data.forEach((name, i) => {
+    overhang = Math.max(overhang, Math.min(textWidth(name), cap) * cos - (i + 0.5) * slot - VALUE_LABEL_ROOM)
+  })
+  const grid = (option.grid ?? {}) as { left?: number }
+  const left = Math.ceil(overhang)
+  return left > (grid.left ?? 8) ? { ...option, grid: { ...grid, left } } : option
+}
+
+/** A reversed category axis (horizontal bars, heatmap rows) is the Y one; `tilt: false` keeps X names level. */
+export function categoryAxis(ctx: ChartContext, data: string[], inverse = false, tilt = true): Record<string, unknown> {
   const c = CHROME[ctx.dark ? 'dark' : 'light']
   return {
     type: 'category',
     data,
     inverse,
-    axisLabel: { color: c.muted, width: 120, overflow: 'truncate', hideOverlap: true },
+    axisLabel: { color: c.muted, ...categoryLabelLayout(ctx, data, inverse ? 'y' : 'x', tilt), overflow: 'truncate', hideOverlap: true },
     axisLine: { lineStyle: { color: c.axis } },
     axisTick: { show: false }
   }

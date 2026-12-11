@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CARD_PX,
   cleanLayout,
+  customHeight,
+  drawnHeight,
+  PAPER_CHART_PX,
   insertAfter,
   layoutClass,
   moveBy,
@@ -33,6 +37,39 @@ describe('resolveLayout / layoutClass', () => {
   it('ignores invalid stored values field by field', () => {
     expect(resolveLayout({ id: 'a', layout: { w: 'huge' as never, h: 'tall' } })).toEqual({ w: 'half', h: 'tall' })
     expect(layoutClass({ id: 'a', layout: { w: 'full', h: 'tall' } })).toBe('w-full h-tall')
+  })
+})
+
+describe('dragged height', () => {
+  it('is kept, rounded and clamped to what a page can hold', () => {
+    expect(customHeight(chart('a', { px: 412.6 }))).toBe(413)
+    expect(customHeight(chart('a', { px: 5000 }))).toBe(CARD_PX.max)
+    expect(customHeight(chart('a', { px: 10 }))).toBe(CARD_PX.min)
+  })
+
+  it('is absent unless it is a finite number', () => {
+    expect(customHeight(chart('a'))).toBeUndefined()
+    expect(customHeight(chart('a', { px: Number.NaN }))).toBeUndefined()
+    expect(customHeight(chart('a', { px: '400' as never }))).toBeUndefined()
+  })
+
+  it('survives cleaning a stored layout, alone or beside the presets', () => {
+    expect(cleanLayout({ px: 480 })).toEqual({ px: 480 })
+    expect(cleanLayout({ w: 'full', h: 'tall', px: 480 })).toEqual({ w: 'full', h: 'tall', px: 480 })
+    expect(cleanLayout({ px: 'tall' })).toBeUndefined()
+  })
+
+  it('is drawn as dragged on screen and no taller than a PDF page can hold on paper', () => {
+    expect(drawnHeight(800, false)).toBe(800)
+    expect(drawnHeight(800, true)).toBe(PAPER_CHART_PX)
+    expect(drawnHeight(300, true)).toBe(300)
+    expect(drawnHeight(undefined, true)).toBeUndefined()
+  })
+
+  it('is cleared by choosing a preset height again', () => {
+    const [a] = setLayout([chart('a', { w: 'full', px: 480 })], 'a', { h: 'tall', px: undefined })
+    expect(customHeight(a)).toBeUndefined()
+    expect(resolveLayout(a)).toEqual({ w: 'full', h: 'tall' })
   })
 })
 

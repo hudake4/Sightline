@@ -9,6 +9,33 @@ export type TextStyle = 'heading' | 'text'
 export interface CardLayout {
   w?: CardWidth
   h?: CardHeight
+  /** A chart height in px the user dragged the card's bottom edge to. It replaces `h` until a preset is chosen again. */
+  px?: number
+}
+
+/** Bounds of a dragged chart height on screen. */
+export const CARD_PX = { min: 200, max: 900 }
+
+/**
+ * The tallest a chart is drawn on paper (the PDF, PNG and HTML exports). A page of the PDF holds 186 mm (about 703 px) and a
+ * card adds its title and filter notes to the chart, so a card is never split across pages as long as its chart is at most
+ * as tall as the Tall preset (520 px) is, whatever it was dragged to on screen.
+ */
+export const PAPER_CHART_PX = 520
+
+/** The height a dragged chart is drawn at: as dragged on screen, no taller than a page can hold on paper. */
+export function drawnHeight(px: number | undefined, paper: boolean): number | undefined {
+  return px !== undefined && paper ? Math.min(px, PAPER_CHART_PX) : px
+}
+
+/** The dragged chart height of an item, if it has one. */
+export function customHeight(item: LayoutItem): number | undefined {
+  return cleanPx(item.layout?.px)
+}
+
+function cleanPx(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
+  return Math.min(CARD_PX.max, Math.max(CARD_PX.min, Math.round(raw)))
 }
 
 export interface ResolvedLayout {
@@ -105,14 +132,16 @@ export function setTextStyle<T extends LayoutItem>(items: T[], id: string, style
   return items.map((i) => (i.id === id && isTextBlock(i) ? { ...i, style } : i))
 }
 
-/** Keep only the valid width / height values of a stored layout; undefined when none are left. */
+/** Keep only the valid width / height values of a stored layout (a dragged height is clamped); undefined when none are left. */
 export function cleanLayout(raw: unknown): CardLayout | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const { w, h } = raw as Record<string, unknown>
+  const { w, h, px } = raw as Record<string, unknown>
   const out: CardLayout = {}
   if (w === 'half' || w === 'full') out.w = w
   if (h === 'normal' || h === 'tall') out.h = h
-  return out.w || out.h ? out : undefined
+  const height = cleanPx(px)
+  if (height !== undefined) out.px = height
+  return out.w || out.h || out.px ? out : undefined
 }
 
 /**
