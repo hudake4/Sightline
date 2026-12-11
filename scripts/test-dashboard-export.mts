@@ -94,6 +94,18 @@ await test('layout classes, order and heights follow the dashboard', () => {
   assert.deepEqual(order, ['A', 'B', 'Head', 'Body'])
 })
 
+await test('a chart dragged to a height keeps it in the file, as a clamped whole number', () => {
+  const html = build([chart({ title: 'A' }), chart({ title: 'B', px: 433.4 }), chart({ title: 'C', px: 5000 }), chart({ title: 'D', px: 3 })])
+  const sizes = [...html.matchAll(/<div class="chart"([^>]*)>/g)].map((m) => m[1])
+  assert.deepEqual(sizes, ['', ' style="height:433px;min-height:433px;flex:none"', ' style="height:900px;min-height:900px;flex:none"', ' style="height:200px;min-height:200px;flex:none"'])
+  // Nothing but a finite number gets into the style attribute.
+  for (const px of ['400', '400px;background:url(//x)', '"><script>', Number.NaN, Number.POSITIVE_INFINITY, null, {}]) {
+    const bad = build([chart({ px })])
+    assert.ok(bad.includes('<div class="chart">'), `px ${String(px)} is ignored`)
+    assert.equal(/style=/.test(bad.replace(/<style>[^]*<\/style>/, '')), false)
+  }
+})
+
 await test('the filters line is present when filters are active and absent when not (AC-53.3)', () => {
   const on = build([chart()], 'Dashboard filters: region is West · year ≥ 2020')
   assert.match(on, /<p class="filters">Dashboard filters: region is West · year ≥ 2020<\/p>/)

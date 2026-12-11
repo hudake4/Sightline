@@ -3,7 +3,7 @@ import type { ChartResult, ChartSpec, LegacyChartType } from '../../../shared/ty
 import { isExtendedChart } from '../../../shared/charts/index.ts'
 import { isBarSort, sortApplies } from '../../../shared/barSort.ts'
 import { calendarSlots, dayYear, formatDay } from '../../../shared/calendar'
-import { base, categoryAxis, colorsOf, crossAxis, escapeHtml, groups, rampColor, shown, valueAxis, type ChartContext } from './chartKit'
+import { base, categoryAxis, colorsOf, crossAxis, escapeHtml, groups, padForTiltedLabels, rampColor, shown, valueAxis, type ChartContext } from './chartKit'
 import { CHART_RENDERERS } from './charts/index.ts'
 import { funnelStages, waterfallOrder, waterfallSteps, type StepKind } from './flow'
 import { compact, density, full, measureLabel, percent } from './format'
@@ -27,7 +27,7 @@ function bubbleDiameter(lo: number, hi: number): (s: number | undefined) => numb
 export function buildOption(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   // Extended chart types build their options in their own module (lib/charts/<type>.ts).
   if (isExtendedChart(spec.chart)) return CHART_RENDERERS[spec.chart].option(spec, res, ctx)
-  return withOverlays(chartOption(spec as LegacySpec, res, ctx), spec, res, ctx)
+  return withOverlays(padForTiltedLabels(chartOption(spec as LegacySpec, res, ctx), ctx), spec, res, ctx)
 }
 
 /** A spec of one of the chart types drawn by the switch below (the extended types have their own modules). */
@@ -293,7 +293,8 @@ function chartOption(spec: LegacySpec, res: ChartResult, ctx: ChartContext): ECh
         xAxis: (() => {
           const axis = categoryAxis(ctx, steps.map((s) => s.name))
           // Every step name should be readable; tilt them rather than let hideOverlap drop every other one.
-          const labelStyle = { ...(axis.axisLabel as object), interval: 0, rotate: steps.length > 6 ? 35 : 0, width: 100 }
+          const fitted = axis.axisLabel as { width: number; rotate?: number }
+          const labelStyle = { ...fitted, interval: 0, rotate: steps.length > 6 ? 35 : (fitted.rotate ?? 0), width: Math.max(100, fitted.width) }
           return { ...axis, axisLabel: labelStyle, axisLine: { onZero: false, lineStyle: { color: chrome.axis } } }
         })(),
         yAxis: valueAxis(ctx),
@@ -386,7 +387,8 @@ function chartOption(spec: LegacySpec, res: ChartResult, ctx: ChartContext): ECh
           const { value } = p as { value: [number, number, number] }
           return `${xs[value[0]]} × ${ys[value[1]]}<br/><b>${full(value[2])}</b>`
         } },
-        xAxis: { ...categoryAxis(ctx, xs), splitArea: { show: false } },
+        // Tilted names would run into the color scale below the plot, so the heatmap's column names are thinned instead.
+        xAxis: { ...categoryAxis(ctx, xs, false, false), splitArea: { show: false } },
         yAxis: categoryAxis(ctx, ys, true),
         visualMap: {
           min: Math.min(0, ...values),

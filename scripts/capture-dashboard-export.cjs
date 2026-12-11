@@ -144,10 +144,11 @@ async function run() {
       card('p1', hostile, spec('bar', 'category', 'sales'), { w: 'half', h: 'normal' }),
       card('p2', 'Sales over time', spec('line', 'order_date', 'sales'), { w: 'full', h: 'normal' }),
       card('p3', 'Profit by region', spec('bar', 'region', 'profit'), { w: 'half', h: 'tall' }),
-      card('p4', 'Quantity distribution', spec('histogram', 'quantity'), { w: 'half', h: 'normal' }),
+      // Dragged heights (px) replace the Normal / Tall presets; one is shorter than Normal and one beside a Normal card.
+      card('p4', 'Quantity distribution', spec('histogram', 'quantity'), { w: 'half', px: 260 }),
       textBlock('t2', 'text', 'Profit is concentrated in two regions.\nThe quantity distribution is flat, so volume is not the driver.\n</script><img src=x onerror=alert(1)>', { w: 'full' }),
       card('p5', 'Sales by region', spec('pie', 'region', 'sales'), { w: 'half', h: 'normal' }),
-      card('p6', 'Sales by segment', spec('bar', 'segment', 'sales'), { w: 'half', h: 'tall' }),
+      card('p6', 'Sales by segment', spec('bar', 'segment', 'sales'), { w: 'half', px: 900 }),
       card('p7', 'Profit over time', spec('line', 'order_date', 'profit'), { w: 'full', h: 'tall' }),
       card('p8', 'Discount by category', spec('bar', 'category', 'discount', { agg: 'avg' }), { w: 'half', h: 'normal' }),
       card('p9', 'Ship days', spec('histogram', 'ship_days'), { w: 'half', h: 'normal' })
@@ -179,6 +180,12 @@ async function run() {
   check('paper mode is switched off again after the probe', !(await isPaper()))
   check('paper mode is light whatever the app theme', paperTheme === 'rgb(249, 249, 247)', paperTheme)
   check("paper mode shows the 'Dashboard filters:' line", /^Dashboard filters: /.test(paperFilterLine ?? ''), paperFilterLine ?? 'none')
+  if (!stress) {
+    // A page of the PDF holds 186 mm (A4 landscape less 12 mm margins): a card dragged taller than that on screen must still fit on one.
+    const page = Math.floor((186 / 25.4) * 96)
+    const tallest = Math.max(...paperLayout.cards.map((c) => c.h))
+    check('paper layout: no card is taller than a PDF page, whatever height it was dragged to', tallest <= page, `tallest card ${Math.round(tallest)}px, page ${page}px`)
+  }
 
   // ---- keyboard: focus ring on the export control, the open menu -------------------------------------------------------
   // Focus arrives a moment after the key event, and only while the window is focused: wait for it, and try again once the window is focused again.

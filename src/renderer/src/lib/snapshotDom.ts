@@ -41,11 +41,14 @@ function chartOf(card: HTMLElement): SnapshotChart {
   let image: string | null = null
   const inst = canvas && !msg ? echarts.getInstanceByDom(canvas) : undefined
   if (inst) image = inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: CHROME.light.surface })
+  // A chart dragged to a height has it as its inline height (see ChartView's `height`).
+  const dragged = parseInt((wrap as HTMLElement | null)?.style.height ?? '', 10)
   return {
     kind: 'chart',
     title: card.querySelector<HTMLInputElement>('.title-input')?.value ?? '',
     width: card.classList.contains('w-full') ? 'full' : 'half',
     height: card.classList.contains('h-tall') ? 'tall' : 'normal',
+    ...(Number.isFinite(dragged) ? { px: dragged } : {}),
     notes: [...card.querySelectorAll(':scope > p')].map(noteOf).filter((n) => n.text !== '' || n.marker),
     image,
     message: image ? null : (message ?? (canvas ? 'This chart could not be drawn.' : null)),

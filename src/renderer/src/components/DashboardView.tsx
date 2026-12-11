@@ -4,8 +4,12 @@ import { parseJoinKey, sourceLabel } from '../../../shared/join'
 import { snapshotName, type DashboardSnapshot } from '../../../shared/dashboardSnapshot.ts'
 import { fitSpecToColumns } from '../../../shared/refresh'
 import {
+  CARD_PX,
   HEIGHTS,
+  PAPER_CHART_PX,
   WIDTHS,
+  customHeight,
+  drawnHeight,
   indexOfItem,
   insertAfter,
   isTextBlock,
@@ -19,6 +23,7 @@ import {
   setTextStyle,
   updateText,
   type CardHeight,
+  type CardLayout,
   type CardWidth,
   type TextBlock,
   type TextStyle
@@ -29,6 +34,7 @@ import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ExportMenu } from './ExportMenu'
+import { HeightHandle, WidthHandle } from './ResizeHandle'
 import { collectSnapshot, settleCharts } from '../lib/snapshotDom'
 import { RemovedNote } from './RemovedNote'
 
@@ -55,6 +61,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   const [tables, setTables] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop>(null)
+  // The size a card is being dragged to. It is shown while the pointer is down and only saved (one undo step) when it is released.
+  const [live, setLive] = useState<{ id: string; patch: CardLayout } | null>(null)
   // After a keyboard move React re-inserts the card's DOM node, which drops focus; put it back.
   const refocus = useRef<{ id: string; control: string } | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -168,7 +176,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     const l = resolveLayout(item)
     const i = indexOfItem(pins, item.id)
     const name = titleOf(item)
-    const sizeSet = (patch: { w?: CardWidth; h?: CardHeight }): void => onChange((items) => setLayout(items, item.id, patch))
+    // Choosing a preset height gives up a dragged one.
+    const sizeSet = (patch: { w?: CardWidth; h?: CardHeight }): void => onChange((items) => setLayout(items, item.id, patch.h ? { ...patch, px: undefined } : patch))
     return (
       <div className="card-tools no-print">
         <button
@@ -243,9 +252,22 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     )
   }
 
+  /** The item as it looks right now: the size being dragged to, if any, over the saved one. */
+  const showing = (item: DashItem): DashItem => (live && live.id === item.id ? { ...item, layout: { ...item.layout, ...live.patch } } : item)
+
   const itemClass = (item: DashItem): string => {
     const mark = drop && drop.id === item.id ? ` drop-${drop.place}` : ''
-    return `dash-item ${layoutClass(item)}${dragId === item.id ? ' dragging' : ''}${mark}`
+    return `dash-item ${layoutClass(showing(item))}${dragId === item.id ? ' dragging' : ''}${mark}`
+  }
+
+  /** Save a size change from a drag handle: live values only preview, the last one goes into the layout. */
+  const dragSize = (id: string, patch: CardLayout, final: boolean): void => {
+    if (!final) {
+      setLive((l) => ({ id, patch: { ...(l && l.id === id ? l.patch : {}), ...patch } }))
+      return
+    }
+    setLive(null)
+    onChange((items) => setLayout(items, id, patch.px ? { ...patch, h: undefined } : patch))
   }
 
   const textCard = (block: TextBlock): React.JSX.Element => (
@@ -326,6 +348,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
               paper={paper}
               view={tables.has(pin.id) && !paper ? 'table' : 'chart'}
               title={pin.title}
+              height={drawnHeight(customHeight(showing(pin)), paper)}
               onPick={
                 cross
                   ? (pick) => {
@@ -362,6 +385,19 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             </div>
           </div>
         )}
+        <HeightHandle
+          label={`Resize the height of ${pin.title || 'this chart'}`}
+          min={CARD_PX.min}
+          max={CARD_PX.max}
+          value={customHeight(showing(pin))}
+          onChange={(px, final) => dragSize(pin.id, { px }, final)}
+          onReset={() => onChange((items) => setLayout(items, pin.id, { h: 'normal', px: undefined }))}
+        />
+        <WidthHandle
+          label={`Resize the width of ${pin.title || 'this chart'}`}
+          width={resolveLayout(showing(pin)).w}
+          onChange={(w, final) => dragSize(pin.id, { w }, final)}
+        />
       </section>
     )
   }
@@ -411,7 +447,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
         />
       </div>
       <p className="hint no-print">
-        Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. The PDF, PNG and HTML exports follow this layout.
+        Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. Or drag a chart’s bottom edge to make it any height, and its right edge to switch between half and full width. The PDF, PNG and HTML exports follow this layout, except that a chart is drawn at most {PAPER_CHART_PX}px tall there so a card fits on a PDF page.
       </p>
       {files.length > 0 && (
         <div className="shared-filters no-print">

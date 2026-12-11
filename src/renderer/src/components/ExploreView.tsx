@@ -19,6 +19,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { ExportMenu, ExportNotice, useExport } from './ExportMenu'
 import { FilterBar } from './FilterBar'
 import { RemovedNote } from './RemovedNote'
+import { HeightHandle, PixelWidthHandle } from './ResizeHandle'
 
 interface Props {
   dataset: DatasetInfo
@@ -113,6 +114,29 @@ function calendarDate(chart: ChartType, spec: ChartSpec, ds: DatasetInfo): Parti
   return { x: ds.columns.find((c) => c.kind === 'temporal')?.name }
 }
 
+const HEIGHT_KEY = 'sightline.exploreChartHeight'
+const WIDTH_KEY = 'sightline.exploreChartWidth'
+const CHART_HEIGHT = { min: 240, max: 2000 }
+const CHART_WIDTH = { min: 400, max: 3000 }
+
+function readSize(key: string, range: { min: number; max: number }): number | undefined {
+  try {
+    const n = Number(localStorage.getItem(key))
+    return Number.isFinite(n) && n >= range.min && n <= range.max ? Math.round(n) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function saveSize(key: string, size: number | undefined): void {
+  try {
+    if (size === undefined) localStorage.removeItem(key)
+    else localStorage.setItem(key, String(size))
+  } catch {
+    // The size is a convenience; without storage it simply is not remembered.
+  }
+}
+
 export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, calcs, onCalcs }: Props): React.JSX.Element {
   // The stored spec keeps every field the user picked; the effective spec hides the ones this chart type can't use.
   const spec = useMemo(() => fit(rawSpec, dataset), [rawSpec, dataset])
@@ -121,6 +145,18 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   const [drivers, setDrivers] = useState(true)
   const [calcEditor, setCalcEditor] = useState<{ field?: CalcField } | null>(null)
   const handle = useRef<ChartHandle | null>(null)
+  // The height the chart was dragged to, remembered between visits to this page; undefined is the automatic height.
+  const [chartHeight, setChartHeight] = useState<number | undefined>(() => readSize(HEIGHT_KEY, CHART_HEIGHT))
+  const resizeChart = (height: number | undefined, final: boolean): void => {
+    setChartHeight(height)
+    if (final) saveSize(HEIGHT_KEY, height)
+  }
+  // Likewise the width; undefined fills the page, and a chart wider than the page scrolls sideways.
+  const [chartWidth, setChartWidth] = useState<number | undefined>(() => readSize(WIDTH_KEY, CHART_WIDTH))
+  const widenChart = (width: number | undefined, final: boolean): void => {
+    setChartWidth(width)
+    if (final) saveSize(WIDTH_KEY, width)
+  }
 
   const update = (patch: Partial<ChartSpec>): void => setSpec({ ...rawSpec, ...patch })
   // The chart-type toolbar is one Tab stop; arrow keys move within it. A type missing from the picker falls back to the first.
@@ -342,7 +378,8 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
 
         <FilterBar dataset={dataset} filters={spec.filters} onChange={(filters) => update({ filters })} />
 
-        <div className="chart-card">
+        <div className={chartWidth ? 'chart-scroll sized' : 'chart-scroll'}>
+        <div className="chart-card" style={chartWidth ? { width: chartWidth, flex: 'none' } : undefined}>
           <header>
             <h2>{chartTitle(spec)}</h2>
             <div className="spacer" />
@@ -388,12 +425,29 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
           <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
           {removed && removed.length > 0 && <RemovedNote names={removed} what="This chart" />}
           <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), dataset.id, dataset.columns, view]}>
-            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} />
+            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} height={chartHeight} />
           </ErrorBoundary>
+          <HeightHandle
+            label="Resize the chart height"
+            min={CHART_HEIGHT.min}
+            max={CHART_HEIGHT.max}
+            value={chartHeight}
+            onChange={resizeChart}
+            onReset={() => resizeChart(undefined, true)}
+          />
+          <PixelWidthHandle
+            label="Resize the chart width"
+            min={CHART_WIDTH.min}
+            max={CHART_WIDTH.max}
+            value={chartWidth}
+            onChange={widenChart}
+            onReset={() => widenChart(undefined, true)}
+          />
           {spec.chart === 'density' && <p className="hint">Smoothed with a Gaussian kernel; each curve’s area is 1, so groups of different sizes compare by shape.</p>}
           {spec.chart === 'bubble' && <p className="hint">Bubble area grows with {spec.size ?? 'the size field'}.</p>}
           {def?.hint && def.status === 'ready' && <p className="hint">{def.hint}</p>}
           {(def ? def.drill && def.status === 'ready' : !['scatter', 'bubble', 'density'].includes(spec.chart)) && <p className="hint">Click a {spec.chart === 'heatmap' ? 'cell' : 'mark'} to drill into it as a filter.</p>}
+        </div>
         </div>
       </section>
 
