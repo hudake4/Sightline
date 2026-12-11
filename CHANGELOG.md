@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/hudake4/Sightline/compare/v0.10.0...v0.11.0) (2026-12-11)
+
+
+### Features
+
+* **charts:** drag to resize charts and stop axis labels being cut off ([8d4b2e5](https://github.com/hudake4/Sightline/commit/8d4b2e5e22e53dc8746612c21c3f15e6ad8527d8))
+
 ## [0.10.0](https://github.com/hudake4/Sightline/compare/v0.9.0...v0.10.0) (2026-12-10)
 
 
