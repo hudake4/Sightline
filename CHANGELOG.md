@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.12.0](https://github.com/hudake4/Sightline/compare/v0.11.0...v0.12.0) (2026-12-12)
+
+
+### Features
+
+* **ui:** round 3 dashboard grid, data columns, command palette, narrow windows ([#96](https://github.com/hudake4/Sightline/issues/96)) ([5881257](https://github.com/hudake4/Sightline/commit/5881257a31639186c842a9cf0522a203396dd0da))
+* **ui:** second UI pass - tab states, toasts, skeletons, empty states, collapsible panels, shortcuts ([#90](https://github.com/hudake4/Sightline/issues/90)) ([35b3e36](https://github.com/hudake4/Sightline/commit/35b3e3632415e546571029f9f91962aff9fa5b97))
+* **ui:** split Open data button, grouped chart picker, shelf wells, design tokens ([a3a3100](https://github.com/hudake4/Sightline/commit/a3a3100156d00da46cdfc35438162e5636f81ab6))
+
 ## [0.11.0](https://github.com/hudake4/Sightline/compare/v0.10.0...v0.11.0) (2026-12-11)
 
 
