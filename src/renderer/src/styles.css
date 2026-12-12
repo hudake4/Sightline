@@ -210,6 +210,8 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .overlay-controls .check { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-md); color: var(--ink-2); }
 .overlay-controls .check label { display: inline-flex; align-items: center; gap: 4px; }
 .overlay-controls input[type='checkbox'] { accent-color: var(--accent); margin: 0; }
+.map-reverse { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; font-size: var(--fs-md); color: var(--ink-2); cursor: pointer; }
+.map-reverse input { accent-color: var(--accent); margin: 0; }
 .overlay-controls .constant-value { width: 76px; padding: 2px 6px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 /* Multi-field wells (extended chart types): ordered chips plus an "add field" list. */
 .shelf.multi { min-width: 220px; max-width: 480px; }

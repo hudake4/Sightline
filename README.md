@@ -6,7 +6,7 @@ Desktop app for exploring data: import a file, profile it, build charts by dragg
 
 [![Watch the 4-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
 
-**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (4 minutes, no sound): open a file, profile it, browse and arrange the data, build and filter charts, add a calculated field, read the Insights, and assemble a dashboard.
+**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (4 minutes, no sound): open a file, profile it, browse and arrange the data, build and filter charts (including a colored and heat-mapped Map), add a calculated field, read the Insights, and assemble a dashboard.
 
 | | |
 | --- | --- |
@@ -16,6 +16,10 @@ Desktop app for exploring data: import a file, profile it, build charts by dragg
 | **Calculated fields** with a live preview | **What drives it?** ranks the fields that explain a measure |
 | ![Calendar heatmap of crimes per day](docs/media/screenshots/10-explore-calendar.png) | ![Scatter plot of longitude against latitude, drawing the map of Chicago](docs/media/screenshots/11-explore-scatter.png) |
 | **Calendar heatmap**, one square per day | **Scatter**: latitude against longitude draws the city |
+| ![Map of crimes as points colored by crime type, with a legend](docs/media/screenshots/18-explore-map-colored.png) | ![Map of crimes as a density heatmap](docs/media/screenshots/19-explore-map-heat.png) |
+| **Map**: color points by a field; a crowded map groups nearby locations into cells so every row counts | **Heatmap**: where the crimes concentrate |
+| ![Map of country populations on a logarithmic color scale](docs/media/screenshots/20-explore-map-log.png) | ![Map of country populations in quantile classes](docs/media/screenshots/21-explore-map-quantile.png) |
+| **Region maps** on a logarithmic scale, so a few huge countries do not wash out the rest | **Quantiles**: every color covers about the same number of countries |
 | ![Insights tab: data quality findings with the numbers behind them](docs/media/screenshots/12-insights.png) | ![Dashboard with pinned charts, a heading and renamed cards](docs/media/screenshots/13-dashboard.png) |
 | **Insights**: findings with the numbers and what to do next | **Dashboard**: pin, rename, arrange and export to PDF |
 | ![Data tab with the Columns menu open: one column hidden, one pinned](docs/media/screenshots/16-data-columns.png) | ![The command palette (Ctrl+K) over the dashboard](docs/media/screenshots/17-command-palette.png) |
@@ -23,7 +27,7 @@ Desktop app for exploring data: import a file, profile it, build charts by dragg
 | ![Dashboard in the dark theme](docs/media/screenshots/14-dashboard-dark.png) | ![Explore in the dark theme](docs/media/screenshots/15-explore-dark.png) |
 | **Dark theme** (or follow Windows) | Charts follow the theme |
 
-The video and screenshots use the City of Chicago's public crimes data (the export described under [Run it from source](#run-it-from-source)). Regenerate them with `scripts/record-howto.cjs` and `scripts/encode-howto.mjs` after a UI change (see [Tests and scripts](#tests-and-scripts)).
+The video and screenshots use the City of Chicago's public crimes data (the export described under [Run it from source](#run-it-from-source)), except the two region maps, which use `sample-data/country-population.csv` (`scripts/capture-map.cjs`, see [Tests and scripts](#tests-and-scripts)). Regenerate them with `scripts/record-howto.cjs` and `scripts/encode-howto.mjs` after a UI change (see [Tests and scripts](#tests-and-scripts)).
 
 ## Install (Windows)
 
@@ -47,7 +51,7 @@ npm run typecheck
 npm run dist       # build the Windows installer and portable exe into release/
 ```
 
-Open a file from the app, drop one onto the window, or pass it on the command line (`npm run dev -- path\to\data.csv`). Try `sample-data/retail-orders.csv` (regenerate with `node scripts/make-sample-data.mjs`) and `sample-data/products.csv` (regenerate with `node scripts/make-join-sample.mjs`), which joins to it on `product`.
+Open a file from the app, drop one onto the window, or pass it on the command line (`npm run dev -- path\to\data.csv`). Try `sample-data/retail-orders.csv` (regenerate with `node scripts/make-sample-data.mjs`) and `sample-data/products.csv` (regenerate with `node scripts/make-join-sample.mjs`), which joins to it on `product`. `sample-data/country-population.csv` (rounded 2021 populations) is a country field and a measure for the Map chart; try its logarithmic and quantile color scales.
 
 For a larger real-world file, try the Chicago crimes export from the City of Chicago data portal (about 211k rows, 22 columns). It is too big to commit, so keep it outside the repo. `node scripts/smoke-crimes.mts <path>` (or set `SIGHTLINE_EXAMPLE_CSV`) imports, profiles and charts it as a quick check, and the capture scripts take any file as their `<data-file>` argument.
 
@@ -258,7 +262,8 @@ Scripts that drive the built app (`npm run build` first) and save screenshots:
 | `capture-dashboard.cjs <data> <out>` | Dashboard layout editing, reload and PDF export. Uses its own profile. |
 | `capture-dashboard-export.cjs <data> <out>` | Dashboard PNG, HTML and PDF export through the Export menu with the keyboard: checks the files (full height, light theme, filter line, offline HTML, layout against the live paper layout), cancel and failure, and saves screenshots. `SIGHTLINE_CAPTURE_THEME=dark` for the dark app theme; `SIGHTLINE_CAPTURE_STRESS=1` for a dashboard too tall for 2x. Uses its own profile. |
 | `capture-sort.cjs <phase> <scratch> <out> <data>` | The bar chart's **Sort categories** control (phases `explore`, `build`, `open`): each sort in light and dark, the Table view in the same order, the control hidden for other chart types, a keyboard-only change, and the sort restored from a saved workspace. Written for `sample-data/retail-orders.csv`. Uses its own profile. |
-| `record-howto.cjs <data> <out>` then `node scripts/encode-howto.mjs <out>/frames <out>/sightline-how-to.mp4` | The guided tour behind the README's video and screenshots: opens the file, drives Explore, Insights and the dashboard with a visible cursor and captions, writes frames to `<out>/frames` and clean stills to `<out>/stills`. Written for the Chicago crimes export (it uses its column names). Encoding needs ffmpeg (on PATH, or `SIGHTLINE_FFMPEG`); it is not a project dependency. Uses its own profile and session. |
+| `capture-map.cjs <data> <out> <shot> [<shot> ...]` | The Map chart in light and dark: each shot picks shelves (`Region=country`), display settings (`opt Color scale=Logarithmic`), a zoom (`zoom=8`) and a shorter chart (`shorter=3`). `CAPTURE_HEIGHT=900` gives the README stills' window size. Behind the README's two region-map screenshots. Uses its own profile and session. |
+| `record-howto.cjs <data> <out>` then `node scripts/encode-howto.mjs <out>/frames <out>/sightline-how-to.mp4` | The guided tour behind the README's video and screenshots: opens the file, drives Explore (including the Map), Insights and the dashboard with a visible cursor and captions, writes frames to `<out>/frames` and clean stills to `<out>/stills`. Written for the Chicago crimes export (it uses its column names). Encoding needs ffmpeg (on PATH, or `SIGHTLINE_FFMPEG`); it is not a project dependency. Uses its own profile and session. |
 | `capture-workspace.cjs <phase> <scratch> <out> [data]` | Save, open, restore, missing-file and migration flows, one app launch per phase. Uses its own profile. |
 | `capture-update.cjs <data> <out>` | The "update ready" prompt (installed build) and the release-page link (portable build) in light and dark, with the keyboard and dismissal checked. Plays the main process, so no release is needed. |
 | `capture-import-cancel.cjs <data> <out> [light or dark] [open or restore or drop]` | (`drop`: drops a file on the window while a large import runs and checks that it is ignored with one notice, that progress and Cancel stay, and that the Welcome Open data button and Ctrl+Shift+O are refused too.) Opens a generated 14M-row CSV, checks and photographs the progress panel (progressbar role, status region, focus on Cancel), cancels it, checks that no dataset is left and focus returns to Open data, then opens `<data>` to show the app still works. Exit code 1 on a failure. Uses its own profile. |

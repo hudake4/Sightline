@@ -357,6 +357,52 @@ app.whenReady().then(async () => {
     await still('11-explore-scatter')
     await pin('where crimes happened')
 
+    // 6b. Map: latitude and longitude are found by name; color the points, then show where they concentrate.
+    // Nothing is pinned, and the chart's height, color and style are put back, so the dashboard and the later shots do not change.
+    const labelSelect = (label) => `[...document.querySelectorAll('label.field-label')].find((l) => l.textContent.trim().startsWith(${JSON.stringify(label)}))?.querySelector('select')`
+    const key = (keyCode, modifiers = []) => {
+      for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers })
+    }
+    /** The chart's height handle, with the keyboard: Shift+Up shortens the chart by 100 px, Home puts it back. */
+    const chartHeight = async (presses) => {
+      await js(`document.querySelector('.chart-card .resize-bottom').focus()`)
+      for (let i = 0; i < presses; i++) key('Up', ['shift'])
+      if (presses === 0) key('Home')
+      await sleep(900)
+      // Focusing the handle scrolled it into view and drew its focus ring: undo both.
+      await js(`(() => { document.activeElement.blur(); for (let e = document.querySelector('.chart-card'); e; e = e.parentElement) if (e.scrollTop > 0) e.scrollTop = 0 })()`)
+      await sleep(300)
+    }
+    const zoomMap = async (notches) => {
+      const r = await canvasRect()
+      const [x, y] = [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)]
+      await moveTo(x, y)
+      for (let i = 0; i < notches; i++) {
+        win.webContents.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: 120 })
+        await sleep(70)
+      }
+      // The pointer stays where the wheel was, which keeps a tooltip open over the points: move it off the chart.
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: 1430, y: 4 })
+      await sleep(900)
+    }
+    await chartType('Map')
+    await chartDrawn()
+    await caption('Map: Sightline finds the latitude and longitude fields by name.', 2200)
+    await caption('Color the points by any field. Scroll to zoom in.')
+    await choose(shelfSelect('Color points by'), 'Primary Type', 1200)
+    await chartDrawn()
+    await chartHeight(1)
+    await zoomMap(11)
+    await caption('With this many locations, nearby ones are grouped into cells, so every crime still counts.', 2400)
+    await still('18-explore-map-colored')
+    await caption('Or switch to a heatmap to see where crimes concentrate.')
+    await choose(labelSelect('Draw locations as'), 'heat', 1800)
+    await caption('Darker means more crimes. Region maps (countries and US states) get logarithmic and quantile color scales.', 2800)
+    await still('19-explore-map-heat')
+    await choose(labelSelect('Draw locations as'), 'points', 400)
+    await choose(shelfSelect('Color points by'), 'Arrest', 400)
+    await chartHeight(0)
+
     // 7. Insights
     await tab('Insights')
     await caption('Insights: Sightline looks for problems and patterns for you…')

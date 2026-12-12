@@ -96,7 +96,7 @@ Every field name must go through `sql.ident`, and every value through `sql.lit`.
 | `parallel` | `measures` · measure · 2–12; `color` · dimension · 0–1 | none | `sampleMeasures(sample: ~2000)` → `{ v, c? }` | |
 | `scatterMatrix` | `measures` · measure · 2–6; `color` · dimension · 0–1 | none | `sampleMeasures(sample: ~1500)` → `{ v, c? }` | One grid and scatter series per pair. |
 | `kpi` | `y` · measure · 0–1; `x` · temporal · 0–1 | agg + bin | `stats: { value, prior }` plus sparkline rows `{ x, y }` | Mainly for dashboards. The comparison period can go in `spec.options`. |
-| `map` | `x` · dimension · 0–1, or `lat` + `lon` · numeric · 0–1 each; `y` · measure · 0–1 | agg | `{ x: region, y }` or `{ v: [lat, lon], y }` | Custom `isReady`. Bundled GeoJSON is registered in the renderer. Put region-name matching in a shared helper. |
+| `map` | `x` · dimension · 0–1, or `lat` + `lon` · numeric · 0–1 each; `y` · measure · 0–1; `color` · dimension · 0–1 (points only) | agg | `{ x: region, y }` or `{ v: [lat, lon], y, n, c? }` | Custom `isReady`. Bundled GeoJSON is registered in the renderer. Put region-name matching in a shared helper. More than 5,000 locations are grouped into the finest grid of cells that fits (`stats.cell`), so every row counts. Display settings live in `spec.options`: `mapStyle` (`heat` for a density heatmap), `mapScale` (`log`, `quantile`) and `mapReverse`; see `shared/charts/map.ts`. |
 
 ### Building one chart type: checklist
 

@@ -277,7 +277,45 @@ await assert.rejects(run({ datasetId: swappedCsv.id, wells: { lat: ['lat'], lon:
 assert.equal((await run({ datasetId: swappedCsv.id, wells: { lat: ['lon'], lon: ['lat'] } })).rows.length, 2, 'swapping the wells fixes it')
 const many = await db.importFile(csv('many.csv', 'lat,lon\n' + Array.from({ length: MAX_POINTS + 10 }, (_, i) => `${(i % 170) - 85},${Math.floor(i / 170) - 170}`).join('\n') + '\n'))
 const mr = await run({ datasetId: many.id, wells: { lat: ['lat'], lon: ['lon'] } })
-assert.deepEqual([mr.rows.length, mr.truncated], [MAX_POINTS, true], 'points are capped')
+// More locations than MAX_POINTS (5,010 distinct) are grouped into the finest grid that fits, so every row still counts.
+assert.deepEqual([mr.rows.length <= MAX_POINTS, mr.truncated, mr.stats?.cell], [true, false, 2], 'crowded points are grouped into cells, not cut off')
+assert.equal(mr.rows.reduce((a, r) => a + (r.n ?? 0), 0), MAX_POINTS + 10, 'every row is in some cell')
+assert.equal(mr.rows.reduce((a, r) => a + (r.y ?? 0), 0), MAX_POINTS + 10, 'a count measure adds up to the rows')
+assert.ok(mr.rows.every((r) => Math.abs(r.v![0]!) <= 90 && Math.abs(r.v![1]!) <= 180), 'cell centres stay on the globe')
+assert.equal(mr.stats?.points, mr.rows.length)
+const few = await run({ datasetId: pts.id, wells: { lat: ['lat'], lon: ['lon'] } })
+assert.equal(few.stats?.cell, undefined, 'a map that fits is not grouped')
+const manyAvg = await db.importFile(csv('many-avg.csv', 'lat,lon,v\n' + Array.from({ length: MAX_POINTS + 10 }, (_, i) => `${(i % 170) - 85},${Math.floor(i / 170) - 170},${i % 2 ? 10 : 20}`).join('\n') + '\n'))
+const sumCells = await run({ datasetId: manyAvg.id, wells: { lat: ['lat'], lon: ['lon'] }, y: 'v', agg: 'sum' })
+assert.equal(sumCells.rows.reduce((a, r) => a + (r.y ?? 0), 0), (MAX_POINTS + 10) / 2 * 30, 'a sum over the cells equals the sum over the rows')
+const avgCells = await run({ datasetId: manyAvg.id, wells: { lat: ['lat'], lon: ['lon'] }, y: 'v', agg: 'avg' })
+assert.ok(avgCells.rows.every((r) => r.y !== null && r.y >= 10 && r.y <= 20), 'an average is per cell, not an average of averages')
+// A color field splits each location into one row per value (top 7 + Other), exact or grouped.
+const colored = await db.importFile(csv('colored.csv', ['kind,lat,lon,amount', 'a,40.7,-74.0,5', 'b,40.7,-74.0,7', 'a,51.5,-0.1,3', 'a,51.5,-0.1,1', 'b,-33.9,151.2,4'].join('\n') + '\n'))
+const cr = await run({ datasetId: colored.id, wells: { lat: ['lat'], lon: ['lon'] }, color: 'kind', y: 'amount' })
+assert.deepEqual(
+  cr.rows.map((r) => [r.v, r.c, r.y, r.n]),
+  [[[40.7, -74], 'b', 7, 1], [[40.7, -74], 'a', 5, 1], [[-33.9, 151.2], 'b', 4, 1], [[51.5, -0.1], 'a', 4, 2]],
+  'one row per location and color value, with the rows behind it'
+)
+const uncoloured = await run({ datasetId: colored.id, wells: { lat: ['lat'], lon: ['lon'] }, y: 'amount' })
+assert.ok(uncoloured.rows.every((r) => r.c === undefined), 'no color field, no color values')
+const manyColored = await db.importFile(csv('many-colored.csv', 'k,lat,lon\n' + Array.from({ length: MAX_POINTS + 10 }, (_, i) => `${i % 3 ? 'p' : 'q'},${(i % 170) - 85},${Math.floor(i / 170) - 170}`).join('\n') + '\n'))
+const mc = await run({ datasetId: manyColored.id, wells: { lat: ['lat'], lon: ['lon'] }, color: 'k' })
+assert.ok(mc.stats?.cell && mc.rows.length <= MAX_POINTS && !mc.truncated, 'colored points are grouped too')
+assert.equal(mc.rows.reduce((a, r) => a + (r.n ?? 0), 0), MAX_POINTS + 10)
+assert.deepEqual([...new Set(mc.rows.map((r) => r.c))].sort(), ['p', 'q'])
+// Even the coarsest grid (10°) can overflow once colors multiply the cells: the largest rows are kept, as before.
+const flood = await db.importFile(
+  csv(
+    'flood.csv',
+    'k,lat,lon\n' +
+      Array.from({ length: 648 * 9 }, (_, i) => `k${i % 9},${-85 + (Math.floor(i / 9) % 18) * 10},${-175 + (Math.floor(i / 9 / 18) % 36) * 10}`).join('\n') +
+      '\n'
+  )
+)
+const fl = await run({ datasetId: flood.id, wells: { lat: ['lat'], lon: ['lon'] }, color: 'k' })
+assert.deepEqual([fl.rows.length, fl.truncated, fl.stats?.cell], [MAX_POINTS, true, 10], 'beyond the coarsest grid the rows are cut')
 const textLat = await db.importFile(csv('textlat.csv', 'lat,lon\nnorth,1\n'))
 await assert.rejects(run({ datasetId: textLat.id, wells: { lat: ['lat'], lon: ['lon'] } }), /Latitude must be a number field/)
 // US cities and territories: every one lands (none is range-checked away), including east of the date line (Guam, Attu).
@@ -299,7 +337,8 @@ ok('point query: aggregation by location, range checks, swap hint, cap, refusals
 
 // --- Renderer -------------------------------------------------------------------------------------------------------
 const echarts = await import('echarts')
-const { renderer, registerGeo, pointBounds, MAP_NAMES } = await import('../src/renderer/src/lib/charts/map.ts')
+const { renderer, registerGeo, pointBounds, MAP_NAMES, cellSize, heatMax, quantileEdges, symlog, unsymlog } = await import('../src/renderer/src/lib/charts/map.ts')
+const { mapIsChoropleth, mapReversed, mapScale, mapStyle, withMapOption } = await import('../src/shared/charts/map.ts')
 registerGeo('world', worldGeo)
 registerGeo('us', usGeo)
 const specOf = (s: Partial<ChartSpec>): ChartSpec => ({ datasetId: sales.id, chart: 'map', timeBin: 'month', agg: 'sum', filters: [], limit: 30, ...s })
@@ -341,7 +380,9 @@ assert.equal(base.length, worldGeo.features.length - 1 + 51, 'world minus the US
 for (const [name] of TERRITORIES) assert.equal(base.filter((n) => n === name).length, 1, `${name} appears once`)
 assert.equal(base.filter((n) => n.startsWith('US: ')).length, 51)
 assert.equal(po.series[0].coordinateSystem, 'geo')
-assert.deepEqual(po.series[0].data[0], [-74, 40.7, 12], 'points are [lon, lat, value]')
+assert.deepEqual(po.series[0].data[0], [-74, 40.7, 12, 2], 'points are [lon, lat, value, rows]')
+assert.equal(po.series.length, 1, 'no color field: one series')
+assert.equal(po.legend.show, false)
 assert.ok(po.series[0].symbolSize([0, 0, 12]) > po.series[0].symbolSize([0, 0, 2]), 'larger values draw larger points')
 assert.match(po.graphic.map((g: { style: { text: string } }) => g.style.text).join('\n'), /2 rows with latitude or longitude out of range not shown\n2 rows without both latitude and longitude not shown/)
 assert.equal(po.geo.boundingCoords, undefined, 'points spread over the world show the whole world')
@@ -350,6 +391,107 @@ assert.equal(renderer.table!(specOf({ wells: { lat: ['lat'], lon: ['lon'] } }), 
 const empty = renderer.option(specOf({ x: 'country' }), { rows: [], truncated: false, matched: 0, stats: { scope: 0 } }, { dark: false }) as Record<string, any>
 assert.deepEqual([empty.series[0].data.length, empty.visualMap.min, empty.visualMap.max], [0, 0, 1], 'an empty result still draws the map')
 ok('renderer: choropleth and point options in both themes, notes, tooltips escaped, drill, table')
+
+// --- Points: color field, density, grouped cells -----------------------------------------------------------------------
+const pointSpec = (s: Partial<ChartSpec> = {}): ChartSpec => specOf({ wells: { lat: ['lat'], lon: ['lon'] }, y: 'amount', ...s })
+const cro = renderer.option(pointSpec({ color: 'kind' }), cr, { dark: false }) as Record<string, any>
+assert.deepEqual(cro.series.map((s: { name: string }) => s.name), ['a', 'b'], 'one series per color value, in name order')
+assert.notEqual(cro.series[0].itemStyle.color, cro.series[1].itemStyle.color)
+assert.equal(cro.legend.show, undefined, 'two or more series get a legend')
+assert.equal(cro.geo.top, 36, 'the map leaves room for the legend')
+assert.deepEqual(cro.series.map((s: { data: unknown[] }) => s.data.length), [2, 2])
+const crTip = cro.tooltip.formatter({ value: [-0.1, 51.5, 4, 2], seriesName: 'a' }) as string
+assert.match(crTip, /<b>a<\/b><br\/>lat: 51\.5<br\/>lon: -0\.1<br\/><b>Sum of amount: 4<\/b><br\/>Rows: 2/)
+assert.ok(!(renderer.option(pointSpec({ color: 'kind', agg: 'count', y: undefined }), cr, { dark: false }) as Record<string, any>).tooltip.formatter({ value: [0, 0, 2, 2], seriesName: 'a' }).includes('Rows:'), 'a count is not repeated as Rows')
+assert.ok((renderer.option(pointSpec({ color: 'kind' }), { ...cr, rows: [{ ...cr.rows[0], c: '<img src=x>' }, cr.rows[1]] }, { dark: false }) as Record<string, any>).tooltip.formatter({ value: [0, 0, 1, 1], seriesName: '<img src=x>' }).indexOf('<img') < 0, 'color values in tooltips are escaped')
+const crTable = renderer.table!(pointSpec({ color: 'kind' }), cr)
+assert.deepEqual(crTable.columns.map((c) => c.label), ['lat', 'lon', 'kind', 'Rows', 'Sum of amount'])
+assert.deepEqual(crTable.rows[0], [40.7, -74, 'b', 1, 7])
+assert.deepEqual(renderer.table!(pointSpec(), pr).columns.map((c) => c.label), ['lat', 'lon', 'Rows', 'Sum of amount'], 'a measure other than a count shows the rows behind each point')
+
+const heat = renderer.option(pointSpec({ options: { mapStyle: 'heat' } }), pr, { dark: false }) as Record<string, any>
+assert.deepEqual([heat.series.length, heat.series[0].type, heat.series[0].coordinateSystem], [1, 'heatmap', 'geo'])
+assert.deepEqual(heat.series[0].data[0], [-74, 40.7, 12], 'heat points are [lon, lat, weight]')
+assert.equal(heat.tooltip.show, false)
+assert.equal(heat.visualMap.seriesIndex, 0)
+assert.match(heat.visualMap.inRange.color[0], /^rgba\(\d+,\d+,\d+,0\)$/, 'the heat fades in from nothing')
+const heatColored = renderer.option(pointSpec({ options: { mapStyle: 'heat' }, color: 'kind' }), cr, { dark: true }) as Record<string, any>
+assert.equal(heatColored.series.length, 1, 'a heatmap is one surface, whatever the color field')
+const heatCount = renderer.option(pointSpec({ options: { mapStyle: 'heat' }, y: undefined, agg: 'count' }), { ...pr, rows: pr.rows.map((r) => ({ ...r, y: -1 })) }, { dark: false }) as Record<string, any>
+assert.deepEqual(heatCount.series[0].data.map((d: number[]) => d[2]), pr.rows.map((r) => r.n), 'negative values cannot be heat: weight by the rows instead')
+assert.equal((renderer.option(pointSpec({ options: { mapStyle: 'bogus' as never } }), pr, { dark: false }) as Record<string, any>).series[0].type, 'scatter', 'an unknown style reads as points')
+// The colors top out at the density of the busy areas, not at the largest single weight (marks add up where they overlap).
+const spreadOut: [number, number, number][] = [[0, 0, 4], [50, 50, 4]]
+assert.equal(heatMax(spreadOut, undefined, 640, 16), 4, 'marks that do not overlap: the top is one mark')
+assert.equal(heatMax([], undefined), 1)
+assert.equal(heatMax([[0, 0, 0], [1, 1, 0]], undefined), 1, 'nothing to show: a scale that still exists')
+const crowd: [number, number, number][] = [...Array.from({ length: 100 }, (): [number, number, number] => [10, 10, 1]), [-120, -40, 1]]
+assert.equal(heatMax(crowd, undefined, 640, 16), 8, 'marks piled on one spot add up, to at most 8 marks (a mark any fainter would not draw)')
+const pair: [number, number, number][] = [[10, 10, 1], [10, 10.001, 1], [10.002, 10, 1]]
+assert.equal(heatMax(pair, undefined, 640, 16), 3 * 0.35, 'a few overlapping marks raise the top a little above one mark (never below it)')
+assert.equal(heatMax([[10, 10, 1], [10, 10.001, 1]], undefined, 640, 16), 1, 'two marks on top of each other do not lower the top below one mark')
+const lone: [number, number, number][] = [...Array.from({ length: 99 }, (_, i): [number, number, number] => [-170 + i * 3.4, 0, 1]), [100, 60, 1000]]
+const city = pointBounds([{ x: null, y: 1, v: [41.6, -88] }, { x: null, y: 1, v: [42.1, -87.5] }])
+assert.equal(heatMax(lone, city, 640, 16), 1, 'with enough points, one outlier does not set the top of the scale')
+const strip = Array.from({ length: 50 }, (_, i): [number, number, number] => [-95 + i * 0.3, 41.9, 1])
+assert.ok(heatMax(strip, city, 640, 16) < heatMax(strip, undefined, 640, 16), 'zoomed in, the same points are further apart on screen, so fewer overlap')
+const gridded = { ...pr, stats: { ...pr.stats!, cell: 0.05 } }
+const gNotes = (renderer.option(pointSpec(), gridded, { dark: false }) as Record<string, any>).graphic.map((g: { style: { text: string } }) => g.style.text).join('\n')
+assert.match(gNotes, /Locations grouped into cells of 0\.05° \(about 5\.6 km\) so every row counts/)
+assert.deepEqual(renderer.table!(pointSpec(), gridded).columns.slice(0, 2).map((c) => c.label), ['lat (cell centre)', 'lon (cell centre)'])
+assert.deepEqual([0.001, 0.01, 0.5, 10].map(cellSize), ['0.001° (about 110 m)', '0.01° (about 1.1 km)', '0.5° (about 56 km)', '10° (about 1110 km)'])
+ok('renderer: color series and legend, heatmap, grouped-cell note, table columns')
+
+// --- Region map: color scales ------------------------------------------------------------------------------------------
+const skewed: ChartResult = {
+  rows: [['China', 1e6], ['India', 9e5], ['France', 100], ['Germany', 90], ['Spain', 50], ['Italy', 40], ['Peru', 10], ['Chile', 0]].map(([x, y]) => ({ x: x as string, y: y as number, path: [x as string] })),
+  truncated: false,
+  matched: 8,
+  stats: { scope: 0, regions: 8, unmatchedValues: 0, unmatchedRows: 0, blankRows: 0, coded: 0 }
+}
+const scaleOpt = (options?: ChartSpec['options']): Record<string, any> => renderer.option(specOf({ x: 'country', y: 'sales', options }), skewed, { dark: false }) as Record<string, any>
+const lin = scaleOpt()
+assert.deepEqual([lin.visualMap.type, lin.visualMap.min, lin.visualMap.max, lin.visualMap.calculable], ['continuous', 0, 1e6, true], 'linear by default; the legend can be dragged to filter')
+assert.equal(lin.series[0].data[0].value, 1e6)
+const lg = scaleOpt({ mapScale: 'log' })
+assert.deepEqual([lg.visualMap.min, lg.visualMap.max], [symlog(0), symlog(1e6)])
+assert.equal(lg.series[0].data.find((d: { name: string }) => d.name === 'Chile').value, 0, 'zero stays at the bottom of a log scale')
+assert.equal(lg.visualMap.formatter(lg.visualMap.max), '1M', 'the legend names real values, not logs')
+assert.match(lg.tooltip.formatter({ name: 'China' }), /Sum of sales: 1,000,000/, 'tooltips show the real value')
+assert.ok(lg.series[0].data[2].value / lg.series[0].data[0].value > lin.series[0].data[2].value / lin.series[0].data[0].value, 'a log scale lifts the small regions')
+assert.ok(Math.abs(unsymlog(symlog(1234.5)) - 1234.5) < 1e-9 && Math.abs(unsymlog(symlog(-7)) + 7) < 1e-9, 'symlog round-trips, negatives included')
+assert.equal(symlog(0), 0)
+const q = scaleOpt({ mapScale: 'quantile' })
+assert.equal(q.visualMap.type, 'piecewise')
+assert.equal(q.visualMap.pieces.length, 5, 'regions are put into classes of about equal size')
+assert.deepEqual(q.visualMap.pieces.map((p: { label: string }) => p.label), ['0 – 10', '10 – 50', '50 – 90', '90 – 900K', '900K – 1M'])
+assert.deepEqual([q.visualMap.pieces[0].gte, q.visualMap.pieces[0].lt, q.visualMap.pieces[4].gte, q.visualMap.pieces[4].lte], [0, 10, 9e5, 1e6], 'classes are half-open, the last one closed')
+assert.equal(q.series[0].data[0].value, 1e6, 'quantile classes keep the real values')
+assert.deepEqual(q.visualMap.pieces.map((p: { color: string }) => p.color), [...new Set(q.visualMap.pieces.map((p: { color: string }) => p.color))], 'each class has its own color')
+assert.deepEqual(quantileEdges([5, 5, 5, 5], 5), [5], 'identical values make no classes')
+assert.deepEqual(quantileEdges([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5), [1, 3, 5, 7, 9, 10])
+assert.deepEqual(quantileEdges([1, 1, 1, 1, 100], 5), [1, 100], 'values that pile up give fewer classes')
+const flat = renderer.option(specOf({ x: 'country', y: 'sales', options: { mapScale: 'quantile' } }), { ...skewed, rows: skewed.rows.slice(0, 2).map((r) => ({ ...r, y: 7 })) }, { dark: false }) as Record<string, any>
+assert.equal(flat.visualMap.type, 'continuous', 'too few distinct values for classes fall back to a gradient')
+const rev = scaleOpt({ mapReverse: true })
+assert.deepEqual(rev.visualMap.inRange.color, [...lin.visualMap.inRange.color].reverse(), 'colors can be reversed')
+const revQ = scaleOpt({ mapScale: 'quantile', mapReverse: true })
+assert.deepEqual(revQ.visualMap.pieces.map((p: { color: string }) => p.color), [...q.visualMap.pieces.map((p: { color: string }) => p.color)].reverse())
+assert.equal(scaleOpt({ mapScale: 'bogus' as never }).visualMap.type, 'continuous', 'an unknown scale reads as linear')
+for (const o of [lin, lg, q]) assert.deepEqual(o.visualMap.outOfRange.color, [o.series[0].itemStyle.areaColor], 'regions filtered out by the legend fall back to the no-data fill')
+const mapOpts = { mapStyle: 'heat', other: 1 } as const
+assert.deepEqual([mapStyle({ options: mapOpts }), mapStyle({}), mapScale({ options: { mapScale: 'log' } }), mapScale({ options: { mapScale: 5 } }), mapReversed({ options: { mapReverse: true } }), mapReversed({ options: { mapReverse: 'yes' } })], ['heat', 'points', 'log', 'linear', true, false])
+assert.deepEqual(withMapOption(undefined, 'mapStyle', 'heat'), { mapStyle: 'heat' })
+assert.equal(withMapOption({ mapStyle: 'heat' }, 'mapStyle', 'points'), undefined, 'a setting back at its default is dropped, and so is an empty list')
+assert.deepEqual(withMapOption({ mapStyle: 'heat', mapReverse: true }, 'mapReverse', false), { mapStyle: 'heat' })
+assert.deepEqual(withMapOption({ mapScale: 'log' }, 'mapScale', 'quantile'), { mapScale: 'quantile' })
+assert.equal(mapIsChoropleth({ x: 'country' }), true)
+assert.equal(mapIsChoropleth({}), false)
+assert.deepEqual(def.wells.find((w) => w.id === 'color'), { id: 'color', label: 'Color points by', accepts: 'dimension', min: 0, max: 1 })
+const withColor = fitWells({ ...spec0, chart: 'map', x: undefined, color: 'region', wells: { lat: ['lat'], lon: ['lon'] } }, def, [...allCols])
+assert.equal(withColor.color, 'region', 'the map keeps a color field')
+assert.equal(fitWells({ ...spec0, chart: 'map', color: 'sales' }, def, allCols).color, undefined, 'a measure cannot color')
+ok('region map: linear, logarithmic and quantile scales, reversed colors, legend filter; display settings read safely')
 
 console.log('all map checks passed')
 process.exit(0)

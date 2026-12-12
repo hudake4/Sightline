@@ -16,6 +16,7 @@ import { COMPACT_WINDOW, driversOpenByDefault, fieldsHiddenByDefault, NARROW_WIN
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartIcon } from './ChartIcon'
 import { Icon } from './Icon'
+import { MapControls } from './MapControls'
 import { hasOverlayControls, OverlayControls } from './OverlayControls'
 import { dictionariesFor, hasForecastRows, resultTableData, withForecastRows } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
@@ -441,6 +442,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
             </label>
           )}
           {!def && hasOverlayControls(spec, xCol) && <OverlayControls spec={spec} xCol={xCol} onChange={(patch) => update(patch)} />}
+          {spec.chart === 'map' && <MapControls spec={spec} onChange={(options) => update({ options })} />}
           {showAgg && (
             <label className="field-label compact">
               Aggregate
@@ -562,7 +564,8 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
         <DriversPanel
           dataset={dataset}
           spec={spec}
-          onSplit={(d) => update({ color: d, ...(hasColorWell(spec.chart) ? {} : { chart: 'bar' as const }) })}
+          // A region map has no color well in effect (only its points split by color), so splitting it means a bar chart.
+          onSplit={(d) => update({ color: d, ...(hasColorWell(spec.chart) && !(spec.chart === 'map' && spec.x) ? {} : { chart: 'bar' as const }) })}
           onDrill={(field, value) => addFilter({ field, op: 'in', values: [value] })}
         />
       )}
