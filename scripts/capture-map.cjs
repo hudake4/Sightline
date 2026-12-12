@@ -4,6 +4,7 @@
 // (No colons: Electron's launcher refuses arguments that look like URLs.)
 // Usage: electron scripts/capture-map.cjs <data-file> <out-dir> <shot> [<shot> ...]
 //   e.g. electron scripts/capture-map.cjs countries.csv shots "auto" "sales|Region=country|Value=sales" "table|view=table"
+// `shorter=<n>` makes the chart n x 100 px shorter, so the whole chart card fits a 900 px window.
 // `zoom=<n>` scrolls the wheel n notches over the middle of the map (a zoom resets when the next shot redraws the chart).
 // `opt <label>=<value>` sets a display setting (a select by its option's text, a checkbox with `on` / `off`):
 //   "heat|Latitude=Latitude|Longitude=Longitude|opt Draw locations as=Heatmap" "log|Region=country|opt Color scale=Logarithmic|opt Reverse colors=on"
@@ -32,8 +33,8 @@ app.whenReady().then(async () => {
   try {
     await sleep(500)
     const win = BrowserWindow.getAllWindows()[0]
-    // Tall enough for the whole chart card below the shelves.
-    win.setSize(1440, 1300)
+    // Tall enough for the whole chart card below the shelves; CAPTURE_HEIGHT=900 gives the README stills' size.
+    win.setContentSize(1440, Number(process.env.CAPTURE_HEIGHT) || 1300)
     const js = (code) => win.webContents.executeJavaScript(code)
     await sleep(3000)
     await js(`[...document.querySelectorAll('.tabs button')].find((b) => b.textContent.startsWith('Explore')).click()`)
@@ -44,7 +45,16 @@ app.whenReady().then(async () => {
       await sleep(400)
       for (const step of steps) {
         const [shelf, field] = step.split('=')
-        if (shelf === 'zoom') {
+        if (shelf === 'shorter') {
+          // Shortens the chart by 100 px per notch with the height handle's keyboard control (Home puts it back).
+          await js(`document.querySelector('.chart-card .resize-bottom').focus()`)
+          for (let i = 0; i < Number(field); i++)
+            for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Up', modifiers: ['shift'] })
+          await sleep(500)
+          // Focusing the handle scrolled it into view and drew its focus ring: undo both for the screenshot.
+          await js(`(() => { document.activeElement.blur(); for (let e = document.querySelector('.chart-card'); e; e = e.parentElement) if (e.scrollTop > 0) e.scrollTop = 0 })()`)
+          log(' shorter', field, 'ok')
+        } else if (shelf === 'zoom') {
           // Scrolls the wheel over the middle of the map, `field` notches in.
           const at = await js(`(() => { const r = document.querySelector('.chart-card canvas').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)] })()`)
           for (let i = 0; i < Number(field); i++) {

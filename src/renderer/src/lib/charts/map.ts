@@ -362,6 +362,8 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
   const geo = {
     map: MAP_NAMES.points,
     roam: true,
+    // Keep the map's proportions instead of stretching it to the box (a wide, short chart turned a city into a thin strip).
+    preserveAspect: 'contain',
     scaleLimit: { min: 0.5, max: 80 },
     boundingCoords: pointBounds(rows),
     top: top0,
@@ -431,6 +433,8 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
       type: 'scatter' as const,
       coordinateSystem: 'geo' as const,
       name: g.name || 'Locations',
+      // The muted 'Other' goes under the named values (above the map, which is at z 2), or it paints over their colors.
+      z: g.name === 'Other' ? 2.5 : 3,
       data: g.rows.map((r) => [r.v![1], r.v![0], r.y, r.n]),
       symbolSize: (v: [number, number, number | null]) => size(v[2]),
       itemStyle: { color: g.color, opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
