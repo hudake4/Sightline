@@ -4,9 +4,9 @@ Desktop app for exploring data: import a file, profile it, build charts by dragg
 
 ## See it in action
 
-[![Watch the 3½-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
+[![Watch the 4-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
 
-**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (3½ minutes, no sound): open a file, profile it, build and filter charts, add a calculated field, read the Insights, and assemble a dashboard.
+**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (4 minutes, no sound): open a file, profile it, browse and arrange the data, build and filter charts, add a calculated field, read the Insights, and assemble a dashboard.
 
 | | |
 | --- | --- |
@@ -18,6 +18,8 @@ Desktop app for exploring data: import a file, profile it, build charts by dragg
 | **Calendar heatmap**, one square per day | **Scatter**: latitude against longitude draws the city |
 | ![Insights tab: data quality findings with the numbers behind them](docs/media/screenshots/12-insights.png) | ![Dashboard with pinned charts, a heading and renamed cards](docs/media/screenshots/13-dashboard.png) |
 | **Insights**: findings with the numbers and what to do next | **Dashboard**: pin, rename, arrange and export to PDF |
+| ![Data tab with the Columns menu open: one column hidden, one pinned](docs/media/screenshots/16-data-columns.png) | ![The command palette (Ctrl+K) over the dashboard](docs/media/screenshots/17-command-palette.png) |
+| **Data**: sort, search, hide and pin columns, compact rows | **Command palette** (Ctrl+K): every action in one searchable list |
 | ![Dashboard in the dark theme](docs/media/screenshots/14-dashboard-dark.png) | ![Explore in the dark theme](docs/media/screenshots/15-explore-dark.png) |
 | **Dark theme** (or follow Windows) | Charts follow the theme |
 

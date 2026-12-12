@@ -154,6 +154,13 @@ app.whenReady().then(async () => {
   const byText = (selector, text, exact = true) =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim()${exact ? ' === ' + JSON.stringify(text) : '.startsWith(' + JSON.stringify(text) + ')'})`
   const tab = (name) => click(byText('.tabs [role=tab]', name, false))
+  /** The theme switch lives in the sidebar's Appearance popover: open it, pick the mode, close it again. */
+  const setTheme = async (label, settle = 1500) => {
+    const toggle = `document.querySelector('.settings-toggle')`
+    await click(toggle, { settle: 500 })
+    await click(byText('.settings-panel [role=radio]', label), { settle })
+    await click(toggle, { settle: 400 })
+  }
   const chartType = (name) => click(byText('.chart-types button', name))
   const shelfSelect = (label) => `[...document.querySelectorAll('.shelf')].find((s) => s.querySelector('.shelf-label')?.textContent.trim().startsWith(${JSON.stringify(label)}))?.querySelector('select')`
   /** Pick a value in a <select> (the native list cannot be recorded, so the value just changes). */
@@ -248,6 +255,17 @@ app.whenReady().then(async () => {
     await hold(1600)
     await setValue(`document.querySelector('.data-search')`, '')
     await hold(700)
+    // Columns menu: hide a column, pin another so it stays put while the table scrolls sideways; then compact rows.
+    await caption('Columns: hide the ones you do not need and pin the ones to keep in view.')
+    await click(byText('.cols-wrap > button', 'Columns', false), { settle: 600 })
+    await click(`document.querySelector('.cols-menu [aria-label="Pin Primary Type to the left"]')`, { settle: 600 })
+    await click(byText('.cols-menu .cols-name', 'Case Number'), { settle: 900 })
+    await still('16-data-columns')
+    await click(byText('.cols-menu button', 'Reset'), { settle: 500 })
+    await click(byText('.cols-wrap > button', 'Columns', false), { settle: 500 })
+    await caption('Switch to compact rows to fit more of the table on screen.')
+    await click(byText('.segmented button', 'Compact'), { settle: 1500 })
+    await click(byText('.segmented button', 'Comfortable'), { settle: 800 })
 
     // 4. Explore: bar chart, drill-down and filters
     // The "What drives it?" panel needs a real measure; until the calculated field exists it would rank sums of IDs,
@@ -391,19 +409,30 @@ app.whenReady().then(async () => {
     await hold(600)
     await still('13-dashboard')
 
+    // Command palette (Ctrl+K): every action in one searchable list.
+    await caption('Press Ctrl+K to find any action: go to a tab, undo, export, change the theme.')
+    for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'K', modifiers: ['control'] })
+    await waitFor(`document.querySelector('.palette-input')`, 10000)
+    await hold(1200)
+    await still('17-command-palette')
+    await hold(1500)
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+    await sleep(500)
+
     // 8. Save and appearance
     await caption('Save everything as a workspace (Ctrl+S) and pick up where you left off.')
     await click(byText('.sidebar button', 'Save'), { settle: 1500 })
     await hold(1500)
     await caption('Light, dark, or follow Windows.')
-    await click(byText('[role=radio]', 'Dark'), { settle: 2200 })
+    await setTheme('Dark', 2200)
     await still('14-dashboard-dark')
     await tab('Explore')
     await hideDrivers()
     // Open chart (from the Insights trend) keeps the last measure on a count chart; show it as plain Count of records.
     await choose(shelfSelect('Y'), '', 1500)
     await still('15-explore-dark')
-    await click(byText('[role=radio]', 'Light'), { settle: 1200 })
+    await setTheme('Light', 1200)
     await caption('Sightline: open a file and start exploring.', 2800)
 
     await caption(null)
