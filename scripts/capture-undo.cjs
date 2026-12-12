@@ -147,7 +147,7 @@ app.whenReady().then(async () => {
         filters: [...document.querySelectorAll('.explore .filter-bar .chip')].map((c) => txt(c).replace(/ ×$/, '')),
         opacity: document.querySelector('.opacity-slider')?.value ?? null,
         opacityLabel: txt(document.querySelector('.opacity-slider')?.closest('label')),
-        cards: [...document.querySelectorAll('.dash-item')].map((c) => ({ id: c.getAttribute('data-item'), cls: c.className.replace(/\\s+/g, ' '), title: c.querySelector('.title-input')?.value ?? c.querySelector('.text-input')?.value ?? null, w: [...c.querySelectorAll('.segmented[aria-label^=Width] button.active')].map(txt)[0] ?? null })),
+        cards: [...document.querySelectorAll('.dash-item')].map((c) => ({ id: c.getAttribute('data-item'), cls: c.className.replace(/\\s+/g, ' '), title: c.querySelector('.title-input')?.value ?? c.querySelector('.text-input')?.value ?? null, w: c.getAttribute('data-cols') === '12' ? 'Full' : c.getAttribute('data-cols') === '6' ? 'Half' : c.getAttribute('data-cols') })),
         undo: { label: undoBtn?.getAttribute('aria-label'), title: undoBtn?.getAttribute('title'), disabled: undoBtn?.getAttribute('aria-disabled') === 'true' },
         redo: { label: redoBtn?.getAttribute('aria-label'), title: redoBtn?.getAttribute('title'), disabled: redoBtn?.getAttribute('aria-disabled') === 'true' },
         live: txt(document.querySelector('.sr-only-live'))?.replace(/\\u200b/g, ''),
@@ -327,8 +327,11 @@ app.whenReady().then(async () => {
   // a one-place move cannot say which of the two cards moved, so the step gets a neutral name
   check(/Reorder dashboard/.test(p3.undo.label ?? ''), `the step is named: "${p3.undo.label}"`)
   // Full width on the first card
-  await realClick(`.dash-item[data-item="${p3.cards[0].id}"] .segmented[aria-label^="Width of"] button`, 'Full')
+  // (the width is in the card's options menu; a card's `data-cols` is 12 when it is full width)
+  await realClick(`.dash-item[data-item="${p3.cards[0].id}"] [data-control="more"]`)
+  await setSelect(`.dash-item[data-item="${p3.cards[0].id}"] .card-options select`, '12')
   await sleep(500)
+  await realClick(`.dash-item[data-item="${p3.cards[0].id}"] [data-control="more"]`)
   const p4 = await dom()
   check(p4.cards[0].w === 'Full', `first card is Full: ${p4.cards[0].w}`)
   // type a title (real text input events, one character every 60 ms)

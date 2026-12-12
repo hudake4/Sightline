@@ -26,6 +26,31 @@ th.num .th-sort { justify-content: flex-end; }
 .th-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th-arrow { flex: none; font-size: 9px; color: var(--accent); min-width: 9px; }
 th.sorted { color: var(--ink); }
+.th-pin { flex: none; display: inline-grid; color: var(--accent); }
+
+/* Compact rows: less padding, so more rows fit on screen. */
+table.data-grid.compact th, table.data-grid.compact td { padding-top: 2px; padding-bottom: 2px; }
+table.data-grid.compact .th-sort { padding-top: 3px; padding-bottom: 3px; }
+
+/* The row numbers and pinned columns stay put while the table scrolls sideways. Their cells need a background of their own. */
+table.data-grid .rownum { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+table.data-grid thead th.rownum { z-index: 3; }
+table.data-grid td.pinned { position: sticky; z-index: 1; background: var(--surface); }
+table.data-grid thead th.pinned { z-index: 3; }
+table.data-grid .pinned-last { box-shadow: 1px 0 0 var(--axis); }
+
+/* The Columns menu. */
+.cols-wrap { position: relative; }
+.cols-menu { width: 300px; max-width: calc(100vw - 32px); gap: var(--sp-2); }
+.cols-menu input[type='checkbox'] { width: auto; flex: none; }
+.cols-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.cols-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+.cols-list li { display: flex; align-items: center; gap: var(--sp-2); padding: 2px 0; }
+.cols-show { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; }
+.cols-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cols-pin { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; background: none; border: 1px solid transparent; border-radius: var(--r-sm); color: var(--muted); }
+.cols-pin:hover { color: var(--ink); background: var(--accent-soft); }
+.cols-pin.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .col-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
 .col-resize::after { content: ''; position: absolute; top: 25%; bottom: 25%; right: 3px; width: 1px; background: var(--axis); }
 .col-resize:hover::after, .col-resize:focus-visible::after, .col-resize:active::after { width: 2px; right: 2px; background: var(--accent); }

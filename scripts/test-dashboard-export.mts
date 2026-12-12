@@ -88,8 +88,10 @@ await test('the page is self-contained: inline CSS, data: pictures, no script, n
 
 await test('layout classes, order and heights follow the dashboard', () => {
   const html = build([chart({ title: 'A' }), chart({ title: 'B', width: 'full', height: 'tall' }), text({ style: 'heading', text: 'Head', width: 'half' }), text({ text: 'Body' })])
-  const cards = [...html.matchAll(/<section class="([^"]+)">/g)].map((m) => m[1])
+  const cards = [...html.matchAll(/<section class="([^"]+)"(?: style="--cols:\d+")?>/g)].map((m) => m[1])
   assert.deepEqual(cards, ['item card w-half h-normal', 'item card w-full h-tall', 'item text heading w-half', 'item text w-full'])
+  const spans = [...html.matchAll(/<section class="[^"]+" style="--cols:(\d+)">/g)].map((m) => Number(m[1]))
+  assert.deepEqual(spans, [6, 12, 6, 12], 'half is 6 of 12 columns and full is 12')
   const order = [...html.matchAll(/<h[23][^>]*>([^<]*)<\/h[23]>|<p>([^<]*)<\/p>/g)].map((m) => m[1] ?? m[2])
   assert.deepEqual(order, ['A', 'B', 'Head', 'Body'])
 })
@@ -102,7 +104,22 @@ await test('a chart dragged to a height keeps it in the file, as a clamped whole
   for (const px of ['400', '400px;background:url(//x)', '"><script>', Number.NaN, Number.POSITIVE_INFINITY, null, {}]) {
     const bad = build([chart({ px })])
     assert.ok(bad.includes('<div class="chart">'), `px ${String(px)} is ignored`)
-    assert.equal(/style=/.test(bad.replace(/<style>[^]*<\/style>/, '')), false)
+    assert.equal(/style=/.test(bad.replace(/<style>[^]*<\/style>/, '').replace(/ style="--cols:\d+"/g, '')), false)
+  }
+})
+
+await test('a card spanning other than half or full keeps its column count in the file, as a whole number from 3 to 12', () => {
+  const html = build([chart({ title: 'A', cols: 4 }), chart({ title: 'B', cols: 8, width: 'full' }), text({ text: 'Note', cols: 3 }), chart({ title: 'C', cols: 12 })])
+  const spans = [...html.matchAll(/<section class="([^"]+)" style="--cols:(\d+)">/g)].map((m) => [m[1], Number(m[2])])
+  assert.deepEqual(spans, [['item card w-half h-normal', 4], ['item card w-half h-normal', 8], ['item text w-half', 3], ['item card w-full h-normal', 12]])
+  // The grid has 12 columns, and a narrow window gives every card the whole row.
+  assert.match(html, /grid-template-columns:repeat\(12,minmax\(0,1fr\)\)/)
+  assert.match(html, /\.item\{[^}]*grid-column:span var\(--cols,6\)/)
+  assert.match(html, /@media screen and \(max-width:700px\)\{[^}]*\}\.item\{grid-column:1\/-1\}\}/)
+  // Anything else falls back to the half or full width it was sent with, and never reaches the style attribute.
+  for (const cols of [2, 13, 4.5, '4', '4;background:url(//x)', Number.NaN, null, {}]) {
+    const bad = build([chart({ cols, width: 'full' })])
+    assert.ok(bad.includes('class="item card w-full h-normal" style="--cols:12"'), `cols ${String(cols)} is ignored`)
   }
 })
 

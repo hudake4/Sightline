@@ -9,6 +9,22 @@ export function driversOpenByDefault(windowWidth: number, saved?: boolean): bool
   return saved ?? windowWidth >= NARROW_WINDOW
 }
 
+/** Below this window width (px) the Explore field list starts folded away too: at about 1000 px the chart is cramped beside it. */
+export const COMPACT_WINDOW = 1100
+
+/** Below this width (px) the sidebar starts as the icon rail: the 248 px sidebar would leave under 650 px for the tabs and content. */
+export const TINY_WINDOW = 900
+
+/** Whether the Explore field list starts folded away: on a narrow window yes. An explicit choice made earlier wins. */
+export function fieldsHiddenByDefault(windowWidth: number, saved?: boolean): boolean {
+  return saved ?? windowWidth < COMPACT_WINDOW
+}
+
+/** Whether the sidebar starts as the icon rail: on a very narrow window yes. An explicit choice made earlier wins. */
+export function railedByDefault(windowWidth: number, saved?: boolean): boolean {
+  return saved ?? windowWidth < TINY_WINDOW
+}
+
 /** A saved yes/no, or `undefined` when nothing was saved (or storage is unavailable). */
 export function readFlag(key: string): boolean | undefined {
   try {
@@ -33,5 +49,7 @@ export const PREF = {
   /** The Explore field list is folded away. */
   fieldsHidden: 'sightline.exploreFieldsHidden',
   /** The Explore Drivers panel is open (absent: decided by the window width). */
-  driversOpen: 'sightline.exploreDriversOpen'
+  driversOpen: 'sightline.exploreDriversOpen',
+  /** The Data tab uses compact rows. */
+  dataCompact: 'sightline.dataCompactRows'
 } as const

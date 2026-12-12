@@ -28,6 +28,12 @@ function noteOf(p: Element): SnapshotNote {
   return { ...(markerText ? { marker: markerText } : {}), text: squash(copy.textContent) }
 }
 
+/** A card's width as the dashboard shows it: the half / full class, and the number of grid columns it spans (`data-cols`). */
+function widthOf(card: HTMLElement): { width: 'half' | 'full'; cols?: number } {
+  const cols = Number(card.dataset.cols)
+  return { width: card.classList.contains('w-full') ? 'full' : 'half', ...(Number.isInteger(cols) && cols > 0 ? { cols } : {}) }
+}
+
 function chartOf(card: HTMLElement): SnapshotChart {
   const wrap = card.querySelector('.chart-wrap')
   const canvas = wrap?.querySelector<HTMLElement>('.chart-canvas') ?? null
@@ -46,7 +52,7 @@ function chartOf(card: HTMLElement): SnapshotChart {
   return {
     kind: 'chart',
     title: card.querySelector<HTMLInputElement>('.title-input')?.value ?? '',
-    width: card.classList.contains('w-full') ? 'full' : 'half',
+    ...widthOf(card),
     height: card.classList.contains('h-tall') ? 'tall' : 'normal',
     ...(Number.isFinite(dragged) ? { px: dragged } : {}),
     notes: [...card.querySelectorAll(':scope > p')].map(noteOf).filter((n) => n.text !== '' || n.marker),
@@ -66,7 +72,7 @@ export function collectSnapshot(root: HTMLElement): DashboardSnapshot {
         kind: 'text',
         style: el.classList.contains('heading') ? 'heading' : 'text',
         text: el.querySelector<HTMLInputElement | HTMLTextAreaElement>('.text-input')?.value ?? '',
-        width: el.classList.contains('w-full') ? 'full' : 'half'
+        ...widthOf(el)
       })
     } else items.push(chartOf(el))
   }

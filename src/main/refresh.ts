@@ -43,6 +43,13 @@ const reason = (e: unknown): string =>
 
 const unchanged = ' The data on screen is unchanged.'
 
+/** True for DuckDB's "the file is not there" errors (it reports a deleted file as `No files found that match the pattern`). */
+export function isMissingFileError(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException | null)?.code
+  if (code === 'ENOENT' || code === 'ENOTDIR') return true
+  return /No files found that match the pattern|No such file or directory|cannot find the (?:file|path) specified/i.test(e instanceof Error ? e.message : String(e))
+}
+
 /**
  * `importer` re-reads a file. A dataset that came from a web address (#49) is downloaded again with `openUrlDataset` instead
  * (`urlOptions`: the address policy and the import operation, so the download shows the same progress and Cancel; see
@@ -90,6 +97,8 @@ export async function refreshDataset(id: string, importer: Importer = db.importF
     return { ok: true, dataset, changes: diffColumns(old.columns, dataset.columns), calcFields: outcome.applied, calcFailures: outcome.failures, ...(steps.length ? { cleaningStatus } : {}) }
   } catch (e) {
     if (isImportCanceled(e)) return { ok: false, canceled: true, error: `Refresh of ${old.name} was canceled.${unchanged}` }
+    // The file went away between the check above and DuckDB opening it: say so the same way, not with DuckDB's own words.
+    if (!source.url && !source.db && isMissingFileError(e)) return { ok: false, canceled: false, error: `Could not refresh ${old.name}: the file is no longer at ${source.path}.${unchanged}` }
     return { ok: false, canceled: false, error: `Could not refresh ${old.name}: ${reason(e).replace(/\.$/, '')}.${unchanged}` }
   } finally {
     running.delete(id)

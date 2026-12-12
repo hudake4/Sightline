@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   CARD_PX,
+  cleanCols,
   cleanLayout,
+  colsOf,
   customHeight,
+  MIN_COLS,
+  widthPatch,
   drawnHeight,
   PAPER_CHART_PX,
   insertAfter,
@@ -37,6 +41,52 @@ describe('resolveLayout / layoutClass', () => {
   it('ignores invalid stored values field by field', () => {
     expect(resolveLayout({ id: 'a', layout: { w: 'huge' as never, h: 'tall' } })).toEqual({ w: 'half', h: 'tall' })
     expect(layoutClass({ id: 'a', layout: { w: 'full', h: 'tall' } })).toBe('w-full h-tall')
+  })
+})
+
+describe('grid columns', () => {
+  it('half is 6 of 12 and full is 12; text blocks default to the whole row', () => {
+    expect(colsOf(chart('a'))).toBe(6)
+    expect(colsOf(chart('a', { w: 'full' }))).toBe(12)
+    expect(colsOf(newTextBlock('t', 'text'))).toBe(12)
+  })
+
+  it('a stored column count wins over w, and decides whether the card counts as full', () => {
+    expect(colsOf(chart('a', { w: 'full', cols: 4 }))).toBe(4)
+    expect(resolveLayout(chart('a', { cols: 8 }))).toEqual({ w: 'half', h: 'normal' })
+    expect(layoutClass(chart('a', { cols: 12 }))).toBe('w-full h-normal')
+    expect(layoutClass(chart('a', { cols: 3 }))).toBe('w-half h-normal')
+  })
+
+  it('ignores a column count that is not a whole number from 3 to 12', () => {
+    for (const bad of [2, 13, 4.5, '4', Number.NaN, null]) expect(colsOf(chart('a', { cols: bad as never }))).toBe(6)
+    expect(cleanCols(3)).toBe(3)
+    expect(cleanCols(12)).toBe(12)
+    expect(cleanCols(0)).toBeUndefined()
+  })
+
+  it('widthPatch stores half and full the way older versions read them, and anything else as a column count', () => {
+    expect(widthPatch(12)).toEqual({ w: 'full', cols: undefined })
+    expect(widthPatch(6)).toEqual({ w: 'half', cols: undefined })
+    expect(widthPatch(4)).toEqual({ w: undefined, cols: 4 })
+    expect(widthPatch(1)).toEqual({ w: undefined, cols: MIN_COLS })
+    expect(widthPatch(99)).toEqual({ w: 'full', cols: undefined })
+  })
+
+  it('setting a width with widthPatch replaces the old one, whichever way it was stored', () => {
+    const [third] = setLayout([chart('a', { w: 'full', h: 'tall' })], 'a', widthPatch(4))
+    expect(colsOf(third)).toBe(4)
+    expect(resolveLayout(third).h).toBe('tall')
+    const [back] = setLayout([third], 'a', widthPatch(12))
+    expect(colsOf(back)).toBe(12)
+  })
+
+  it('survives cleaning a stored layout and a round trip through JSON', () => {
+    expect(cleanLayout({ cols: 8 })).toEqual({ cols: 8 })
+    expect(cleanLayout({ cols: 8, h: 'tall' })).toEqual({ cols: 8, h: 'tall' })
+    expect(cleanLayout({ cols: 99 })).toBeUndefined()
+    const [kept] = setLayout([chart('a')], 'a', widthPatch(8))
+    expect(sanitizeItems(JSON.parse(JSON.stringify([kept])))).toEqual([{ ...kept, layout: { cols: 8 } }])
   })
 })
 

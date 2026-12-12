@@ -1,8 +1,41 @@
 import { describe, expect, it } from 'vitest'
 import type { ChartSpec } from '../../../shared/types.ts'
-import { AGG_LABEL, GENERIC_AGGS, NUMERIC_AGGS, chartTitle, compact, density, full, kindGlyph, measureLabel, percent } from './format.ts'
+import { AGG_LABEL, GENERIC_AGGS, NUMERIC_AGGS, alignsRight, cellText, chartTitle, compact, dateText, density, full, kindGlyph, measureLabel, percent } from './format.ts'
 
 const spec = (patch: Partial<ChartSpec>): ChartSpec => ({ datasetId: 'd', chart: 'bar', timeBin: 'none', agg: 'sum', filters: [], limit: 30, ...patch })
+
+describe('table cell formats', () => {
+  it('dateText shows a date as the day, and keeps the time only when it is not midnight', () => {
+    expect(dateText('2024-03-09')).toBe('2024-03-09')
+    expect(dateText('2024-03-09 00:00:00')).toBe('2024-03-09')
+    expect(dateText('2024-03-09T00:00:00.000')).toBe('2024-03-09')
+    expect(dateText('2024-03-09 14:30:00')).toBe('2024-03-09 14:30')
+    expect(dateText('2024-03-09 14:30:05.250')).toBe('2024-03-09 14:30:05')
+    expect(dateText('2024-03-09 14:30:00+02')).toBe('2024-03-09 14:30+02')
+  })
+
+  it('dateText returns anything else as it was', () => {
+    expect(dateText('last week')).toBe('last week')
+    expect(dateText(42)).toBe('42')
+  })
+
+  it('cellText formats by kind and gives null for no value', () => {
+    expect(cellText('numeric', 1234.5678)).toBe(full(1234.5678))
+    expect(cellText('numeric', '12')).toBe('12')
+    expect(cellText('temporal', '2024-03-09 00:00:00')).toBe('2024-03-09')
+    expect(cellText('text', 'abc')).toBe('abc')
+    expect(cellText('boolean', true)).toBe('true')
+    expect(cellText('text', null)).toBeNull()
+    expect(cellText('numeric', undefined)).toBeNull()
+  })
+
+  it('numbers and dates line up to the right, text and booleans to the left', () => {
+    expect(alignsRight('numeric')).toBe(true)
+    expect(alignsRight('temporal')).toBe(true)
+    expect(alignsRight('text')).toBe(false)
+    expect(alignsRight('boolean')).toBe(false)
+  })
+})
 
 describe('number formats', () => {
   it('compact abbreviates large numbers with one decimal at most', () => {

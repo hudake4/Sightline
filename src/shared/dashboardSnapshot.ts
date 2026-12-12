@@ -14,6 +14,10 @@
 export type SnapshotWidth = 'half' | 'full'
 export type SnapshotHeight = 'normal' | 'tall'
 
+/** The dashboard grid has this many columns; a card spans `MIN_COLS` to `GRID_COLS` of them (half is 6, full is 12). */
+export const GRID_COLS = 12
+export const MIN_COLS = 3
+
 /** A line under a card's title: which filters apply to it. `marker` is the small label in front ("Dashboard"). */
 export interface SnapshotNote {
   marker?: string
@@ -24,6 +28,8 @@ export interface SnapshotChart {
   kind: 'chart'
   title: string
   width: SnapshotWidth
+  /** How many of the grid's 12 columns the card spans; absent for the old half or full width (`width`). */
+  cols?: number
   height: SnapshotHeight
   /** The height in px the user dragged the chart to; it replaces `height`'s preset. Whole pixels within `CHART_PX`. */
   px?: number
@@ -41,6 +47,7 @@ export interface SnapshotText {
   style: 'heading' | 'text'
   text: string
   width: SnapshotWidth
+  cols?: number
 }
 
 export type SnapshotItem = SnapshotChart | SnapshotText
@@ -88,11 +95,13 @@ export function parseSnapshot(input: unknown): { snapshot: DashboardSnapshot; no
   const items: SnapshotItem[] = []
   for (const raw of src.items) {
     const it = record(raw)
-    const width: SnapshotWidth = it.width === 'full' ? 'full' : 'half'
+    // A column count (3 to 12) is the width when there is one; `width` is what older callers send.
+    const cols = typeof it.cols === 'number' && Number.isInteger(it.cols) && it.cols >= MIN_COLS && it.cols <= GRID_COLS ? it.cols : undefined
+    const width: SnapshotWidth = cols !== undefined ? (cols >= GRID_COLS ? 'full' : 'half') : it.width === 'full' ? 'full' : 'half'
     if (it.kind === 'text') {
       const text = clean(it.text, 20_000)
       if (text.trim() === '') continue
-      items.push({ kind: 'text', style: it.style === 'heading' ? 'heading' : 'text', text, width })
+      items.push({ kind: 'text', style: it.style === 'heading' ? 'heading' : 'text', text, width, ...(cols !== undefined ? { cols } : {}) })
       continue
     }
     if (it.kind !== 'chart') continue
@@ -118,6 +127,7 @@ export function parseSnapshot(input: unknown): { snapshot: DashboardSnapshot; no
       kind: 'chart',
       title: clean(it.title, 500),
       width,
+      ...(cols !== undefined ? { cols } : {}),
       height: it.height === 'tall' ? 'tall' : 'normal',
       ...(px !== undefined ? { px } : {}),
       notes: noteList.filter((n) => n.text !== '' || n.marker),
@@ -148,9 +158,8 @@ h1,h2,h3,p{margin:0}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .dashboard{width:273mm;max-width:100%;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .filters{font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.item{position:relative;min-width:0}
-.item.w-full{grid-column:1/-1}
+.grid{display:grid;grid-template-columns:repeat(${GRID_COLS},minmax(0,1fr));gap:14px}
+.item{position:relative;min-width:0;grid-column:span var(--cols,${GRID_COLS / 2})}
 .card{background:#fcfcfb;border:1px solid #e1e0d9;border-radius:12px;padding:14px 16px 10px;display:flex;flex-direction:column;gap:10px}
 .card header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .card h3{flex:1;min-width:0;padding:3px 6px;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -163,7 +172,7 @@ h1,h2,h3,p{margin:0}
 .text{display:flex;flex-direction:column;gap:6px}
 .text h2{font-size:22px;font-weight:650;letter-spacing:-0.01em;line-height:1.45;overflow-wrap:anywhere}
 .text p{white-space:pre-wrap;line-height:1.5;min-height:3em;overflow-wrap:anywhere}
-@media screen and (max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media screen and (max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.item{grid-column:1/-1}}
 @media print{body{padding:0}.item{break-inside:avoid}}
 `.replace(/\n/g, '')
 
@@ -173,10 +182,13 @@ function noteHtml(n: SnapshotNote): string {
 
 function itemHtml(it: SnapshotItem): string {
   const w = `w-${it.width}`
+  // The column span is a whole number from MIN_COLS to GRID_COLS (parseSnapshot), so it is safe in a style attribute.
+  const cols = it.cols ?? (it.width === 'full' ? GRID_COLS : GRID_COLS / 2)
+  const span = ` style="--cols:${cols}"`
   if (it.kind === 'text') {
     return it.style === 'heading'
-      ? `<section class="item text heading ${w}"><h2>${escapeHtml(it.text)}</h2></section>`
-      : `<section class="item text ${w}"><p>${escapeHtml(it.text)}</p></section>`
+      ? `<section class="item text heading ${w}"${span}><h2>${escapeHtml(it.text)}</h2></section>`
+      : `<section class="item text ${w}"${span}><p>${escapeHtml(it.text)}</p></section>`
   }
   const body = it.image
     ? `<img src="${it.image}" alt="${escapeHtml(it.alt)}">`
@@ -185,7 +197,7 @@ function itemHtml(it: SnapshotItem): string {
       : ''
   // A dragged height is a fixed size, as on screen; `px` is a clamped whole number, so it is safe in a style attribute.
   const size = it.px !== undefined ? ` style="height:${it.px}px;min-height:${it.px}px;flex:none"` : ''
-  return `<section class="item card ${w} h-${it.height}"><header><h3 title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</h3></header>${it.notes.map(noteHtml).join('')}<div class="chart"${size}>${body}</div></section>`
+  return `<section class="item card ${w} h-${it.height}"${span}><header><h3 title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</h3></header>${it.notes.map(noteHtml).join('')}<div class="chart"${size}>${body}</div></section>`
 }
 
 /** The snapshot as one self-contained HTML page. `title` is the document title (the caller's, not the page's). */

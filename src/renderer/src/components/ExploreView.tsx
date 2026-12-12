@@ -11,9 +11,11 @@ import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { fitOverlays } from '../../../shared/overlays.ts'
 import { groupCharts } from '../lib/chartGroups'
-import { driversOpenByDefault, NARROW_WINDOW, PREF, readFlag, saveFlag } from '../lib/layoutPrefs'
+import { SHOW_FIELDS_EVENT, takeFieldListRequest } from '../lib/jump'
+import { COMPACT_WINDOW, driversOpenByDefault, fieldsHiddenByDefault, NARROW_WINDOW, PREF, readFlag, saveFlag } from '../lib/layoutPrefs'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartIcon } from './ChartIcon'
+import { Icon } from './Icon'
 import { hasOverlayControls, OverlayControls } from './OverlayControls'
 import { dictionariesFor, hasForecastRows, resultTableData, withForecastRows } from '../lib/resultTable'
 import { ChartView, type ChartHandle, type ChartPick } from './ChartView'
@@ -163,11 +165,31 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
     wide.addEventListener('change', follow)
     return () => wide.removeEventListener('change', follow)
   }, [])
-  const [fieldsHidden, setFieldsHidden] = useState(() => readFlag(PREF.fieldsHidden) ?? false)
+  // The field list starts folded away on a narrow window too, until the person has chosen either way.
+  const [fieldsHidden, setFieldsHidden] = useState(() => fieldsHiddenByDefault(window.innerWidth, readFlag(PREF.fieldsHidden)))
   const toggleFields = (hidden: boolean): void => {
     setFieldsHidden(hidden)
     saveFlag(PREF.fieldsHidden, hidden)
   }
+  useEffect(() => {
+    const roomy = window.matchMedia(`(min-width: ${COMPACT_WINDOW}px)`)
+    const follow = (): void => {
+      if (readFlag(PREF.fieldsHidden) === undefined) setFieldsHidden(!roomy.matches)
+    }
+    // Ctrl+J to a field unfolds the list for as long as this visit lasts (it is not a choice to keep it open).
+    const unfold = (): void => {
+      if (takeFieldListRequest()) setFieldsHidden(false)
+    }
+    unfold() // a jump from another tab asked for the list before this view was showing
+    roomy.addEventListener('change', follow)
+    window.addEventListener(SHOW_FIELDS_EVENT, unfold)
+    return () => {
+      roomy.removeEventListener('change', follow)
+      window.removeEventListener(SHOW_FIELDS_EVENT, unfold)
+    }
+  }, [])
+  // What the last keyboard "add to a shelf" did, for screen readers (the shelf changes somewhere else on the page).
+  const [added, setAdded] = useState({ text: '', n: 0 })
   const [calcEditor, setCalcEditor] = useState<{ field?: CalcField } | null>(null)
   // The field being dragged from the list, so the shelves that can take it light up.
   const [dragging, setDragging] = useState<string | null>(null)
@@ -278,6 +300,34 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   const yAllowed = (c: ColumnInfo): boolean => c.kind === 'numeric' || spec.agg === 'countd'
   const cAllowed = (c: ColumnInfo): boolean => c.kind !== 'numeric' || !!c.coded
 
+  /** Puts a field on the first shelf that takes it and has room (Enter on a field in the list): building a chart without dragging. */
+  const addToShelf = (name: string): void => {
+    const col = dataset.columns.find((c) => c.name === name)
+    const said = (text: string): void => setAdded((a) => ({ text, n: a.n + 1 }))
+    if (!col) return
+    if (def) {
+      for (const w of def.wells) {
+        const current = wellFields(spec, w.id)
+        if (current.length >= w.max || current.includes(name) || !wellColumns(w, dataset.columns).some((c) => c.name === name)) continue
+        setWell(w, w.max === 1 ? [name] : [...current, name])
+        return said(`${name} added to ${w.label}`)
+      }
+    } else if (labels) {
+      const shelves: { label: string; free: boolean; takes: boolean; put: () => void }[] = [
+        { label: labels.x, free: !spec.x, takes: xAllowed(col), put: () => update({ x: name }) },
+        ...(labels.y ? [{ label: labels.y, free: !spec.y, takes: yAllowed(col), put: () => setY(name) }] : []),
+        ...(labels.color ? [{ label: labels.color, free: !spec.color, takes: cAllowed(col), put: () => update({ color: name }) }] : []),
+        ...(labels.size ? [{ label: labels.size, free: !spec.size, takes: col.kind === 'numeric' && !col.coded, put: () => update({ size: name }) }] : [])
+      ]
+      const shelf = shelves.find((s) => s.free && s.takes)
+      if (shelf) {
+        shelf.put()
+        return said(`${name} added to ${shelf.label}`)
+      }
+    }
+    said(`No free shelf takes ${name}. Choose a shelf with Ctrl+J to replace its field.`)
+  }
+
   const editCalc = (name: string): void => setCalcEditor({ field: calcs.find((c) => c.name === name) })
   const saveCalc = async (field: CalcField): Promise<string | null> => {
     const old = calcEditor?.field
@@ -304,7 +354,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
       <aside className="fields" aria-label="Fields">
         {fieldsHidden ? (
           <button className="panel-toggle" aria-label="Show the field list" aria-expanded={false} title="Show the field list" onClick={() => toggleFields(false)}>
-            <PanelChevron direction="right" />
+            <Icon name="chevron-right" size={14} />
           </button>
         ) : (
           <>
@@ -313,13 +363,15 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
                 + New calculated field
               </button>
               <button className="panel-toggle" aria-label="Hide the field list" aria-expanded={true} title="Hide the field list" onClick={() => toggleFields(true)}>
-                <PanelChevron direction="left" />
+                <Icon name="chevron-left" size={14} />
               </button>
             </div>
-            <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} onDragging={setDragging} />
-            <FieldGroup title="Measures" columns={measures} onEdit={editCalc} onDragging={setDragging} />
-            {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} onDragging={setDragging} />}
-            <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
+            <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} onDragging={setDragging} onAdd={addToShelf} />
+            <FieldGroup title="Measures" columns={measures} onEdit={editCalc} onDragging={setDragging} onAdd={addToShelf} />
+            {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} onDragging={setDragging} onAdd={addToShelf} />}
+            <p className="muted small-text" id="field-hint">
+              Drag a field onto a shelf, or pick it from the shelf’s list. From the keyboard, press Enter on a field to put it on the first free shelf, or Ctrl+J to jump to a field or shelf.
+            </p>
           </>
         )}
       </aside>
@@ -501,6 +553,10 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
         </div>
         </div>
       </section>
+      <div className="sr-only" role="status" aria-live="polite">
+        {added.text}
+        {added.n % 2 === 1 ? '​' : ''}
+      </div>
 
       {drivers && (
         <DriversPanel
@@ -514,25 +570,27 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   )
 }
 
-function PanelChevron({ direction }: { direction: 'left' | 'right' }): React.JSX.Element {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-      <path d={direction === 'left' ? 'M8.5 3 4.5 7l4 4' : 'M5.5 3l4 4-4 4'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function FieldGroup({ title, columns, onEdit, onDragging }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void; onDragging: (name: string | null) => void }): React.JSX.Element {
+function FieldGroup({ title, columns, onEdit, onDragging, onAdd }: { title: string; columns: ColumnInfo[]; onEdit: (name: string) => void; onDragging: (name: string | null) => void; onAdd: (name: string) => void }): React.JSX.Element {
   const headingId = useId()
   return (
     <div className="field-group">
       <h3 id={headingId}>{title}</h3>
       {columns.length === 0 && <div className="muted small-text">None</div>}
-      <div role="list" aria-labelledby={headingId}>
-        {columns.map((c) => (
+      {/* One Tab stop per group: arrow keys move between its fields, Enter puts the field on the first free shelf. */}
+      <div role="list" aria-labelledby={headingId} onKeyDown={(e) => rovingKeyDown(e, '[data-field]')}>
+        {columns.map((c, i) => (
           <div
             key={c.name}
             role="listitem"
+            data-field={c.name}
+            tabIndex={i === 0 ? 0 : -1}
+            aria-describedby="field-hint"
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                e.preventDefault()
+                onAdd(c.name)
+              }
+            }}
             className={`field-item ${c.kind}`}
             draggable
             onDragStart={(e) => {
@@ -549,7 +607,7 @@ function FieldGroup({ title, columns, onEdit, onDragging }: { title: string; col
             <span className="name">{c.name}</span>
             {c.calculated && (
               <button className="calc-edit" aria-label={`Edit calculated field ${c.name}`} title="Edit calculated field" onClick={() => onEdit(c.name)}>
-                ƒx
+                <Icon name="fx" size={14} />
               </button>
             )}
           </div>
@@ -618,11 +676,11 @@ function MultiShelf({ well, value, columns, dragging, onChange }: { well: WellDe
             <span className="name">{f}</span>
             {i > 0 && (
               <button type="button" data-control="earlier" aria-label={`Move ${f} earlier`} title="Move earlier" onClick={() => earlier(i)}>
-                ‹
+                <Icon name="chevron-left" size={12} />
               </button>
             )}
             <button type="button" data-control="remove" aria-label={`Remove ${f}`} title="Remove" onClick={() => remove(f)}>
-              ×
+              <Icon name="close" size={12} />
             </button>
           </span>
         ))}

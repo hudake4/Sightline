@@ -30,6 +30,15 @@ describe('shortcutOf', () => {
     expect(shortcutOf(key('/'))).toEqual({ kind: 'help' })
   })
 
+  it('opens the command palette on Ctrl+K and the field jump on Ctrl+J, not with Shift', () => {
+    expect(shortcutOf(key('k'))).toEqual({ kind: 'palette' })
+    expect(shortcutOf(key('K', { metaKey: true, ctrlKey: false }))).toEqual({ kind: 'palette' })
+    expect(shortcutOf(key('j'))).toEqual({ kind: 'jump' })
+    expect(shortcutOf(key('k', { shiftKey: true }))).toBeNull()
+    expect(shortcutOf(key('j', { altKey: true }))).toBeNull()
+    expect(shortcutOf(key('л', { code: 'KeyK' }))).toEqual({ kind: 'palette' })
+  })
+
   it('ignores keys typed without Ctrl or Cmd, and anything with Alt (AltGr on some layouts)', () => {
     expect(shortcutOf(key('1', { ctrlKey: false }))).toBeNull()
     expect(shortcutOf(key('1', { altKey: true }))).toBeNull()
@@ -50,5 +59,11 @@ describe('shortcutGroups', () => {
   it('names the range of tab shortcuts from the number of tabs', () => {
     const go = shortcutGroups(6)[0].items[0]
     expect(go.keys).toBe('Ctrl+1 … Ctrl+6')
+  })
+
+  it('lists the palette and the jump shortcuts, so the dialog documents every key the window handles', () => {
+    const keys = shortcutGroups(6).flatMap((g) => g.items.map((i) => i.keys))
+    expect(keys).toContain('Ctrl+K')
+    expect(keys).toContain('Ctrl+J')
   })
 })

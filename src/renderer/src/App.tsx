@@ -6,6 +6,8 @@ import { isUrlRef } from '../../shared/importUrl'
 import { dbOriginOf } from '../../shared/database'
 import { isFileSource, isUrlSource, sheetChoiceOf, type OpenedWorkspace, type Workspace } from '../../shared/workspace'
 import { ChartColorsDialog } from './components/Appearance'
+import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
+import { Icon } from './components/Icon'
 import { AddDataButton, SettingsMenu } from './components/SidebarMenus'
 import { DashboardView } from './components/DashboardView'
 import { DataView } from './components/DataView'
@@ -28,7 +30,8 @@ import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { withBusyNotice } from './lib/importGuard'
 import { saveSharedFilters } from './lib/sharedFilterStorage'
-import { readFlag, saveFlag, PREF } from './lib/layoutPrefs'
+import { focusField, focusShelf, requestFieldList, shelfTargets, whenReady, type ShelfTarget } from './lib/jump'
+import { railedByDefault, readFlag, saveFlag, PREF, TINY_WINDOW } from './lib/layoutPrefs'
 import { sharedKey } from './lib/sharedFilters'
 import { shortcutOf, type ShortcutAction } from './lib/shortcuts'
 import { withNote } from './lib/toasts'
@@ -112,12 +115,22 @@ export function App(): React.JSX.Element {
   const [openingDb, setOpeningDb] = useState<{ prefill?: DbPrefill } | null>(null)
   const [coloring, setColoring] = useState(false)
   const [showingShortcuts, setShowingShortcuts] = useState(false)
-  // The sidebar can fold to an icon rail; the choice is remembered between runs.
-  const [railed, setRailed] = useState(() => readFlag(PREF.sidebarRail) ?? false)
+  // The command palette (Ctrl+K) or the jump to a field or shelf (Ctrl+J). `shelves` are read from the Explore page when the jump opens.
+  const [palette, setPalette] = useState<{ mode: 'commands' } | { mode: 'jump'; shelves: ShelfTarget[] } | null>(null)
+  // The sidebar can fold to an icon rail; the choice is remembered between runs. Until it is made, a very narrow window starts folded.
+  const [railed, setRailed] = useState(() => railedByDefault(window.innerWidth, readFlag(PREF.sidebarRail)))
   const toggleRail = (): void => {
     setRailed(!railed)
     saveFlag(PREF.sidebarRail, !railed)
   }
+  useEffect(() => {
+    const wide = window.matchMedia(`(min-width: ${TINY_WINDOW}px)`)
+    const follow = (): void => {
+      if (readFlag(PREF.sidebarRail) === undefined) setRailed(!wide.matches)
+    }
+    wide.addEventListener('change', follow)
+    return () => wide.removeEventListener('change', follow)
+  }, [])
   /** Adds a short-lived note (a toast) without replacing the ones already showing. */
   const notify = useCallback((text: string): void => setNotes((n) => withNote(n, text)), [])
   // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
@@ -129,8 +142,13 @@ export function App(): React.JSX.Element {
   useThemeSync()
 
   const active = datasets.find((d) => d.id === activeId) ?? null
+  /** Datasets the workspace remembers but could not load, and the user has not dismissed. */
+  const missingCount = unresolved.filter((u) => !u.skipped).length
   // The tab bar is one Tab stop: the current tab, or the first usable one while the current tab is unavailable (no data yet).
   const tabStop = TABS.find((t) => t.id === tab && (active || t.id === 'dashboard'))?.id ?? (active ? TABS[0] : TABS[TABS.length - 1]).id
+  // The tab that is really showing. With no data the app sits on Explore (where it starts), but that tab is locked: nothing is
+  // selected then, and the page is the welcome screen.
+  const shownTab: Tab | null = active || tab === 'dashboard' ? tab : null
 
   useEffect(() => saveSharedFilters(sharedFilters), [sharedFilters])
 
@@ -372,15 +390,66 @@ export function App(): React.JSX.Element {
     setAnnounced((a) => ({ text: `${kind === 'undo' ? 'Undid' : 'Redid'} ${label}`, n: a.n + 1 }))
   }
 
-  /** Ctrl+1 … picks a tab, Ctrl+O opens data, Ctrl+/ lists the shortcuts (lib/shortcuts.ts). A tab that needs data is skipped without any. */
+  /** Opens the jump list (Ctrl+J): the fields of the open dataset and, when the Explore tab is showing, its shelves. */
+  const openJump = (): void => setPalette({ mode: 'jump', shelves: tab === 'explore' ? shelfTargets(document) : [] })
+
+  /** Takes keyboard focus to a field in the Explore field list (unfolding the list, and switching to the tab, first). */
+  const jumpToField = (name: string): void => {
+    requestFieldList()
+    setTab('explore')
+    whenReady(() => focusField(document, name))
+  }
+
+  /** Ctrl+1 … picks a tab, Ctrl+O opens data, Ctrl+K and Ctrl+J open the palette, Ctrl+/ lists the shortcuts (lib/shortcuts.ts). A tab that needs data is skipped without any. */
   const runShortcut = (a: ShortcutAction): void => {
     if (a.kind === 'help') setShowingShortcuts(true)
     else if (a.kind === 'open-data') void openDialog()
+    else if (a.kind === 'palette') setPalette({ mode: 'commands' })
+    else if (a.kind === 'jump') openJump()
     else {
       const target = TABS[a.index]
       if (target && (live.current.datasets.length > 0 || target.id === 'dashboard')) setTab(target.id)
     }
   }
+
+  /** What Ctrl+K lists. Commands that cannot work right now (no data, nothing to undo) are left out, not greyed out. */
+  const paletteCommands = (): PaletteCommand[] => {
+    const hasData = datasets.length > 0
+    const list: PaletteCommand[] = []
+    TABS.forEach((t, i) => {
+      if (hasData || t.id === 'dashboard') list.push({ id: `tab-${t.id}`, group: 'Go to', title: t.label, keys: `Ctrl+${i + 1}`, run: () => setTab(t.id) })
+    })
+    for (const d of datasets) {
+      if (d.id !== activeId) list.push({ id: `dataset-${d.id}`, group: 'Dataset', title: d.name, keywords: 'switch open dataset', run: () => setActiveId(d.id) })
+    }
+    if (hasData) list.push({ id: 'jump', group: 'Go to', title: 'A field or shelf…', keywords: 'jump find column explore', keys: 'Ctrl+J', run: openJump })
+    list.push(
+      { id: 'open-data', title: 'Open data files…', keywords: 'import csv excel parquet json add', keys: 'Ctrl+O', run: () => void openDialog() },
+      { id: 'open-url', title: 'Open data from a web address…', keywords: 'import url download', run: () => setOpeningUrl(true) },
+      { id: 'open-db', title: 'Open a database table…', keywords: 'import sqlite postgres connection', run: () => setOpeningDb({}) },
+      { id: 'open-workspace', title: 'Open a workspace…', keys: 'Ctrl+Shift+O', run: () => void openWorkspace() },
+      { id: 'save-workspace', title: 'Save the workspace', keys: 'Ctrl+S', run: () => void saveWorkspace(false) },
+      { id: 'save-workspace-as', title: 'Save the workspace as…', keys: 'Ctrl+Shift+S', run: () => void saveWorkspace(true) }
+    )
+    if (doc.canUndo) list.push({ id: 'undo', title: doc.undoLabel ? `Undo ${doc.undoLabel}` : 'Undo', keys: 'Ctrl+Z', run: () => stepHistory('undo') })
+    if (doc.canRedo) list.push({ id: 'redo', title: doc.redoLabel ? `Redo ${doc.redoLabel}` : 'Redo', keys: 'Ctrl+Shift+Z', run: () => stepHistory('redo') })
+    if (datasets.length >= 2) list.push({ id: 'join', title: 'Join datasets…', keywords: 'merge combine', run: () => setJoining(true) })
+    if (active && canRefresh(active)) list.push({ id: 'refresh', title: `Refresh ${active.name}`, keywords: 'reload update disk', run: () => void refresh(active.id) })
+    list.push(
+      { id: 'sidebar', title: railed ? 'Expand the sidebar' : 'Collapse the sidebar', keywords: 'rail panel', run: toggleRail },
+      { id: 'colors', title: 'Chart colors…', keywords: 'palette theme appearance settings', run: () => setColoring(true) },
+      { id: 'shortcuts', title: 'Keyboard shortcuts', keywords: 'keys help', keys: 'Ctrl+/', run: () => setShowingShortcuts(true) }
+    )
+    return list
+  }
+
+  /** What Ctrl+J lists: the fields of the open dataset, then the shelves of the chart builder when it is showing. */
+  const jumpCommands = (shelves: ShelfTarget[]): PaletteCommand[] => [
+    ...(active?.columns ?? [])
+      .filter((c) => !c.coded)
+      .map((c): PaletteCommand => ({ id: `field-${c.name}`, group: 'Field', title: c.name, keywords: `${c.kind} ${c.type}`, run: () => jumpToField(c.name) })),
+    ...shelves.map((s): PaletteCommand => ({ id: `shelf-${s.index}`, group: 'Shelf', title: s.label, run: () => whenReady(() => focusShelf(document, s.index)) }))
+  ]
 
   const actions = useRef({ save: saveWorkspace, open: openWorkspace, history: stepHistory, shortcut: runShortcut })
   actions.current = { save: saveWorkspace, open: openWorkspace, history: stepHistory, shortcut: runShortcut }
@@ -677,13 +746,24 @@ export function App(): React.JSX.Element {
         <aside className="sidebar rail no-print" aria-label="Sidebar (collapsed)">
           <button className="rail-btn" aria-label="Expand the sidebar" title="Expand the sidebar" aria-expanded={false} onClick={toggleRail}>
             <BrandMark />
-            {unresolved.some((u) => !u.skipped) && <span className="rail-dot" aria-hidden />}
           </button>
           <button className="rail-btn primary" aria-label="Open data" title="Open data (Ctrl+O)" disabled={busy} onClick={() => void openDialog()}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-              <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            </svg>
+            <Icon name="plus" />
           </button>
+          {missingCount > 0 && (
+            // The missing files are listed (with Locate, Retry, Skip) in the full sidebar: this button opens it.
+            <button
+              className="rail-btn warn"
+              aria-label={`${missingCount} dataset${missingCount === 1 ? '' : 's'} missing. Expand the sidebar to fix ${missingCount === 1 ? 'it' : 'them'}`}
+              title={`${missingCount} missing: expand the sidebar to locate ${missingCount === 1 ? 'it' : 'them'}`}
+              onClick={toggleRail}
+            >
+              <span aria-hidden className="rail-count">
+                {missingCount}
+              </span>
+              <span className="rail-dot" aria-hidden />
+            </button>
+          )}
           <ul className="rail-list" aria-label="Datasets">
             {datasets.map((d) => (
               <li key={d.id}>
@@ -699,6 +779,15 @@ export function App(): React.JSX.Element {
               </li>
             ))}
           </ul>
+          <div className="rail-foot">
+            <button className="rail-btn" aria-label="Join datasets" title="Join datasets…" disabled={datasets.length < 2} onClick={() => setJoining(true)}>
+              <Icon name="join" />
+            </button>
+            <button className="rail-btn" aria-label={dirty ? 'Save the workspace (unsaved changes)' : 'Save the workspace'} title={`Save the workspace${wsName ? ` (${wsName})` : ''} · Ctrl+S`} onClick={() => void saveWorkspace(false)}>
+              <Icon name="save" />
+              {dirty && <span className="rail-dot accent" aria-hidden />}
+            </button>
+          </div>
         </aside>
       )}
       <aside className="sidebar no-print" hidden={railed}>
@@ -706,9 +795,7 @@ export function App(): React.JSX.Element {
           <BrandMark />
           Sightline
           <button className="rail-toggle" aria-label="Collapse the sidebar" title="Collapse the sidebar" aria-expanded={true} onClick={toggleRail}>
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-              <path d="M8.5 3 4.5 7l4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <Icon name="chevron-left" size={14} />
           </button>
         </div>
         <AddDataButton busy={busy} onOpenFiles={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />
@@ -733,11 +820,11 @@ export function App(): React.JSX.Element {
                   aria-disabled={busy}
                   onClick={() => void refresh(d.id)}
                 >
-                  <span aria-hidden>{refreshed === d.id ? '✓' : '↻'}</span>
+                  <Icon name={refreshed === d.id ? 'check' : 'refresh'} size={14} />
                 </button>
               )}
               <button className="ds-close" aria-label={`Close ${d.name}`} disabled={refreshing === d.id} onClick={() => void close(d.id)}>
-                ×
+                <Icon name="close" size={14} />
               </button>
             </li>
           ))}
@@ -762,10 +849,7 @@ export function App(): React.JSX.Element {
         <div className="side-foot">
           <SettingsMenu onChartColors={() => setColoring(true)} />
           <button className="btn ghost small" title="Keyboard shortcuts (Ctrl+/)" aria-label="Keyboard shortcuts" onClick={() => setShowingShortcuts(true)}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
-              <path d="M4 6.5h.01M6.7 6.5h.01M9.4 6.5h.01M12 6.5h.01M4.5 9.5h7" />
-            </svg>
+            <Icon name="keyboard" />
           </button>
           <span className="muted small-text">v{__APP_VERSION__}</span>
         </div>
@@ -787,13 +871,13 @@ export function App(): React.JSX.Element {
                   <button
                     id={`tab-${t.id}`}
                     role="tab"
-                    aria-selected={tab === t.id}
+                    aria-selected={shownTab === t.id}
                     aria-controls="tabpanel"
                     aria-disabled={locked || undefined}
                     aria-describedby={locked ? 'tab-needs-data' : undefined}
                     title={locked ? NEEDS_DATA : `${t.label} (Ctrl+${TABS.indexOf(t) + 1})`}
                     tabIndex={t.id === tabStop ? 0 : -1}
-                    className={[tab === t.id ? 'active' : '', t.id === 'dashboard' ? 'tab-dest' : ''].filter(Boolean).join(' ')}
+                    className={[shownTab === t.id ? 'active' : '', t.id === 'dashboard' ? 'tab-dest' : ''].filter(Boolean).join(' ')}
                     onClick={() => !locked && setTab(t.id)}
                   >
                     {t.label}
@@ -837,7 +921,7 @@ export function App(): React.JSX.Element {
         )}
 
 
-        <div className="content" id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <div className="content" id="tabpanel" role="tabpanel" aria-labelledby={shownTab ? `tab-${shownTab}` : undefined} aria-label={shownTab ? undefined : 'Welcome'}>
           <ErrorBoundary title="This tab couldn’t be shown" resetKey={[tab, activeId]}>
             {tab === 'dashboard' ? (
               <DashboardView
@@ -941,6 +1025,16 @@ export function App(): React.JSX.Element {
 
       {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
       {showingShortcuts && <ShortcutsDialog tabCount={TABS.length} onClose={() => setShowingShortcuts(false)} />}
+      {palette?.mode === 'commands' && <CommandPalette label="Command palette" placeholder="Type a command, a tab or a dataset" commands={paletteCommands()} onClose={() => setPalette(null)} />}
+      {palette?.mode === 'jump' && (
+        <CommandPalette
+          label="Jump to a field or shelf"
+          placeholder="Type a field or shelf name"
+          commands={jumpCommands(palette.shelves)}
+          empty="Open data first: there are no fields to jump to yet."
+          onClose={() => setPalette(null)}
+        />
+      )}
 
       {/* Short-lived notes (refresh summaries, "Saved", import warnings) time out; errors above stay until dismissed. */}
       <Toasts notes={notes} onDismiss={(text) => setNotes((n) => n.filter((x) => x !== text))} />
