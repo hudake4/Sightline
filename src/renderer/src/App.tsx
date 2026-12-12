@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CalcField, CalcResult, ChartSpec, DatasetInfo, Insight, JoinDef, OpenResult, SheetChoice, WorkbookInfo } from '../../shared/types'
 import type { CleaningStep, StepStatus } from '../../shared/cleaning'
 import { canRefresh, cleaningIssues, filtersWithout, fitSpecToColumns, staleJoins, summarizeRefresh, type ChartUse } from '../../shared/refresh'
@@ -20,13 +20,18 @@ import { JoinDialog } from './components/JoinDialog'
 import { ProfileView } from './components/ProfileView'
 import { SheetPicker } from './components/SheetPicker'
 import { INITIAL_SQL, SqlView, type SqlState } from './components/SqlView'
+import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { Toasts } from './components/Toasts'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { MissingFiles, WorkspaceBar } from './components/WorkspacePanel'
 import { pruneSpec } from './lib/calcFields'
 import { isTextBlock } from './lib/dashLayout'
 import { withBusyNotice } from './lib/importGuard'
 import { saveSharedFilters } from './lib/sharedFilterStorage'
+import { readFlag, saveFlag, PREF } from './lib/layoutPrefs'
 import { sharedKey } from './lib/sharedFilters'
+import { shortcutOf, type ShortcutAction } from './lib/shortcuts'
+import { withNote } from './lib/toasts'
 import { defaultSpec, pinMatches, type Tab } from './lib/state'
 import { useThemeSync } from './lib/theme'
 import { decideUndoKey, hasOpenDialog, undoKeyOf } from './lib/undoKeys'
@@ -36,6 +41,7 @@ import './components/history.css'
 import './components/refresh.css'
 import { adopt, clearLegacyPins, findWaiting, fromOpened, loadLegacyPins, mergeLegacyPins, pendingNote, refOf, samePath, snapshot, toWorkspace, type Unresolved } from './lib/workspaceState'
 
+/** The Dashboard is last and set apart: it works without a dataset and collects what the other tabs make. */
 const TABS: { id: Tab; label: string }[] = [
   { id: 'data', label: 'Data' },
   { id: 'profile', label: 'Profile' },
@@ -44,6 +50,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'sql', label: 'SQL' },
   { id: 'dashboard', label: 'Dashboard' }
 ]
+const NEEDS_DATA = 'Open data first'
 
 // StrictMode runs effects twice in dev; launch files must only open once.
 let launched = false
@@ -104,6 +111,15 @@ export function App(): React.JSX.Element {
   // The Open database dialog (#64): `{}` for a new connection, or the details a workspace remembered (never a password).
   const [openingDb, setOpeningDb] = useState<{ prefill?: DbPrefill } | null>(null)
   const [coloring, setColoring] = useState(false)
+  const [showingShortcuts, setShowingShortcuts] = useState(false)
+  // The sidebar can fold to an icon rail; the choice is remembered between runs.
+  const [railed, setRailed] = useState(() => readFlag(PREF.sidebarRail) ?? false)
+  const toggleRail = (): void => {
+    setRailed(!railed)
+    saveFlag(PREF.sidebarRail, !railed)
+  }
+  /** Adds a short-lived note (a toast) without replacing the ones already showing. */
+  const notify = useCallback((text: string): void => setNotes((n) => withNote(n, text)), [])
   // Refresh from disk (#50): which dataset is reloading, which one just finished, how often each was refreshed (the Data /
   // Profile / Insights views remount on a new count), and the columns the Explore chart lost, shown until it is edited.
   const [refreshing, setRefreshing] = useState<string | null>(null)
@@ -295,6 +311,7 @@ export function App(): React.JSX.Element {
     setWsFile(res.file)
     setSaved(snapshot(ws))
     setErrors([])
+    notify(`Saved ${res.file.split(/[\\/]/).pop() ?? res.file}`)
   }
 
   /** Load a file that a missing dataset in the workspace should be reconnected to. */
@@ -355,8 +372,18 @@ export function App(): React.JSX.Element {
     setAnnounced((a) => ({ text: `${kind === 'undo' ? 'Undid' : 'Redid'} ${label}`, n: a.n + 1 }))
   }
 
-  const actions = useRef({ save: saveWorkspace, open: openWorkspace, history: stepHistory })
-  actions.current = { save: saveWorkspace, open: openWorkspace, history: stepHistory }
+  /** Ctrl+1 … picks a tab, Ctrl+O opens data, Ctrl+/ lists the shortcuts (lib/shortcuts.ts). A tab that needs data is skipped without any. */
+  const runShortcut = (a: ShortcutAction): void => {
+    if (a.kind === 'help') setShowingShortcuts(true)
+    else if (a.kind === 'open-data') void openDialog()
+    else {
+      const target = TABS[a.index]
+      if (target && (live.current.datasets.length > 0 || target.id === 'dashboard')) setTab(target.id)
+    }
+  }
+
+  const actions = useRef({ save: saveWorkspace, open: openWorkspace, history: stepHistory, shortcut: runShortcut })
+  actions.current = { save: saveWorkspace, open: openWorkspace, history: stepHistory, shortcut: runShortcut }
   useEffect(() => {
     if (launched) return
     launched = true
@@ -416,6 +443,13 @@ export function App(): React.JSX.Element {
         return
       }
       if (!(e.ctrlKey || e.metaKey)) return
+      // The window-wide shortcuts stay out while a dialog or popover is open, like undo does.
+      const shortcut = shortcutOf(e)
+      if (shortcut && !hasOpenDialog(document)) {
+        e.preventDefault()
+        actions.current.shortcut(shortcut)
+        return
+      }
       const key = e.key.toLowerCase()
       if (key === 's') {
         e.preventDefault()
@@ -622,7 +656,7 @@ export function App(): React.JSX.Element {
 
   return (
     <div
-      className="app"
+      className={railed ? 'app railed' : 'app'}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -639,13 +673,43 @@ export function App(): React.JSX.Element {
         openDropped([...e.dataTransfer.files].map((f) => window.sightline.pathForFile(f)).filter(Boolean))
       }}
     >
-      <aside className="sidebar no-print">
+      {railed && (
+        <aside className="sidebar rail no-print" aria-label="Sidebar (collapsed)">
+          <button className="rail-btn" aria-label="Expand the sidebar" title="Expand the sidebar" aria-expanded={false} onClick={toggleRail}>
+            <BrandMark />
+            {unresolved.some((u) => !u.skipped) && <span className="rail-dot" aria-hidden />}
+          </button>
+          <button className="rail-btn primary" aria-label="Open data" title="Open data (Ctrl+O)" disabled={busy} onClick={() => void openDialog()}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+              <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          </button>
+          <ul className="rail-list" aria-label="Datasets">
+            {datasets.map((d) => (
+              <li key={d.id}>
+                <button
+                  className={`rail-btn${d.id === activeId ? ' active' : ''}`}
+                  aria-current={d.id === activeId ? 'true' : undefined}
+                  aria-label={d.name}
+                  title={`${d.name} · ${d.rowCount.toLocaleString()} rows`}
+                  onClick={() => setActiveId(d.id)}
+                >
+                  <span aria-hidden>{(d.name.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase()}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )}
+      <aside className="sidebar no-print" hidden={railed}>
         <div className="brand">
-          <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
-            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
-            <circle cx="12" cy="12" r="3.5" fill="currentColor" />
-          </svg>
+          <BrandMark />
           Sightline
+          <button className="rail-toggle" aria-label="Collapse the sidebar" title="Collapse the sidebar" aria-expanded={true} onClick={toggleRail}>
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+              <path d="M8.5 3 4.5 7l4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
         </div>
         <AddDataButton busy={busy} onOpenFiles={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />
         <ImportProgress state={imports} />
@@ -697,6 +761,12 @@ export function App(): React.JSX.Element {
         />
         <div className="side-foot">
           <SettingsMenu onChartColors={() => setColoring(true)} />
+          <button className="btn ghost small" title="Keyboard shortcuts (Ctrl+/)" aria-label="Keyboard shortcuts" onClick={() => setShowingShortcuts(true)}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
+              <path d="M4 6.5h.01M6.7 6.5h.01M9.4 6.5h.01M12 6.5h.01M4.5 9.5h7" />
+            </svg>
+          </button>
           <span className="muted small-text">v{__APP_VERSION__}</span>
         </div>
       </aside>
@@ -704,25 +774,37 @@ export function App(): React.JSX.Element {
       <main>
         <div className="topbar no-print">
           <nav className="tabs" role="tablist" aria-label="Views" onKeyDown={(e) => rovingKeyDown(e, '[role=tab]', true)}>
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                id={`tab-${t.id}`}
-                role="tab"
-                aria-selected={tab === t.id}
-                aria-controls="tabpanel"
-                tabIndex={t.id === tabStop ? 0 : -1}
-                className={tab === t.id ? 'active' : ''}
-                onClick={() => setTab(t.id)}
-                disabled={!active && t.id !== 'dashboard'}
-              >
-                {t.label}
-                {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
-              </button>
-            ))}
-            {active && (
-              <span className="tab-title" aria-hidden>
-                {active.name}
+            {TABS.map((t) => {
+              // A tab that needs a dataset stays reachable (aria-disabled, not disabled) so that its reason is read out and shown on hover.
+              const locked = !active && t.id !== 'dashboard'
+              return (
+                <Fragment key={t.id}>
+                  {t.id === 'dashboard' && active && (
+                    <span className="tab-title" aria-hidden>
+                      {active.name}
+                    </span>
+                  )}
+                  <button
+                    id={`tab-${t.id}`}
+                    role="tab"
+                    aria-selected={tab === t.id}
+                    aria-controls="tabpanel"
+                    aria-disabled={locked || undefined}
+                    aria-describedby={locked ? 'tab-needs-data' : undefined}
+                    title={locked ? NEEDS_DATA : `${t.label} (Ctrl+${TABS.indexOf(t) + 1})`}
+                    tabIndex={t.id === tabStop ? 0 : -1}
+                    className={[tab === t.id ? 'active' : '', t.id === 'dashboard' ? 'tab-dest' : ''].filter(Boolean).join(' ')}
+                    onClick={() => !locked && setTab(t.id)}
+                  >
+                    {t.label}
+                    {t.id === 'dashboard' && pins.length > 0 && <span className="badge">{pins.filter((p) => !isTextBlock(p)).length}</span>}
+                  </button>
+                </Fragment>
+              )
+            })}
+            {!active && (
+              <span id="tab-needs-data" className="sr-only">
+                {NEEDS_DATA}
               </span>
             )}
           </nav>
@@ -754,16 +836,6 @@ export function App(): React.JSX.Element {
           </div>
         )}
 
-        {notes.length > 0 && (
-          <div className="notice warn" role="status">
-            {notes.map((n) => (
-              <div key={n}>{n}</div>
-            ))}
-            <button className="link" onClick={() => setNotes([])}>
-              Dismiss
-            </button>
-          </div>
-        )}
 
         <div className="content" id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           <ErrorBoundary title="This tab couldn’t be shown" resetKey={[tab, activeId]}>
@@ -776,6 +848,7 @@ export function App(): React.JSX.Element {
                 onSharedFilters={editFilters}
                 onOpenFiles={() => void openDialog()}
                 onRecreateJoin={(def) => void recreateJoin(def)}
+                onExplore={active ? () => setTab('explore') : undefined}
               />
             ) : !active ? (
               <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />
@@ -817,6 +890,7 @@ export function App(): React.JSX.Element {
                 status={cleaningStatus[active.id] ?? NO_STATUS}
                 busy={busy}
                 onOpen={openInsight}
+                onExplore={() => setTab('explore')}
                 onCleaning={(steps) => applyCleaning(active.id, steps)}
               />
             )}
@@ -866,6 +940,10 @@ export function App(): React.JSX.Element {
       )}
 
       {coloring && <ChartColorsDialog onClose={() => setColoring(false)} />}
+      {showingShortcuts && <ShortcutsDialog tabCount={TABS.length} onClose={() => setShowingShortcuts(false)} />}
+
+      {/* Short-lived notes (refresh summaries, "Saved", import warnings) time out; errors above stay until dismissed. */}
+      <Toasts notes={notes} onDismiss={(text) => setNotes((n) => n.filter((x) => x !== text))} />
 
       {dragging && (
         <div className="drop-overlay">
@@ -873,6 +951,15 @@ export function App(): React.JSX.Element {
         </div>
       )}
     </div>
+  )
+}
+
+function BrandMark(): React.JSX.Element {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="12" cy="12" r="3.5" fill="currentColor" />
+    </svg>
   )
 }
 

@@ -12,6 +12,7 @@ import { chartTitle, density, full } from '../lib/format'
 import { dictionariesFor, resultTableData, type Dictionaries } from '../lib/resultTable'
 import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
 import { isSuperseded, useQueryChannel } from '../lib/queryChannel'
+import { ChartSkeleton } from './Skeleton'
 
 export type { ChartPick }
 
@@ -80,12 +81,14 @@ interface Props {
   title?: string
   /** A height in px the user has dragged the chart to; without it the chart takes the height its container gives (see styles.css). */
   height?: number
+  /** Offered in the "no rows match" message when the chart has filters: removes them all. */
+  onClearFilters?: () => void
 }
 
 /** How far the width has to change before the chart is redrawn: labels are laid out for the width they have. */
 const REDRAW_WIDTH_STEP = 12
 
-export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title, height }: Props): React.JSX.Element {
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title, height, onClearFilters }: Props): React.JSX.Element {
   const dark = useDark() && !paper
   const appearance = useAppearance()
   const colors = useMemo(() => resolveColors(appearance, dark ? 'dark' : 'light'), [appearance, dark])
@@ -282,7 +285,21 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
           {error}
         </div>
       )}
-      {empty && <div className="chart-msg">No rows match the current filters.</div>}
+      {empty && (
+        <div className="chart-msg">
+          <div className="chart-empty">
+            <strong>No rows match the current filters.</strong>
+            <span className="muted small-text">{spec.filters.length > 0 ? 'Remove a filter, or clear them all, to see the data again.' : 'The chart has no data to draw.'}</span>
+            {onClearFilters && spec.filters.length > 0 && (
+              <button className="btn small" onClick={onClearFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {/* First load of this chart: a skeleton keeps the card's size. A redraw of a chart that is already shown keeps it on screen and shows the spinner. */}
+      {loading && !shown && <ChartSkeleton />}
       {loading && <div className="chart-loading" role="status" aria-label="Loading" />}
     </div>
   )

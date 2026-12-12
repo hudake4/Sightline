@@ -46,6 +46,8 @@ interface Props {
   onSharedFilters: (filters: SharedFilters) => void
   onOpenFiles: () => void
   onRecreateJoin: (def: JoinDef) => void
+  /** Offered in the empty dashboard when a dataset is open: switches to Explore, where charts are built and pinned. */
+  onExplore?: () => void
 }
 
 type Drop = { id: string; place: 'before' | 'after' } | null
@@ -54,7 +56,7 @@ const WIDTH_LABEL: Record<CardWidth, string> = { half: 'Half', full: 'Full' }
 const HEIGHT_LABEL: Record<CardHeight, string> = { normal: 'Normal', tall: 'Tall' }
 const DRAG_TYPE = 'application/x-sightline-card'
 
-export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles, onRecreateJoin }: Props): React.JSX.Element {
+export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles, onRecreateJoin, onExplore }: Props): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [cross, setCross] = useState(false)
   const [announce, setAnnounce] = useState('')
@@ -407,6 +409,18 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
       <div className="empty-state inline">
         <h2>Your dashboard is empty</h2>
         <p>Build a chart in Explore and choose “Pin to dashboard” to collect it here. Pinned charts are saved with your workspace.</p>
+        {onExplore ? (
+          <button className="btn primary" onClick={onExplore}>
+            Build a chart in Explore
+          </button>
+        ) : (
+          <>
+            <p className="muted small-text">Open a dataset first, then build a chart to pin.</p>
+            <button className="btn primary" onClick={onOpenFiles}>
+              Open data…
+            </button>
+          </>
+        )}
       </div>
     )
   }

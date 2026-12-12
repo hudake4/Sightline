@@ -1,0 +1,15 @@
+/* Skeletons: grey placeholders with a slow shimmer, shown while data loads so the layout does not jump. */
+.skel { display: block; background: linear-gradient(90deg, var(--line) 0%, color-mix(in srgb, var(--line) 55%, var(--surface)) 50%, var(--line) 100%); background-size: 200% 100%; border-radius: var(--r-sm); animation: skel-shimmer 1.4s ease-in-out infinite; }
+@keyframes skel-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+.chart-skeleton { position: absolute; inset: 0; padding: var(--sp-4) var(--sp-4) var(--sp-5); display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; }
+.skel-plot { flex: 1; display: flex; align-items: flex-end; gap: var(--sp-3); border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis); padding: 0 var(--sp-3); }
+.skel-bar { flex: 1; border-radius: var(--r-sm) var(--r-sm) 0 0; }
+
+.skel-row td { padding-top: 9px; padding-bottom: 9px; }
+.skel-cell { height: 12px; }
+.skel-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.skel-line { height: 12px; }
+.chart-empty { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.chart-empty strong { color: var(--ink); }

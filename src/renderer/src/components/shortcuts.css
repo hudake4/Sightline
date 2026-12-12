@@ -1,0 +1,6 @@
+.shortcuts { max-width: 520px; }
+.shortcut-list { margin: 0; display: flex; flex-direction: column; }
+.shortcut-row { display: grid; grid-template-columns: 11.5em 1fr; gap: var(--sp-3); align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.shortcut-row dt, .shortcut-row dd { margin: 0; }
+.shortcut-row dd { color: var(--ink-2); font-size: var(--fs-md); }
+kbd { font: var(--fs-sm) var(--mono); background: var(--surface); border: 1px solid var(--axis); border-bottom-width: 2px; border-radius: var(--r-sm); padding: 1px 6px; white-space: nowrap; }
