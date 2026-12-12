@@ -16,13 +16,15 @@ export const map: ChartDef = {
     { id: 'x', label: 'Region · country or state', accepts: 'dimension', min: 0, max: 1 },
     { id: 'lat', label: 'Latitude', accepts: 'numeric', min: 0, max: 1 },
     { id: 'lon', label: 'Longitude', accepts: 'numeric', min: 0, max: 1 },
-    { id: 'y', label: 'Value · measure', accepts: 'measure', min: 0, max: 1, emptyLabel: 'Count of records' }
+    { id: 'y', label: 'Value · measure', accepts: 'measure', min: 0, max: 1, emptyLabel: 'Count of records' },
+    // Splits latitude / longitude points into colored series; a region field draws a choropleth, which ignores it.
+    { id: 'color', label: 'Color points by', accepts: 'dimension', min: 0, max: 1 }
   ],
   agg: true,
   timeBin: false,
   drill: true,
   prompt: 'Choose a country or state field, or a latitude and longitude pair.',
-  hint: 'Regions match by name or ISO / postal code (US states, DC and territories included); values that match no region are counted under the map and listed in the Table view. Latitude / longitude points are placed anywhere in the world, with US state borders drawn. Scroll to zoom, drag to pan.',
+  hint: 'Regions match by name or ISO / postal code (US states, DC and territories included); values that match no region are counted under the map and listed in the Table view. Latitude / longitude points are placed anywhere in the world, with US state borders drawn; with more locations than fit, nearby ones are grouped into cells so every row still counts. Scroll to zoom, drag to pan.',
   truncatedNote: ' · largest 5,000 locations shown',
   title: (spec) => {
     const value = !spec.y || spec.agg === 'count' ? 'Count of records' : `${AGG_TITLE[spec.agg]} of ${spec.y}`
@@ -32,6 +34,41 @@ export const map: ChartDef = {
     return lat && lon ? `${value} at ${lat}, ${lon}` : 'Map'
   },
   isReady: (spec, columns) => has(spec, columns, 'x') || (has(spec, columns, 'lat') && has(spec, columns, 'lon'))
+}
+
+// --- Display settings --------------------------------------------------------------------------------------------------
+// Kept in `spec.options` (cosmetic: they never re-run the query). Anything else a saved file holds reads as the default.
+
+/** How latitude / longitude points are drawn: one mark per location, or a smoothed density surface. */
+export const MAP_STYLES = [
+  { value: 'points', label: 'Points' },
+  { value: 'heat', label: 'Heatmap' }
+] as const
+export type MapStyle = (typeof MAP_STYLES)[number]['value']
+
+/** How a choropleth's values are spread over its colors. */
+export const MAP_SCALES = [
+  { value: 'linear', label: 'Linear' },
+  { value: 'log', label: 'Logarithmic' },
+  { value: 'quantile', label: 'Quantiles' }
+] as const
+export type MapScale = (typeof MAP_SCALES)[number]['value']
+
+type WithOptions = Pick<ChartSpec, 'options'>
+
+export const mapStyle = (spec: WithOptions): MapStyle => (spec.options?.mapStyle === 'heat' ? 'heat' : 'points')
+export const mapScale = (spec: WithOptions): MapScale => MAP_SCALES.find((s) => s.value === spec.options?.mapScale)?.value ?? 'linear'
+export const mapReversed = (spec: WithOptions): boolean => spec.options?.mapReverse === true
+
+/** True when the map draws a choropleth (a region field is set; it takes precedence over latitude / longitude). */
+export const mapIsChoropleth = (spec: Pick<ChartSpec, 'x'>): boolean => !!spec.x
+
+/** The options with one setting changed; a setting back at its default is removed, and so is an empty list. */
+export function withMapOption(options: ChartSpec['options'], key: 'mapStyle' | 'mapScale' | 'mapReverse', value: string | boolean | undefined): ChartSpec['options'] {
+  const { [key]: _old, ...rest } = options ?? {}
+  const isDefault = value === undefined || value === false || value === 'points' || value === 'linear'
+  const next = isDefault ? rest : { ...rest, [key]: value }
+  return Object.keys(next).length > 0 ? next : undefined
 }
 
 /**

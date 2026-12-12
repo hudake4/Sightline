@@ -1,14 +1,18 @@
 // Map renderer: a choropleth of regions ({ x: region, y, path: [values] }, plus { x: null, path: [value] } for values
-// that matched no region) or points ({ v: [lat, lon], y }); see src/main/charts/map.ts.
+// that matched no region) or points ({ v: [lat, lon], y, n, c? }); see src/main/charts/map.ts.
+// A choropleth's colors follow a linear, logarithmic or quantile scale, optionally reversed. Points are one scatter series
+// per value of the color field, or a density heatmap; both are display settings in `spec.options`
+// (see src/shared/charts/map.ts) and never re-run the query.
 //
 // The boundaries (src/renderer/src/assets/geo, from Natural Earth) are bundled with the app but load on first use, in
 // their own chunks, so they cost nothing at startup. Until a map's boundaries are registered the chart shows
 // 'Loading map…'; when they arrive, the waiting chart is redrawn in place (see `waitFor`).
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
+import { mapReversed, mapScale, mapStyle } from '../../../../shared/charts/map.ts'
 import { wellFields } from '../../../../shared/charts/wells.ts'
 import type { ChartResult, ChartRow, ChartSpec } from '../../../../shared/types.ts'
-import { colorsOf, base, escapeHtml, type ChartContext } from '../chartKit.ts'
+import { colorsOf, base, escapeHtml, groups, rampColor, type ChartContext } from '../chartKit.ts'
 import { compact, full, measureLabel } from '../format.ts'
 import { CHROME } from '../theme.ts'
 import type { ChartRenderer, ResultTableData } from './types.ts'
@@ -144,10 +148,19 @@ const stat = (res: ChartResult, key: string): number => res.stats?.[key] ?? 0
 const isPoints = (res: ChartResult): boolean => res.stats?.points !== undefined || res.rows.some((r) => r.v !== undefined)
 const plural = (n: number, one: string, many = `${one}s`): string => `${full(n)} ${n === 1 ? one : many}`
 
+/** A grid step in degrees as a size on the ground: a degree of latitude is about 111 km. */
+export function cellSize(degrees: number): string {
+  const km = degrees * 111
+  const ground = km < 1 ? `${Math.round(km * 100) * 10} m` : `${km < 10 ? Math.round(km * 10) / 10 : Math.round(km)} km`
+  return `${degrees}° (about ${ground})`
+}
+
 /** Lines under the map saying what could not be drawn, so nothing disappears silently. */
 function notes(spec: ChartSpec, res: ChartResult): string[] {
   const out: string[] = []
   if (isPoints(res)) {
+    const cell = stat(res, 'cell')
+    if (cell > 0) out.push(`Locations grouped into cells of ${cellSize(cell)} so every row counts`)
     const range = stat(res, 'outOfRangeRows')
     const missing = stat(res, 'missingRows')
     if (range > 0) {
@@ -174,12 +187,37 @@ function noteGraphic(lines: string[], ctx: ChartContext): EChartsOption['graphic
     type: 'text',
     left: 8,
     bottom: 8 + (lines.length - 1 - i) * NOTE_LINE,
+    // Above the map, which a zoomed-in map paints over the whole chart.
+    z: 100,
     silent: true,
     style: { text, fill: c.ink2, fontSize: 11, width: 640, overflow: 'truncate' }
   }))
 }
 
 // --- Options -----------------------------------------------------------------------------------------------------------
+
+/** Signed log: log10 of large values, but 0 at zero and mirrored below it, so zeros and negatives still have a place. */
+export const symlog = (v: number): number => Math.sign(v) * Math.log10(1 + Math.abs(v))
+export const unsymlog = (t: number): number => Math.sign(t) * (10 ** Math.abs(t) - 1)
+
+/**
+ * Class edges `[min, ..., max]` that put about the same number of values in each of `classes` classes. Edges never repeat,
+ * so values that pile up on one number give fewer classes (a class is [edge, next edge), the last one closed).
+ */
+export function quantileEdges(values: number[], classes: number): number[] {
+  const v = values.filter(Number.isFinite).sort((a, b) => a - b)
+  if (v.length === 0) return []
+  const edges = [v[0]]
+  for (let i = 1; i < classes; i++) {
+    const e = v[Math.min(v.length - 1, Math.floor((i * v.length) / classes))]
+    if (e > edges[edges.length - 1]) edges.push(e)
+  }
+  if (v[v.length - 1] > edges[edges.length - 1]) edges.push(v[v.length - 1])
+  return edges
+}
+
+/** Classes of a quantile choropleth. */
+const QUANTILE_CLASSES = 5
 
 function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOption {
   const scope: MapScope = stat(res, 'scope') === 1 ? 'us' : 'world'
@@ -195,6 +233,47 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
   const lines = notes(spec, res)
   const label = measureLabel(spec)
   const b = base(spec, ctx, 1)
+  // How values spread over the colors: a log scale compresses a few huge regions so the rest stay distinguishable, and
+  // quantiles give every color about the same number of regions. Quantiles need at least two classes to mean anything.
+  const edges = mapScale(spec) === 'quantile' ? quantileEdges(values, QUANTILE_CLASSES) : []
+  const classed = edges.length >= 3
+  const log = mapScale(spec) === 'log'
+  const toScale = log ? symlog : (v: number): number => v
+  const fromScale = log ? unsymlog : (v: number): number => v
+  const ramp = mapReversed(spec) ? [...colorsOf(ctx).sequential].reverse() : colorsOf(ctx).sequential
+  const legendAt = { orient: 'horizontal' as const, right: 12, bottom: 8 + lines.length * NOTE_LINE, textStyle: { color: c.muted, fontSize: 11 } }
+  const visualMap = classed
+    ? {
+        type: 'piecewise',
+        seriesIndex: 0,
+        ...legendAt,
+        itemWidth: 18,
+        itemHeight: 10,
+        itemGap: 10,
+        textGap: 4,
+        // A class can be switched off by clicking it, which fades its regions to the no-data fill.
+        pieces: edges.slice(0, -1).map((lo, i) => ({
+          ...(i === edges.length - 2 ? { gte: lo, lte: edges[i + 1] } : { gte: lo, lt: edges[i + 1] }),
+          color: rampColor(ramp, (i / (edges.length - 2)) * (ramp.length - 1)),
+          label: `${compact(lo)} – ${compact(edges[i + 1])}`
+        })),
+        outOfRange: { color: [noData(ctx)] }
+      }
+    : {
+        type: 'continuous',
+        min: toScale(min),
+        max: toScale(max),
+        seriesIndex: 0,
+        ...legendAt,
+        itemWidth: 10,
+        itemHeight: 140,
+        // Dragging the handles keeps only the regions in that range; the rest fall back to the no-data fill.
+        calculable: true,
+        formatter: (v: number | string) => compact(fromScale(Number(v))),
+        textGap: 6,
+        inRange: { color: ramp },
+        outOfRange: { color: [noData(ctx)] }
+      }
   return {
     ...b,
     tooltip: {
@@ -209,22 +288,7 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
         return `<b>${escapeHtml(name)}</b><br/>${escapeHtml(label)}: ${value}${src}`
       }
     },
-    visualMap: {
-      type: 'continuous',
-      min,
-      max,
-      seriesIndex: 0,
-      orient: 'horizontal',
-      right: 12,
-      bottom: 8 + lines.length * NOTE_LINE,
-      itemWidth: 10,
-      itemHeight: 140,
-      calculable: false,
-      text: [compact(max), compact(min)],
-      textGap: 6,
-      textStyle: { color: c.muted, fontSize: 11 },
-      inRange: { color: colorsOf(ctx).sequential }
-    },
+    visualMap,
     series: [
       {
         type: 'map',
@@ -246,7 +310,7 @@ function choropleth(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChar
         label: { show: false },
         itemStyle: { areaColor: noData(ctx), borderColor: c.surface, borderWidth: 0.6 },
         emphasis: { label: { show: false }, itemStyle: { areaColor: colorsOf(ctx).categorical[3], borderColor: c.ink, borderWidth: 0.8 } },
-        data: regions.filter((r) => r.y !== null).map((r) => ({ name: r.x, value: r.y as number }))
+        data: regions.filter((r) => r.y !== null).map((r) => ({ name: r.x, value: toScale(r.y as number) }))
       }
     ],
     graphic: noteGraphic(lines, ctx)
@@ -287,46 +351,147 @@ function points(spec: ChartSpec, res: ChartResult, ctx: ChartContext): EChartsOp
   const label = measureLabel(spec)
   const [latName = 'Latitude'] = wellFields(spec, 'lat')
   const [lonName = 'Longitude'] = wellFields(spec, 'lon')
-  const b = base(spec, ctx, 1)
+  const heat = mapStyle(spec) === 'heat'
+  // One series per value of the color field (a heatmap has one surface, so it ignores the split).
+  const gs = heat ? [] : groups(rows, ctx, ctx.colorLabels)
+  const b = base(spec, ctx, gs.length)
+  // The legend sits above the map when there is one.
+  const top0 = gs.length >= 2 ? 36 : 12
+  // Rows behind a mark are worth a line of their own unless the measure already is that count.
+  const showRows = !!spec.y && spec.agg !== 'count'
+  const geo = {
+    map: MAP_NAMES.points,
+    roam: true,
+    scaleLimit: { min: 0.5, max: 80 },
+    boundingCoords: pointBounds(rows),
+    top: top0,
+    bottom: 12 + lines.length * NOTE_LINE,
+    left: 8,
+    right: 8,
+    silent: true,
+    label: { show: false },
+    itemStyle: { areaColor: noData(ctx), borderColor: ctx.dark ? '#4a4945' : c.surface, borderWidth: 0.6 }
+  }
+  if (heat) {
+    // Weight by the measure when it can be (non-negative), else by the rows at each location. The colors top out at the
+    // density of the busy areas (see `heatMax`), so they are not all painted in the top color.
+    const byValue = ys.length > 0 && ys.every((v) => v >= 0) && top > 0
+    const weights = rows.map((r) => (byValue ? (r.y ?? 0) : (r.n ?? 1)))
+    const mark = rows.length > 400 ? { pointSize: 6, blurSize: 10 } : { pointSize: 14, blurSize: 22 }
+    const cap = heatMax(rows.map((r, i): [number, number, number] => [r.v![1] as number, r.v![0] as number, weights[i]]), geo.boundingCoords, ctx.width, mark.pointSize + mark.blurSize)
+    const ramp = colorsOf(ctx).sequential
+    return {
+      ...b,
+      // A density surface has no marks to point at.
+      tooltip: { ...(b.tooltip as object), show: false },
+      visualMap: {
+        type: 'continuous',
+        min: 0,
+        max: cap,
+        seriesIndex: 0,
+        orient: 'horizontal',
+        right: 12,
+        bottom: 8 + lines.length * NOTE_LINE,
+        itemWidth: 10,
+        itemHeight: 140,
+        calculable: false,
+        text: ['More', 'Less'],
+        textGap: 6,
+        textStyle: { color: c.muted, fontSize: 11 },
+        // Fades in from nothing, so sparse areas stay the land's own color.
+        inRange: { color: [withAlpha(ramp[1], 0), ...ramp.slice(1)] }
+      },
+      geo,
+      series: [
+        {
+          type: 'heatmap',
+          coordinateSystem: 'geo',
+          data: rows.map((r, i) => [r.v![1], r.v![0], weights[i]]),
+          ...mark
+        }
+      ],
+      graphic: noteGraphic(lines, ctx)
+    } as EChartsOption
+  }
   return {
     ...b,
     tooltip: {
       ...(b.tooltip as object),
       trigger: 'item',
       formatter: (p: unknown) => {
-        const [lon, lat, y] = (p as { value: [number, number, number | null] }).value
-        return `${escapeHtml(latName)}: ${full(lat)}<br/>${escapeHtml(lonName)}: ${full(lon)}<br/><b>${escapeHtml(label)}: ${full(y)}</b>`
+        const { value, seriesName } = p as { value: [number, number, number | null, number | undefined]; seriesName: string }
+        const [lon, lat, y, n] = value
+        const head = gs.length > 1 ? `<b>${escapeHtml(seriesName)}</b><br/>` : ''
+        const count = showRows && n !== undefined ? `<br/>Rows: ${full(n)}` : ''
+        return `${head}${escapeHtml(latName)}: ${full(lat)}<br/>${escapeHtml(lonName)}: ${full(lon)}<br/><b>${escapeHtml(label)}: ${full(y)}</b>${count}`
       }
     },
-    geo: {
-      map: MAP_NAMES.points,
-      roam: true,
-      scaleLimit: { min: 0.5, max: 80 },
-      boundingCoords: pointBounds(rows),
-      top: 12,
-      bottom: 12 + lines.length * NOTE_LINE,
-      left: 8,
-      right: 8,
-      silent: true,
-      label: { show: false },
-      itemStyle: { areaColor: noData(ctx), borderColor: ctx.dark ? '#4a4945' : c.surface, borderWidth: 0.6 }
-    },
-    series: [
-      {
-        type: 'scatter',
-        coordinateSystem: 'geo',
-        data: rows.map((r) => [r.v![1], r.v![0], r.y]),
-        symbolSize: (v: [number, number, number | null]) => size(v[2]),
-        itemStyle: { color: colorsOf(ctx).categorical[0], opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
-        emphasis: { itemStyle: { opacity: 1, borderColor: c.ink } },
-        // Not `large`: ECharts' large mode ignores a symbolSize callback and then draws nothing at all, and there are at
-        // most MAX_POINTS (5,000) points, which the ordinary renderer handles.
-        large: false
-      }
-    ],
+    geo,
+    series: gs.map((g) => ({
+      type: 'scatter' as const,
+      coordinateSystem: 'geo' as const,
+      name: g.name || 'Locations',
+      data: g.rows.map((r) => [r.v![1], r.v![0], r.y, r.n]),
+      symbolSize: (v: [number, number, number | null]) => size(v[2]),
+      itemStyle: { color: g.color, opacity: small ? 0.55 : 0.75, borderColor: c.surface, borderWidth: small ? 0 : 0.6 },
+      emphasis: { itemStyle: { opacity: 1, borderColor: c.ink } },
+      // Not `large`: ECharts' large mode ignores a symbolSize callback and then draws nothing at all, and there are at
+      // most MAX_POINTS (5,000) points, which the ordinary renderer handles.
+      large: false
+    })),
     graphic: noteGraphic(lines, ctx)
   } as EChartsOption
 }
+
+/** A #rrggbb color as rgba() with the given opacity. */
+function withAlpha(hex: string, a: number): string {
+  const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16))
+  return `rgba(${r},${g},${b},${a})`
+}
+
+/** The 98th percentile of the values once there are enough of them (so one outlier does not set the scale), else the largest. */
+function highest(values: number[]): number {
+  const v = values.filter(Number.isFinite).sort((a, b) => a - b)
+  if (v.length === 0) return 0
+  return v.length >= 50 ? v[Math.min(v.length - 1, Math.floor(v.length * 0.98))] : v[v.length - 1]
+}
+
+/**
+ * Where the heat colors top out. A heatmap adds up the marks that overlap, so topping out at one mark's weight paints
+ * every busy area in the top color. Instead, each point's neighbourhood (everything within a mark's reach at the map's
+ * first view: `radius` px, on a map `width` px wide showing `bounds`, or the world) is summed, and the top is where
+ * the busy areas are (only part of the sum lands on one pixel, as marks fade toward their edges). A mark's opacity is
+ * its weight over this top and the canvas drops opacities below 1/255, so the top stays within 8 marks' weight: the
+ * lightest places stay visible, and busier ones still tell apart.
+ */
+export function heatMax(points: [number, number, number][], bounds: ReturnType<typeof pointBounds>, width = 640, radius = 16): number {
+  const single = highest(points.map((p) => p[2]))
+  if (single <= 0) return 1
+  const [spanX, spanY] = bounds ? [bounds[1][0] - bounds[0][0], bounds[0][1] - bounds[1][1]] : [360, 170]
+  const box = Math.max(width - 16, 100)
+  const reach = Math.max(radius / Math.min(box / spanX, (box * 0.6) / spanY), 1e-6)
+  const at = (x: number, y: number): [number, number] => [Math.floor(x / reach), Math.floor(y / reach)]
+  const sums = new Map<string, number>()
+  for (const [x, y, w] of points) {
+    const k = at(x, y).join()
+    sums.set(k, (sums.get(k) ?? 0) + w)
+  }
+  const dense =
+    highest(
+      points.map(([x, y]) => {
+        const [i, j] = at(x, y)
+        let s = 0
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) s += sums.get(`${i + dx},${j + dy}`) ?? 0
+        return s
+      })
+    ) * HEAT_SHARE
+  return Math.min(Math.max(dense, single), single * HEAT_OVERLAP)
+}
+
+/** The share of a neighbourhood's weight that lands on one pixel: a mark's edges fade, and the box it is summed over is square. */
+const HEAT_SHARE = 0.35
+/** How many marks' weight the top of the heat scale may be. */
+const HEAT_OVERLAP = 8
 
 // --- Table and drill ---------------------------------------------------------------------------------------------------
 
@@ -335,9 +500,19 @@ function table(spec: ChartSpec, res: ChartResult): ResultTableData {
   if (isPoints(res)) {
     const [lat = 'Latitude'] = wellFields(spec, 'lat')
     const [lon = 'Longitude'] = wellFields(spec, 'lon')
+    // Grouped cells are drawn at their centre; the colors and the rows behind each mark have columns when they exist.
+    const cells = stat(res, 'cell') > 0
+    const colored = res.rows.some((r) => r.c !== undefined)
+    const counted = !!spec.y && spec.agg !== 'count'
     return {
-      columns: [{ label: lat, numeric: true }, { label: lon, numeric: true }, { label, numeric: true }],
-      rows: res.rows.map((r) => [r.v?.[0] ?? null, r.v?.[1] ?? null, r.y])
+      columns: [
+        { label: cells ? `${lat} (cell centre)` : lat, numeric: true },
+        { label: cells ? `${lon} (cell centre)` : lon, numeric: true },
+        ...(colored ? [{ label: spec.color ?? 'Color' }] : []),
+        ...(counted ? [{ label: 'Rows', numeric: true }] : []),
+        { label, numeric: true }
+      ],
+      rows: res.rows.map((r) => [r.v?.[0] ?? null, r.v?.[1] ?? null, ...(colored ? [r.c ?? null] : []), ...(counted ? [r.n ?? null] : []), r.y])
     }
   }
   const region = stat(res, 'scope') === 1 ? 'US state' : 'Country'

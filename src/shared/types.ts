@@ -266,6 +266,8 @@ export interface ChartRow {
   path?: string[]
   /** Values of several measures, in well order (radar axes, OHLC, parallel axes, scatter-matrix columns). */
   v?: (number | null)[]
+  /** Rows of the dataset the mark stands for (a map point: every row at that location or in that cell). */
+  n?: number
 }
 
 export interface ChartResult {
