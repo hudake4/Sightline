@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ColumnProfile, DatasetInfo, DatasetProfile } from '../../../shared/types'
 import { compact, full, kindGlyph, percent } from '../lib/format'
+import { CardSkeletons } from './Skeleton'
 
 export function ProfileView({ dataset, onExplore }: { dataset: DatasetInfo; onExplore: (column: ColumnProfile) => void }): React.JSX.Element {
   const [profile, setProfile] = useState<DatasetProfile | null>(null)
@@ -20,7 +21,17 @@ export function ProfileView({ dataset, onExplore }: { dataset: DatasetInfo; onEx
   }, [dataset.id])
 
   if (error) return <div className="notice error" role="alert">{error}</div>
-  if (!profile) return <div className="muted pad" role="status">Profiling {dataset.name}…</div>
+  if (!profile) {
+    return (
+      <div className="profile" aria-busy>
+        <div className="sr-only" role="status">
+          Profiling {dataset.name}…
+        </div>
+        <CardSkeletons count={4} className="stat-row" />
+        <CardSkeletons count={Math.min(6, Math.max(3, dataset.columns.length))} className="col-grid" />
+      </div>
+    )
+  }
 
   const cells = profile.rowCount * profile.columns.length
   const missing = profile.columns.reduce((s, c) => s + c.nulls, 0)

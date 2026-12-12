@@ -12,7 +12,8 @@
 
 .data-scroll { transition: opacity 0.12s; }
 .data-scroll.is-loading { opacity: 0.6; }
-.data-empty { padding: 28px 16px; text-align: center; }
+.data-empty { padding: 28px 16px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.data-empty-title { color: var(--ink); }
 
 table.data-grid { table-layout: fixed; width: auto; }
 table.data-grid th, table.data-grid td { overflow: hidden; text-overflow: ellipsis; }

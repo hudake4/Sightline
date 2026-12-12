@@ -75,13 +75,33 @@ button { cursor: pointer; }
 .ds-close { background: none; border: 0; color: var(--muted); padding: 0 10px; font-size: 18px; }
 .ds-close:hover { color: var(--ink); }
 .side-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) 0 0; border-top: 1px solid var(--line); }
+.sidebar[hidden] { display: none; }
+
+/* Sidebar folded to an icon rail: the Sightline mark (expands it), Open data, and one button per dataset. */
+.app.railed { grid-template-columns: 52px 1fr; }
+.sidebar.rail { padding: var(--sp-3) var(--sp-2); align-items: center; }
+.rail-list { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); overflow: auto; min-height: 0; }
+.rail-btn { position: relative; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; background: none; border: 1px solid transparent; border-radius: var(--r-md); color: var(--accent); font-weight: 650; }
+.rail-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.rail-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+.rail-btn.primary { background: var(--accent); color: var(--accent-ink); }
+.rail-btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.rail-btn:disabled { opacity: 0.5; cursor: default; }
+.rail-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); border: 1px solid var(--surface); }
+.rail-toggle { margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border: 0; border-radius: var(--r-sm); color: var(--muted); }
+.rail-toggle:hover { color: var(--ink); background: var(--accent-soft); }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tabs { display: flex; align-items: center; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .tabs button { background: none; border: 0; padding: 12px 14px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-.tabs button:disabled { opacity: 0.4; cursor: default; }
-.tab-title { margin-left: auto; color: var(--muted); font-size: var(--fs-sm); }
+/* A tab that needs data is dimmed but stays focusable, so its reason ("Open data first") is read out and shown on hover. */
+.tabs button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+.tab-title { margin-left: auto; margin-right: var(--sp-4); color: var(--muted); font-size: var(--fs-sm); }
+/* The Dashboard is the destination of the other tabs: pushed to the right, behind a divider. */
+.tabs button.tab-dest { margin-left: auto; padding-left: var(--sp-4); padding-right: var(--sp-4); position: relative; }
+.tab-title + .tab-dest { margin-left: 0; }
+.tabs button.tab-dest::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--axis); }
 .badge { margin-left: 6px; background: var(--accent); color: var(--accent-ink); border-radius: var(--r-lg); padding: 0 6px; font-size: var(--fs-xs); }
 .content { flex: 1; overflow: auto; padding: 20px; min-height: 0; }
 
@@ -113,6 +133,9 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 /* Empty / welcome */
 .empty-state { max-width: 460px; margin: 12vh auto 0; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; color: var(--ink-2); }
 .empty-state.inline { margin-top: 8vh; }
+.empty-state.inline.small { margin-top: 3vh; max-width: 520px; }
+.empty-state.small h2 { font-size: var(--fs-lg); }
+.insight-skeletons { display: flex; flex-direction: column; gap: 10px; }
 .empty-state h1, .empty-state h2 { color: var(--ink); font-size: 24px; letter-spacing: -0.01em; }
 .drop-overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--plane) 80%, transparent); display: grid; place-items: center; font-size: 22px; font-weight: 600; border: 3px dashed var(--accent); z-index: 50; pointer-events: none; }
 
@@ -121,6 +144,16 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .explore { display: grid; grid-template-columns: 190px 1fr; gap: 20px; align-items: start; min-height: 100%; }
 .explore > .canvas { align-self: stretch; }
 .explore.with-drivers { grid-template-columns: 190px 1fr 300px; }
+/* The field list can fold to a thin strip with a button to bring it back. Under about 1100px the Drivers column is a bit narrower. */
+.explore.fields-hidden { grid-template-columns: 32px 1fr; }
+.explore.fields-hidden.with-drivers { grid-template-columns: 32px 1fr 300px; }
+@media screen and (max-width: 1100px) {
+  .explore.with-drivers { grid-template-columns: 170px 1fr 260px; }
+  .explore.fields-hidden.with-drivers { grid-template-columns: 32px 1fr 260px; }
+}
+.fields-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.panel-toggle { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; background: none; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--muted); }
+.panel-toggle:hover { color: var(--ink); background: var(--accent-soft); }
 .fields { position: sticky; top: 0; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; }
 .field-group h3, .drivers h3 { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
 .drivers h3 { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--ink); }
@@ -128,7 +161,7 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .field-item:hover { background: var(--surface); border-color: var(--line); }
 .field-item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glyph { display: inline-grid; place-items: center; min-width: 22px; height: 20px; border-radius: 5px; background: var(--line); color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; flex: none; }
-.canvas { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.canvas { display: flex; flex-direction: column; gap: 14px; min-width: 0; container: canvas / inline-size; }
 /* Chart picker: six short lists by question (Compare, Trend, ...), each chart with a small icon. */
 .chart-types { display: flex; flex-wrap: wrap; gap: 6px var(--sp-3); }
 .chart-group { display: flex; align-items: center; gap: 6px; }
@@ -138,6 +171,13 @@ select option, select optgroup { background: var(--raised); color: var(--ink); }
 .chart-types button:hover:not(.active) { background: var(--accent-soft); color: var(--ink); }
 .chart-types button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .chart-icon { flex: none; }
+.chart-types button { position: relative; }
+/* When the canvas is narrow the six groups would wrap onto five rows: only the chosen chart keeps its name, the others
+   show just their icon (the name stays for screen readers and as a tooltip), so the picker fits in about two rows. */
+@container canvas (max-width: 880px) {
+  .chart-types button:not(.active) .chart-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .chart-types button:not(.active) { padding: 4px 6px; }
+}
 .shelves { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 /* Shelves (wells): dashed and quiet while empty, solid and tinted once they hold a field. While a field is dragged from the
    list, the shelves that can take it turn solid blue and the others dim. */

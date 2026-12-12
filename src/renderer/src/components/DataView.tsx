@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnInfo, DatasetInfo, DataPageResult, DataSort } from '../../../shared/types'
 import { full, kindGlyph } from '../lib/format'
+import { TableSkeletonRows } from './Skeleton'
 import './dataview.css'
 
 const PAGE_SIZE = 100
@@ -257,23 +258,28 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
                 })}
               </tr>
             ))}
+            {/* The first page is on its way: placeholder rows keep the table the size it will be. */}
+            {!result && !error && <TableSkeletonRows rows={12} columns={columns.length} />}
           </tbody>
         </table>
         {result && result.rows.length === 0 && !error && (
           <div className="data-empty muted">
             {searching ? (
               <>
-                No rows contain “{search}”.{' '}
-                <button className="link" onClick={() => setSearchText('')}>
+                <strong className="data-empty-title">No rows contain “{search}”.</strong>
+                <span>Search looks in every column. Check the spelling, or try a shorter piece of the text.</span>
+                <button className="btn small" onClick={() => setSearchText('')}>
                   Clear search
                 </button>
               </>
             ) : (
-              'This dataset has no rows.'
+              <>
+                <strong className="data-empty-title">This dataset has no rows.</strong>
+                <span>The file was read, but it holds a header and no data. Fix the file and use Refresh, or open another one.</span>
+              </>
             )}
           </div>
         )}
-        {!result && !error && <div className="data-empty muted">Loading rows…</div>}
       </div>
     </div>
   )

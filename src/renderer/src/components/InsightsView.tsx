@@ -5,6 +5,7 @@ import type { DatasetInfo, Insight, InsightCategory, InsightReport, InsightSever
 import { full } from '../lib/format'
 import { CleaningDialog } from './CleaningDialog'
 import { ExportNotice, useExport } from './ExportMenu'
+import { CardSkeletons } from './Skeleton'
 import './cleaning.css'
 
 const SEVERITY: Record<InsightSeverity, { label: string; icon: string }> = {
@@ -25,11 +26,13 @@ interface Props {
   /** An import, refresh or cleaning run is in progress: the data cannot be changed now. */
   busy: boolean
   onOpen: (chart: NonNullable<Insight['chart']>) => void
+  /** Offered when there is nothing to show: opens the Explore tab. */
+  onExplore?: () => void
   /** Replaces the cleaning steps. Resolves to an error message to show, or `null` when it worked. */
   onCleaning: (steps: CleaningStep[]) => Promise<string | null>
 }
 
-export function InsightsView({ dataset, revision = 0, steps, status, busy, onOpen, onCleaning }: Props): React.JSX.Element {
+export function InsightsView({ dataset, revision = 0, steps, status, busy, onOpen, onExplore, onCleaning }: Props): React.JSX.Element {
   const [report, setReport] = useState<InsightReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [severity, setSeverity] = useState<InsightSeverity | 'all'>('all')
@@ -100,7 +103,16 @@ export function InsightsView({ dataset, revision = 0, steps, status, busy, onOpe
     )
 
   if (error) return frame(<div className="notice error" role="alert">{error}</div>)
-  if (!report) return frame(<div className="muted pad" role="status">Looking for patterns in {dataset.name}…</div>)
+  if (!report) {
+    return frame(
+      <div aria-busy>
+        <div className="muted pad" role="status">
+          Looking for patterns in {dataset.name}…
+        </div>
+        <CardSkeletons count={3} className="insight-skeletons" />
+      </div>
+    )
+  }
 
   const notes = report.notes.length > 0 && (
     <details className="insight-notes">
@@ -117,9 +129,18 @@ export function InsightsView({ dataset, revision = 0, steps, status, busy, onOpe
     return (
       <div className="insights">
         {panel}
-        <p className="muted">
-          Nothing stands out in {report.rows.toLocaleString('en-US')} rows: no quality problems, strong relationships, group differences or trends were found.
-        </p>
+        <div className="empty-state inline small">
+          <h2>Nothing stands out</h2>
+          <p>
+            Sightline looked through {report.rows.toLocaleString('en-US')} rows and found no quality problems, strong relationships, group differences or trends. That is a fine result.
+          </p>
+          <p className="muted small-text">To look for something yourself, chart the fields in Explore, or check each column in Profile.</p>
+          {onExplore && (
+            <button className="btn" onClick={onExplore}>
+              Open Explore
+            </button>
+          )}
+        </div>
         {notes}
         {dialog}
       </div>
@@ -176,7 +197,23 @@ export function InsightsView({ dataset, revision = 0, steps, status, busy, onOpe
       </div>
 
       <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
-      {shown.length === 0 && <p className="muted">No findings match these filters.</p>}
+      {shown.length === 0 && (
+        <div className="empty-state inline small">
+          <h2>No findings match these filters</h2>
+          <p>
+            {report.insights.length} finding{report.insights.length === 1 ? ' is' : 's are'} hidden by the importance and type filters above.
+          </p>
+          <button
+            className="btn"
+            onClick={() => {
+              setSeverity('all')
+              setCategory('all')
+            }}
+          >
+            Show all findings
+          </button>
+        </div>
+      )}
       <ul>
         {shown.map((i) => {
           const open = isOpen(i)

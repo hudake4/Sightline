@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BAR_SORT_LABEL, BAR_SORTS, fitSort, sortApplies } from '../../../shared/barSort.ts'
 import { codeOf } from '../../../shared/codes'
 import type { Agg, BarSort, CalcField, CalcResult, ChartResult, ChartSpec, ChartType, ColumnInfo, DatasetInfo, ExportFormat, Filter, LegacyChartType, TimeBin } from '../../../shared/types'
@@ -11,6 +11,7 @@ import { CALENDAR_MAX_YEARS } from '../../../shared/calendar'
 import { AGG_LABEL, chartTitle, kindGlyph } from '../lib/format'
 import { fitOverlays } from '../../../shared/overlays.ts'
 import { groupCharts } from '../lib/chartGroups'
+import { driversOpenByDefault, NARROW_WINDOW, PREF, readFlag, saveFlag } from '../lib/layoutPrefs'
 import { CalcFieldDialog } from './CalcFieldDialog'
 import { ChartIcon } from './ChartIcon'
 import { hasOverlayControls, OverlayControls } from './OverlayControls'
@@ -146,7 +147,27 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   const spec = useMemo(() => fit(rawSpec, dataset), [rawSpec, dataset])
   const [view, setView] = useState<'chart' | 'table'>('chart')
   const [result, setResult] = useState<ChartResult | null>(null)
-  const [drivers, setDrivers] = useState(true)
+  // The Drivers panel starts closed on a narrow window (the chart needs the room) unless the person chose either way before;
+  // the field list can be folded away to give the chart the width too.
+  const [drivers, setDrivers] = useState(() => driversOpenByDefault(window.innerWidth, readFlag(PREF.driversOpen)))
+  const toggleDrivers = (): void => {
+    setDrivers(!drivers)
+    saveFlag(PREF.driversOpen, !drivers)
+  }
+  // Resizing the window across the threshold follows the same default, until the person has chosen the panel's state themselves.
+  useEffect(() => {
+    const wide = window.matchMedia(`(min-width: ${NARROW_WINDOW}px)`)
+    const follow = (): void => {
+      if (readFlag(PREF.driversOpen) === undefined) setDrivers(wide.matches)
+    }
+    wide.addEventListener('change', follow)
+    return () => wide.removeEventListener('change', follow)
+  }, [])
+  const [fieldsHidden, setFieldsHidden] = useState(() => readFlag(PREF.fieldsHidden) ?? false)
+  const toggleFields = (hidden: boolean): void => {
+    setFieldsHidden(hidden)
+    saveFlag(PREF.fieldsHidden, hidden)
+  }
   const [calcEditor, setCalcEditor] = useState<{ field?: CalcField } | null>(null)
   // The field being dragged from the list, so the shelves that can take it light up.
   const [dragging, setDragging] = useState<string | null>(null)
@@ -279,15 +300,28 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
   }, [calcEditor, calcs, dataset])
 
   return (
-    <div className={`explore ${drivers ? 'with-drivers' : ''}`}>
+    <div className={`explore${drivers ? ' with-drivers' : ''}${fieldsHidden ? ' fields-hidden' : ''}`}>
       <aside className="fields" aria-label="Fields">
-        <button className="btn small new-calc" onClick={() => setCalcEditor({})}>
-          + New calculated field
-        </button>
-        <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} onDragging={setDragging} />
-        <FieldGroup title="Measures" columns={measures} onEdit={editCalc} onDragging={setDragging} />
-        {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} onDragging={setDragging} />}
-        <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
+        {fieldsHidden ? (
+          <button className="panel-toggle" aria-label="Show the field list" aria-expanded={false} title="Show the field list" onClick={() => toggleFields(false)}>
+            <PanelChevron direction="right" />
+          </button>
+        ) : (
+          <>
+            <div className="fields-head">
+              <button className="btn small new-calc" onClick={() => setCalcEditor({})}>
+                + New calculated field
+              </button>
+              <button className="panel-toggle" aria-label="Hide the field list" aria-expanded={true} title="Hide the field list" onClick={() => toggleFields(true)}>
+                <PanelChevron direction="left" />
+              </button>
+            </div>
+            <FieldGroup title="Dimensions" columns={dims} onEdit={editCalc} onDragging={setDragging} />
+            <FieldGroup title="Measures" columns={measures} onEdit={editCalc} onDragging={setDragging} />
+            {codes.length > 0 && <FieldGroup title="Text as numbers" columns={codes} onEdit={editCalc} onDragging={setDragging} />}
+            <p className="muted small-text">Drag a field onto a shelf, or pick it from the shelf’s list.</p>
+          </>
+        )}
       </aside>
       {calcEditor && (
         <CalcFieldDialog
@@ -314,11 +348,12 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
                     aria-pressed={spec.chart === c.type}
                     tabIndex={c.type === pickerStop ? 0 : -1}
                     className={[spec.chart === c.type ? 'active' : '', c.planned ? 'planned' : ''].filter(Boolean).join(' ')}
-                    title={c.planned ? 'Preview: field wells only, the chart is not built yet' : undefined}
+                    title={c.planned ? `${c.label}: preview, field wells only, the chart is not built yet` : c.label}
                     onClick={() => update({ chart: c.type, ...calendarDate(c.type, spec, dataset), ...mapDefaults(c.type, rawSpec, dataset.columns) })}
                   >
                     <ChartIcon type={c.type} />
-                    {c.label}
+                    {/* On a narrow canvas only the chosen chart keeps its name on screen (styles.css); the others still have it for screen readers and as a tooltip. */}
+                    <span className="chart-label">{c.label}</span>
                   </button>
                 ))}
               </div>
@@ -431,7 +466,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
                 { label: 'Data rows as Excel', hint: rowsHint, onSelect: () => exportRows('xlsx') }
               ]}
             />
-            <button className="btn small" onClick={() => setDrivers((d) => !d)} aria-pressed={drivers}>
+            <button className="btn small" onClick={toggleDrivers} aria-pressed={drivers}>
               {drivers ? 'Hide' : 'Show'} drivers
             </button>
             <button className="btn small primary" onClick={() => onPin(chartTitle(spec), spec)}>
@@ -441,7 +476,7 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
           <ExportNotice status={exporter.status} onDismiss={exporter.dismiss} />
           {removed && removed.length > 0 && <RemovedNote names={removed} what="This chart" />}
           <ErrorBoundary compact title="This chart couldn’t be drawn" resetKey={[JSON.stringify(spec), dataset.id, dataset.columns, view]}>
-            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} height={chartHeight} />
+            <ChartView spec={spec} dataset={dataset} view={view} onPick={onPick} onResult={setResult} handle={handle} height={chartHeight} onClearFilters={() => update({ filters: [] })} />
           </ErrorBoundary>
           <HeightHandle
             label="Resize the chart height"
@@ -476,6 +511,14 @@ export function ExploreView({ dataset, spec: rawSpec, removed, setSpec, onPin, c
         />
       )}
     </div>
+  )
+}
+
+function PanelChevron({ direction }: { direction: 'left' | 'right' }): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+      <path d={direction === 'left' ? 'M8.5 3 4.5 7l4 4' : 'M5.5 3l4 4-4 4'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   )
 }
 
