@@ -156,7 +156,7 @@ function createWindow(): void {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1000,
+    minWidth: 720, // narrower than 900px the sidebar is the icon rail and the dashboard has one card per row (styles.css)
     minHeight: 640,
     title: 'Sightline',
     backgroundColor: '#0d0d0d',

@@ -136,7 +136,8 @@ The **SQL** tab runs read-only queries against the datasets that are open, for t
 
 ### Dashboard
 
-- **Layout.** Each card can be Half or Full width and Normal or Tall. Drag a card by its handle to reorder it, or focus the handle and use the arrow keys (the ← → buttons work too). **Add heading** and **Add text** insert notes between charts.
+- **Layout.** The page is a 12-column grid. Drag a card's right edge to snap its width to whole columns (3 to 12), or pick a width in the card's **Options** (⋯) menu, which also sets Normal or Tall height. Drag a card by its handle to reorder it, or focus the handle and use the arrow keys (Earlier/Later in Options work too). The tools show when you point at a card or tab to it. **Add heading** and **Add text** insert notes between charts.
+- **Command palette.** Ctrl+K opens a palette of every action; Ctrl+J jumps to a field or shelf on the Explore tab.
 - **Dashboard filters.** A filter bar above the grid applies to every chart from the same file (or worksheet). A chart's own filter on the same field overrides the shared one, and a chart can opt out. Optionally, clicking a mark on one chart sets a dashboard filter that the others follow.
 - **Export.** The **Export** menu in the dashboard bar saves the dashboard as PDF, PNG or HTML. All three follow the on-screen layout in a light theme (whatever the app theme), leave out the editing controls, and include a `Dashboard filters: ...` line when dashboard filters are active. A card in Table view is exported as its chart.
   - **PDF.** A4 landscape; a card is never split across pages.

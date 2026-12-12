@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ColumnProfile, DatasetInfo, DatasetProfile } from '../../../shared/types'
-import { compact, full, kindGlyph, percent } from '../lib/format'
+import { compact, dateText, full, kindGlyph, percent } from '../lib/format'
 import { CardSkeletons } from './Skeleton'
 
 export function ProfileView({ dataset, onExplore }: { dataset: DatasetInfo; onExplore: (column: ColumnProfile) => void }): React.JSX.Element {
@@ -99,8 +99,8 @@ function ColumnCard({ col, total, onExplore }: { col: ColumnProfile; total: numb
         )}
         {col.kind === 'temporal' && (
           <>
-            <Fact k="From" v={String(col.min ?? '–').slice(0, 10)} />
-            <Fact k="To" v={String(col.max ?? '–').slice(0, 10)} />
+            <Fact k="From" v={col.min === null || col.min === undefined ? '–' : dateText(col.min)} />
+            <Fact k="To" v={col.max === null || col.max === undefined ? '–' : dateText(col.max)} />
           </>
         )}
       </dl>

@@ -65,8 +65,13 @@ app.whenReady().then(async () => {
   await shot('1-legacy-pins-unchanged')
 
   // Size presets: chart 2 full width, chart 3 tall.
-  console.log(await click('[data-item="p2"] [aria-label="Width of Sales over time"] button:last-child'))
+  // (width, height and position are in each card's options menu)
+  console.log(await click('[data-item="p2"] [data-control="more"]'))
+  console.log(await js(`(() => { const s = document.querySelector('[data-item="p2"] .card-options select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '12'); s.dispatchEvent(new Event('change', { bubbles: true })); return 'ok' })()`))
+  console.log(await click('[data-item="p2"] [data-control="more"]'))
+  console.log(await click('[data-item="p3"] [data-control="more"]'))
   console.log(await click('[data-item="p3"] [aria-label="Height of Profit by region"] button:last-child'))
+  console.log(await click('[data-item="p3"] [data-control="more"]'))
   // Text blocks: a heading and a paragraph.
   console.log(await click('.dash-bar button:nth-of-type(1)'))
   await sleep(300)
@@ -87,8 +92,10 @@ app.whenReady().then(async () => {
   await key('Left')
   console.log('after Left:', JSON.stringify(await order()))
   // Button reorder
+  console.log(await click('[data-item="p5"] [data-control="more"]'))
   console.log(await click('[data-item="p5"] [data-control="earlier"]'))
   console.log('after p5 earlier button:', JSON.stringify(await order()), 'focus:', await focusedLabel())
+  console.log(await click('[data-item="p5"] [data-control="more"]'))
   await shot('3-keyboard-reorder')
 
   // Drag and drop with synthetic drag events: drag the text paragraph onto the first card.

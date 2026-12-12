@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnInfo, DatasetInfo, DataPageResult, DataSort } from '../../../shared/types'
-import { full, kindGlyph } from '../lib/format'
+import { alignsRight, cellText, kindGlyph } from '../lib/format'
+import { arrangeColumns, NO_VIEW, pinnedOffsets, pruneView, type ColumnView } from '../lib/dataColumns'
+import { PREF, readFlag, saveFlag } from '../lib/layoutPrefs'
+import { DataColumnsMenu } from './DataColumnsMenu'
+import { Icon } from './Icon'
 import { TableSkeletonRows } from './Skeleton'
 import './dataview.css'
 
@@ -9,13 +13,15 @@ const SEARCH_DELAY_MS = 250
 const MIN_COL = 60
 const ROWNUM_WIDTH = 64
 
+/** Which columns were pinned or hidden and how wide they were made, per dataset, so a visit to another tab does not undo it. Session only. */
+const remembered = new Map<string, { view: ColumnView; widths: Record<string, number> }>()
+
 /** Starting width of a column from its header and the longest value on the first page. */
 function initialWidth(col: ColumnInfo, rows: DataPageResult['rows']): number {
   // Header: glyph, name and sort arrow; body: the longest value on this page.
   let chars = (col.name.length * 8 + 76 - 28) / 7.6
   for (const r of rows) {
-    const v = r[col.name]
-    const len = v === null || v === undefined ? 4 : col.kind === 'numeric' ? full(Number(v)).length : String(v).length
+    const len = (cellText(col.kind, r[col.name]) ?? 'null').length
     if (len > chars) chars = len
   }
   return Math.min(Math.max(Math.round(chars * 7.6 + 28), 90), 320)
@@ -36,12 +42,22 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
-  const [widths, setWidths] = useState<Record<string, number>>({})
+  const [widths, setWidths] = useState<Record<string, number>>(() => remembered.get(dataset.id)?.widths ?? {})
+  const [view, setView] = useState<ColumnView>(() => remembered.get(dataset.id)?.view ?? NO_VIEW)
+  // Compact rows fit more of a big table on screen; the choice is kept between runs.
+  const [compact, setCompact] = useState(() => readFlag(PREF.dataCompact) ?? false)
   const request = useRef(0)
   const appliedSearch = useRef('')
 
   // The numeric codes of text columns are chart helpers, not part of the data.
   const columns = useMemo(() => dataset.columns.filter((c) => !c.coded), [dataset.columns])
+  // Drawn: the pinned columns first, none of the hidden ones.
+  const arranged = useMemo(() => arrangeColumns(columns, view), [columns, view])
+  const shownColumns = arranged.visible
+  useEffect(() => setView((v) => pruneView(v, columns.map((c) => c.name))), [columns])
+  useEffect(() => {
+    remembered.set(dataset.id, { view, widths })
+  }, [dataset.id, view, widths])
 
   // Debounce the search box; a new search starts again from the first page.
   useEffect(() => {
@@ -131,7 +147,15 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
   }
 
   const colWidth = (c: ColumnInfo): number => widths[c.name] ?? 140
-  const tableWidth = ROWNUM_WIDTH + columns.reduce((sum, c) => sum + colWidth(c), 0)
+  const tableWidth = ROWNUM_WIDTH + shownColumns.reduce((sum, c) => sum + colWidth(c), 0)
+  // A pinned column sticks where the ones before it end, after the row numbers.
+  const pinLeft = pinnedOffsets(shownColumns.map(colWidth), arranged.pinnedCount, ROWNUM_WIDTH)
+  const stick = (i: number): { className: string; style?: React.CSSProperties } =>
+    i < arranged.pinnedCount ? { className: `pinned${i === arranged.pinnedCount - 1 ? ' pinned-last' : ''}`, style: { left: pinLeft[i] } } : { className: '' }
+  const setDensity = (on: boolean): void => {
+    setCompact(on)
+    saveFlag(PREF.dataCompact, on)
+  }
 
   return (
     <div className="data-view">
@@ -161,9 +185,18 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
                     searching ? ` matching (${dataset.rowCount.toLocaleString()} in all)` : ''
                   }`}
         </span>
+        <DataColumnsMenu columns={columns} view={view} onChange={setView} />
+        <div className="segmented" role="group" aria-label="Row density">
+          <button className={!compact ? 'active' : ''} aria-pressed={!compact} title="Comfortable rows" onClick={() => setDensity(false)}>
+            <Icon name="rows" size={14} /> Comfortable
+          </button>
+          <button className={compact ? 'active' : ''} aria-pressed={compact} title="Compact rows: more rows on screen" onClick={() => setDensity(true)}>
+            Compact
+          </button>
+        </div>
         <span className="data-pager">
           <button className="btn" onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0 || !result} aria-label="Previous page">
-            ‹ Previous
+            <Icon name="chevron-left" size={14} /> Previous
           </button>
           <label className="data-jump muted small-text">
             Page
@@ -183,7 +216,7 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
             of {pages.toLocaleString()}
           </label>
           <button className="btn" onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={!result || page >= pages - 1} aria-label="Next page">
-            Next ›
+            Next <Icon name="chevron-right" size={14} />
           </button>
         </span>
       </div>
@@ -198,22 +231,24 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
       )}
 
       <div className={`table-scroll data-scroll${loading ? ' is-loading' : ''}`} aria-busy={loading}>
-        <table className="grid data-grid" style={{ width: tableWidth }}>
+        <table className={`grid data-grid${compact ? ' compact' : ''}`} style={{ width: tableWidth }}>
           <colgroup>
             <col style={{ width: ROWNUM_WIDTH }} />
-            {columns.map((c) => (
+            {shownColumns.map((c) => (
               <col key={c.name} style={{ width: colWidth(c) }} />
             ))}
           </colgroup>
           <thead>
             <tr>
               <th className="rownum">#</th>
-              {columns.map((c) => {
+              {shownColumns.map((c, i) => {
                 const dir = sort?.column === c.name ? sort.dir : null
+                const pin = stick(i)
                 return (
                   <th
                     key={c.name}
-                    className={`${c.kind === 'numeric' ? 'num' : ''}${dir ? ' sorted' : ''}`}
+                    className={[alignsRight(c.kind) ? 'num' : '', dir ? 'sorted' : '', pin.className].filter(Boolean).join(' ')}
+                    style={pin.style}
                     aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}
                   >
                     <button
@@ -225,6 +260,12 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
                         {kindGlyph(c.kind)}
                       </span>
                       <span className="th-name">{c.name}</span>
+                      {i < arranged.pinnedCount && (
+                        <span className="th-pin" title="Pinned to the left">
+                          <Icon name="pin" size={12} />
+                          <span className="sr-only">(pinned)</span>
+                        </span>
+                      )}
                       <span className="th-arrow" aria-hidden>
                         {dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}
                       </span>
@@ -247,11 +288,11 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
             {result?.rows.map((r, i) => (
               <tr key={result.offset + i}>
                 <td className="rownum">{(result.offset + i + 1).toLocaleString()}</td>
-                {columns.map((c) => {
-                  const v = r[c.name]
-                  const text = v === null || v === undefined ? null : c.kind === 'numeric' ? full(Number(v)) : String(v)
+                {shownColumns.map((c, ci) => {
+                  const text = cellText(c.kind, r[c.name])
+                  const pin = stick(ci)
                   return (
-                    <td key={c.name} className={c.kind === 'numeric' ? 'num' : ''} title={text ?? undefined}>
+                    <td key={c.name} className={[alignsRight(c.kind) ? 'num' : '', pin.className].filter(Boolean).join(' ')} style={pin.style} title={text ?? undefined}>
                       {text === null ? <span className="null">null</span> : text}
                     </td>
                   )
@@ -259,7 +300,7 @@ function DataGrid({ dataset }: { dataset: DatasetInfo }): React.JSX.Element {
               </tr>
             ))}
             {/* The first page is on its way: placeholder rows keep the table the size it will be. */}
-            {!result && !error && <TableSkeletonRows rows={12} columns={columns.length} />}
+            {!result && !error && <TableSkeletonRows rows={12} columns={shownColumns.length} />}
           </tbody>
         </table>
         {result && result.rows.length === 0 && !error && (

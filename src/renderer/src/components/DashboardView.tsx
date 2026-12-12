@@ -5,9 +5,11 @@ import { snapshotName, type DashboardSnapshot } from '../../../shared/dashboardS
 import { fitSpecToColumns } from '../../../shared/refresh'
 import {
   CARD_PX,
+  GRID_COLS,
   HEIGHTS,
   PAPER_CHART_PX,
-  WIDTHS,
+  WIDTH_PRESETS,
+  colsOf,
   customHeight,
   drawnHeight,
   indexOfItem,
@@ -22,9 +24,9 @@ import {
   setLayout,
   setTextStyle,
   updateText,
+  widthPatch,
   type CardHeight,
   type CardLayout,
-  type CardWidth,
   type TextBlock,
   type TextStyle
 } from '../lib/dashLayout'
@@ -34,8 +36,9 @@ import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ExportMenu } from './ExportMenu'
-import { HeightHandle, WidthHandle } from './ResizeHandle'
+import { ColumnsHandle, HeightHandle } from './ResizeHandle'
 import { collectSnapshot, settleCharts } from '../lib/snapshotDom'
+import { Icon } from './Icon'
 import { RemovedNote } from './RemovedNote'
 
 interface Props {
@@ -52,7 +55,6 @@ interface Props {
 
 type Drop = { id: string; place: 'before' | 'after' } | null
 
-const WIDTH_LABEL: Record<CardWidth, string> = { half: 'Half', full: 'Full' }
 const HEIGHT_LABEL: Record<CardHeight, string> = { normal: 'Normal', tall: 'Tall' }
 const DRAG_TYPE = 'application/x-sightline-card'
 
@@ -63,6 +65,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   const [tables, setTables] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop>(null)
+  // The card whose options are open (one at a time). It is kept here, not in the card, so it stays open while a move re-inserts the card.
+  const [menuFor, setMenuFor] = useState<string | null>(null)
   // The size a card is being dragged to. It is shown while the pointer is down and only saved (one undo step) when it is released.
   const [live, setLive] = useState<{ id: string; patch: CardLayout } | null>(null)
   // After a keyboard move React re-inserts the card's DOM node, which drops focus; put it back.
@@ -91,6 +95,27 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
       delete host.__sightlineSnapshot
     }
   }, [])
+
+  // The options close on a click outside them and on Escape (focus goes back to the button that opened them).
+  useEffect(() => {
+    if (menuFor === null) return
+    const outside = (e: MouseEvent): void => {
+      if (!(e.target as Element).closest?.('.card-more')) setMenuFor(null)
+    }
+    const escape = (e: KeyboardEvent): void => {
+      // Escape anywhere in the card whose options are open (focus may be on its handle or its title, not in the options).
+      if (e.key !== 'Escape' || !(e.target as Element).closest?.(`[data-item="${CSS.escape(menuFor)}"]`)) return
+      e.preventDefault()
+      setMenuFor(null)
+      root.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(menuFor)}"] [data-control="more"]`)?.focus()
+    }
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menuFor])
 
   useLayoutEffect(() => {
     const want = refocus.current
@@ -146,7 +171,8 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
       const r = e.currentTarget.getBoundingClientRect()
-      const side = resolveLayout(item).w === 'half' ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height
+      // Side by side with others: the drop marker is at the card's left or right edge; a card that fills its row, above or below.
+      const side = colsOf(item) < GRID_COLS ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height
       const place = side < 0.5 ? 'before' : 'after'
       setDrop((d) => (d && d.id === item.id && d.place === place ? d : { id: item.id, place }))
     },
@@ -174,14 +200,22 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
       return next
     })
 
+  /**
+   * The card's toolbar: the drag handle, and one "Options" button for everything else (move, width, height, view, remove).
+   * Both fade in when the card is pointed at or has keyboard focus (styles.css), so a card reads as its chart first; they stay
+   * in the tab order and the options keep their labels, so nothing is lost to a keyboard or a screen reader.
+   */
   const controls = (item: DashItem): React.JSX.Element => {
     const l = resolveLayout(item)
     const i = indexOfItem(pins, item.id)
     const name = titleOf(item)
+    const cols = colsOf(showing(item))
+    const open = menuFor === item.id
+    const panel = `options-${item.id}`
     // Choosing a preset height gives up a dragged one.
-    const sizeSet = (patch: { w?: CardWidth; h?: CardHeight }): void => onChange((items) => setLayout(items, item.id, patch.h ? { ...patch, px: undefined } : patch))
+    const heightSet = (h: CardHeight): void => onChange((items) => setLayout(items, item.id, { h, px: undefined }))
     return (
-      <div className="card-tools no-print">
+      <div className={`card-tools no-print${open ? ' open' : ''}`}>
         <button
           className="btn small ghost drag-handle"
           data-control="handle"
@@ -206,56 +240,108 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             move(item.id, delta, 'handle')
           }}
         >
-          ⠿
+          <Icon name="grip" />
         </button>
-        <button className="btn small ghost" data-control="earlier" disabled={i <= 0} aria-label={`Move ${name} earlier`} title="Move earlier" onClick={() => move(item.id, -1, 'earlier')}>
-          ←
-        </button>
-        <button className="btn small ghost" data-control="later" disabled={i >= pins.length - 1} aria-label={`Move ${name} later`} title="Move later" onClick={() => move(item.id, 1, 'later')}>
-          →
-        </button>
-        <div className="segmented" role="group" aria-label={`Width of ${name}`}>
-          {WIDTHS.map((w) => (
-            <button key={w} className={l.w === w ? 'active' : ''} aria-pressed={l.w === w} onClick={() => sizeSet({ w })}>
-              {WIDTH_LABEL[w]}
-            </button>
-          ))}
+        <div className="card-more">
+          <button
+            className="btn small ghost"
+            data-control="more"
+            aria-expanded={open}
+            aria-controls={open ? panel : undefined}
+            aria-label={`Options for ${name}`}
+            title="Move, resize, view as a table, remove"
+            onClick={() => setMenuFor(open ? null : item.id)}
+          >
+            <Icon name="more" />
+          </button>
+          {open && (
+            <div className="popover card-options" id={panel} role="group" aria-label={`Options for ${name}`}>
+              <div className="opt-row">
+                <span className="opt-label">Position</span>
+                <span className="opt-controls">
+                  <button className="btn small" data-control="earlier" disabled={i <= 0} aria-label={`Move ${name} earlier`} title="Move earlier" onClick={() => move(item.id, -1, 'earlier')}>
+                    <Icon name="chevron-left" size={14} /> Earlier
+                  </button>
+                  <button className="btn small" data-control="later" disabled={i >= pins.length - 1} aria-label={`Move ${name} later`} title="Move later" onClick={() => move(item.id, 1, 'later')}>
+                    Later <Icon name="chevron-right" size={14} />
+                  </button>
+                </span>
+              </div>
+              <div className="opt-row">
+                <label className="opt-label" htmlFor={`${panel}-width`}>
+                  Width
+                </label>
+                <select id={`${panel}-width`} data-control="width" value={cols} aria-label={`Width of ${name}`} onChange={(e) => onChange((items) => setLayout(items, item.id, widthPatch(Number(e.target.value))))}>
+                  {!WIDTH_PRESETS.some((p) => p.cols === cols) && <option value={cols}>{cols} of 12 columns</option>}
+                  {WIDTH_PRESETS.map((p) => (
+                    <option key={p.cols} value={p.cols}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {isTextBlock(item) ? (
+                <div className="opt-row">
+                  <span className="opt-label">Style</span>
+                  <div className="segmented" role="group" aria-label="Text style">
+                    {(['heading', 'text'] as TextStyle[]).map((s) => (
+                      <button key={s} className={item.style === s ? 'active' : ''} aria-pressed={item.style === s} onClick={() => onChange((items) => setTextStyle(items, item.id, s))}>
+                        {s === 'heading' ? 'Heading' : 'Text'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="opt-row">
+                    <span className="opt-label">Height</span>
+                    <div className="segmented" role="group" aria-label={`Height of ${name}`}>
+                      {HEIGHTS.map((h) => (
+                        <button key={h} className={l.h === h && customHeight(item) === undefined ? 'active' : ''} aria-pressed={l.h === h && customHeight(item) === undefined} onClick={() => heightSet(h)}>
+                          {HEIGHT_LABEL[h]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="opt-row">
+                    <span className="opt-label">Show as</span>
+                    <div className="segmented" role="group" aria-label={`View of ${name}`}>
+                      {(['chart', 'table'] as const).map((v) => (
+                        <button key={v} className={(v === 'table') === tables.has(item.id) ? 'active' : ''} aria-pressed={(v === 'table') === tables.has(item.id)} onClick={() => toggleTable(item.id, v === 'table')}>
+                          {v === 'table' ? 'Table' : 'Chart'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+              <div className="opt-row">
+                <button
+                  className="btn small danger-text"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => {
+                    setMenuFor(null)
+                    onChange((items) => removeItem(items, item.id))
+                  }}
+                >
+                  Remove from the dashboard
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-        {isTextBlock(item) ? (
-          <div className="segmented" role="group" aria-label="Text style">
-            {(['heading', 'text'] as TextStyle[]).map((s) => (
-              <button key={s} className={item.style === s ? 'active' : ''} aria-pressed={item.style === s} onClick={() => onChange((items) => setTextStyle(items, item.id, s))}>
-                {s === 'heading' ? 'Heading' : 'Text'}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <>
-            <div className="segmented" role="group" aria-label={`Height of ${name}`}>
-              {HEIGHTS.map((h) => (
-                <button key={h} className={l.h === h ? 'active' : ''} aria-pressed={l.h === h} onClick={() => sizeSet({ h })}>
-                  {HEIGHT_LABEL[h]}
-                </button>
-              ))}
-            </div>
-            <div className="segmented" role="group" aria-label={`View of ${name}`}>
-              {(['chart', 'table'] as const).map((v) => (
-                <button key={v} className={(v === 'table') === tables.has(item.id) ? 'active' : ''} aria-pressed={(v === 'table') === tables.has(item.id)} onClick={() => toggleTable(item.id, v === 'table')}>
-                  {v === 'table' ? 'Table' : 'Chart'}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        <button className="btn small ghost" onClick={() => onChange((items) => removeItem(items, item.id))} aria-label={`Remove ${name}`}>
-          Remove
-        </button>
       </div>
     )
   }
 
   /** The item as it looks right now: the size being dragged to, if any, over the saved one. */
   const showing = (item: DashItem): DashItem => (live && live.id === item.id ? { ...item, layout: { ...item.layout, ...live.patch } } : item)
+
+  /** How many of the grid's 12 columns the card spans, as the CSS variable the grid reads and as `data-cols` for the exports. */
+  const spanProps = (item: DashItem): { style: React.CSSProperties; 'data-cols': number } => {
+    const cols = colsOf(showing(item))
+    return { style: { '--cols': cols } as React.CSSProperties, 'data-cols': cols }
+  }
 
   const itemClass = (item: DashItem): string => {
     const mark = drop && drop.id === item.id ? ` drop-${drop.place}` : ''
@@ -273,7 +359,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   }
 
   const textCard = (block: TextBlock): React.JSX.Element => (
-    <section className={`${itemClass(block)} text-card ${block.style}${block.text.trim() ? '' : ' blank'}`} key={block.id} data-item={block.id} {...dragProps(block)}>
+    <section className={`${itemClass(block)} text-card ${block.style}${block.text.trim() ? '' : ' blank'}`} key={block.id} data-item={block.id} {...spanProps(block)} {...dragProps(block)}>
       {controls(block)}
       {block.style === 'heading' ? (
         <input
@@ -310,7 +396,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     const merged = ds ? mergeFilters(shared, spec.filters, ds.columns.map((c) => c.name), inherit) : null
     const patch = (fields: Partial<Pin>): void => onChange((items) => items.map((x) => (x.id === pin.id && !isTextBlock(x) ? { ...x, ...fields } : x)))
     return (
-      <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...dragProps(pin)}>
+      <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...spanProps(pin)} {...dragProps(pin)}>
         <header>
           <input
             className="title-input"
@@ -395,10 +481,10 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
           onChange={(px, final) => dragSize(pin.id, { px }, final)}
           onReset={() => onChange((items) => setLayout(items, pin.id, { h: 'normal', px: undefined }))}
         />
-        <WidthHandle
+        <ColumnsHandle
           label={`Resize the width of ${pin.title || 'this chart'}`}
-          width={resolveLayout(showing(pin)).w}
-          onChange={(w, final) => dragSize(pin.id, { w }, final)}
+          cols={colsOf(showing(pin))}
+          onChange={(cols, final) => dragSize(pin.id, widthPatch(cols), final)}
         />
       </section>
     )
@@ -461,7 +547,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
         />
       </div>
       <p className="hint no-print">
-        Drag a card by its ⠿ handle to reorder, or focus the handle and use the arrow keys. Half and Full set the width; Tall gives a chart more height. Or drag a chart’s bottom edge to make it any height, and its right edge to switch between half and full width. The PDF, PNG and HTML exports follow this layout, except that a chart is drawn at most {PAPER_CHART_PX}px tall there so a card fits on a PDF page.
+        Point at a card, or tab to it, to show its drag handle and its options (⋯). Drag the handle to reorder, or focus it and use the arrow keys. The page is a 12-column grid: drag a chart’s right edge to snap its width to whole columns (or use the arrow keys on that edge), and its bottom edge to make it any height. The options also set the width and a Tall height, switch to a table, and remove the card. The PDF, PNG and HTML exports follow this layout, except that a chart is drawn at most {PAPER_CHART_PX}px tall there so a card fits on a PDF page.
       </p>
       {files.length > 0 && (
         <div className="shared-filters no-print">

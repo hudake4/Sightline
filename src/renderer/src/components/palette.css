@@ -1,0 +1,15 @@
+/* Command palette (Ctrl+K) and the field jump (Ctrl+J): a search box over a list, near the top of the window. */
+.modal-backdrop.palette-backdrop { place-items: start center; padding: 12vh 16px 16px; }
+.modal.palette { width: min(560px, 100%); max-width: 560px; padding: var(--sp-2); gap: var(--sp-2); overflow: hidden; }
+.palette-input { width: 100%; padding: 9px 12px; font-size: var(--fs-lg); background: var(--surface); border: 1px solid var(--axis); border-radius: var(--r-md); color: var(--ink); }
+.palette-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.palette-list { list-style: none; margin: 0; padding: 0; max-height: min(52vh, 380px); overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.palette-list:empty { display: none; }
+.palette-list li { display: flex; align-items: baseline; gap: var(--sp-2); padding: 7px 10px; border-radius: var(--r-sm); cursor: pointer; color: var(--ink); }
+.palette-list li.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.palette-group { flex: none; min-width: 3.6em; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.palette-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-list kbd { flex: none; }
+.palette-empty { margin: 0; padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+.palette-foot { margin: 0; padding: 0 var(--sp-2) 2px; }
+.palette-foot kbd { padding: 0 4px; }

@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import type { CardWidth } from '../lib/dashLayout'
+import { GRID_COLS, MIN_COLS } from '../lib/dashLayout'
 
 // Drag handles for the edges of a chart card. Both report a live value while the pointer is down (`final` false) and
 // the settled one when it is released or a key is pressed (`final` true), so callers can preview a drag without
@@ -179,15 +179,22 @@ export function PixelWidthHandle({ label, min, max, value, onChange, onReset }: 
   )
 }
 
-interface WidthProps {
+interface ColumnsProps {
   label: string
-  width: CardWidth
-  onChange: (width: CardWidth, final: boolean) => void
+  /** How many of the grid's columns the card spans now. */
+  cols: number
+  onChange: (cols: number, final: boolean) => void
 }
 
-/** The strip along a dashboard card's right edge. The grid has two columns, so the width snaps between Half and Full. */
-export function WidthHandle({ label, width, onChange }: WidthProps): React.JSX.Element {
-  const drag = useRef<{ startX: number; startWidth: number; gridWidth: number; width: CardWidth; started: CardWidth } | null>(null)
+/** The gap between dashboard cards, in px (`.dash-grid` in styles.css). */
+const GRID_GAP = 14
+
+/**
+ * The strip along a dashboard card's right edge. The grid has 12 columns and the card's width snaps to whole columns (3 to
+ * 12) as the edge is dragged. With the keyboard, Left and Right change it by one column and Shift by three.
+ */
+export function ColumnsHandle({ label, cols, onChange }: ColumnsProps): React.JSX.Element {
+  const drag = useRef<{ startX: number; startWidth: number; unit: number; cols: number; started: number } | null>(null)
 
   return (
     <div
@@ -195,9 +202,12 @@ export function WidthHandle({ label, width, onChange }: WidthProps): React.JSX.E
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      aria-valuetext={width === 'full' ? 'Full width' : 'Half width'}
+      aria-valuemin={MIN_COLS}
+      aria-valuemax={GRID_COLS}
+      aria-valuenow={cols}
+      aria-valuetext={`${cols} of ${GRID_COLS} columns`}
       tabIndex={0}
-      title="Drag to make the card half or full width"
+      title="Drag to change the card width in grid columns; double-click for half width"
       onPointerDown={(e) => {
         if (e.button !== 0) return
         const card = e.currentTarget.closest<HTMLElement>('.dash-item')
@@ -205,16 +215,16 @@ export function WidthHandle({ label, width, onChange }: WidthProps): React.JSX.E
         if (!card || !grid) return
         e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = { startX: e.clientX, startWidth: card.getBoundingClientRect().width, gridWidth: grid.getBoundingClientRect().width, width, started: width }
+        const unit = (grid.getBoundingClientRect().width + GRID_GAP) / GRID_COLS
+        drag.current = { startX: e.clientX, startWidth: card.getBoundingClientRect().width, unit, cols, started: cols }
         e.currentTarget.classList.add('active')
       }}
       onPointerMove={(e) => {
         const d = drag.current
         if (!d) return
-        // Past three quarters of the grid the card spans both columns.
-        const next: CardWidth = d.startWidth + e.clientX - d.startX > d.gridWidth * 0.75 ? 'full' : 'half'
-        if (next === d.width) return
-        d.width = next
+        const next = clamp((d.startWidth + e.clientX - d.startX + GRID_GAP) / d.unit, MIN_COLS, GRID_COLS)
+        if (next === d.cols) return
+        d.cols = next
         onChange(next, false)
       }}
       onPointerUp={(e) => {
@@ -223,19 +233,22 @@ export function WidthHandle({ label, width, onChange }: WidthProps): React.JSX.E
         drag.current = null
         e.currentTarget.classList.remove('active')
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-        if (d.width !== d.started) onChange(d.width, true)
+        if (d.cols !== d.started) onChange(d.cols, true)
       }}
       onPointerCancel={(e) => {
         const d = drag.current
         drag.current = null
         e.currentTarget.classList.remove('active')
-        if (d && d.width !== d.started) onChange(d.started, true)
+        if (d && d.cols !== d.started) onChange(d.started, true)
       }}
+      onDoubleClick={() => cols !== GRID_COLS / 2 && onChange(GRID_COLS / 2, true)}
       onKeyDown={(e) => {
-        const next: CardWidth | null = e.key === 'ArrowRight' ? 'full' : e.key === 'ArrowLeft' ? 'half' : null
-        if (!next) return
+        const step = e.shiftKey ? 3 : 1
+        const delta = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
+        if (!delta) return
         e.preventDefault()
-        if (next !== width) onChange(next, true)
+        const next = clamp(cols + delta, MIN_COLS, GRID_COLS)
+        if (next !== cols) onChange(next, true)
       }}
     >
       <span className="grip" aria-hidden="true" />

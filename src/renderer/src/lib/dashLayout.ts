@@ -1,16 +1,44 @@
 // Dashboard layout logic: ordering, size presets and text blocks. Pure functions over a list of
 // items so it can be tested without Electron or React (scripts/test-dash-layout.mts).
 
+// The dashboard is a grid of GRID_COLS columns; a card spans MIN_COLS to GRID_COLS of them: `half` is 6 and `full` is 12.
+// Defined with the exports (shared/dashboardSnapshot.ts) so the page and the files cannot disagree.
+import { GRID_COLS, MIN_COLS } from '../../../shared/dashboardSnapshot.ts'
+export { GRID_COLS, MIN_COLS }
+
 export type CardWidth = 'half' | 'full'
 export type CardHeight = 'normal' | 'tall'
 export type TextStyle = 'heading' | 'text'
 
+/** The widths offered in a card's options, in columns: a quarter, a third, a half, two thirds, three quarters, the whole row. */
+export const WIDTH_PRESETS: { cols: number; label: string }[] = [
+  { cols: 3, label: '¼ width' },
+  { cols: 4, label: '⅓ width' },
+  { cols: 6, label: '½ width' },
+  { cols: 8, label: '⅔ width' },
+  { cols: 9, label: '¾ width' },
+  { cols: 12, label: 'Full width' }
+]
+
 /** Stored layout. Every field is optional so older saved pins (which have none) keep today's look. */
 export interface CardLayout {
   w?: CardWidth
+  /** The width in grid columns (3 to 12), when it is neither half nor full. It wins over `w`; half and full are stored as `w`. */
+  cols?: number
   h?: CardHeight
   /** A chart height in px the user dragged the card's bottom edge to. It replaces `h` until a preset is chosen again. */
   px?: number
+}
+
+/** A stored column count if it is a whole number from `MIN_COLS` to `GRID_COLS`, else undefined. */
+export function cleanCols(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= MIN_COLS && raw <= GRID_COLS ? raw : undefined
+}
+
+/** The layout fields that give a card `cols` columns: half and full keep their old names, so older versions still read them. */
+export function widthPatch(cols: number): CardLayout {
+  const n = Math.min(GRID_COLS, Math.max(MIN_COLS, Math.round(cols)))
+  return n === GRID_COLS ? { w: 'full', cols: undefined } : n === GRID_COLS / 2 ? { w: 'half', cols: undefined } : { w: undefined, cols: n }
 }
 
 /** Bounds of a dragged chart height on screen. */
@@ -69,10 +97,17 @@ export function isTextBlock(item: LayoutItem): item is TextBlock {
 /** Effective layout with defaults filled in: charts are half width and normal height, text is full width. */
 export function resolveLayout(item: LayoutItem): ResolvedLayout {
   const l = item.layout
+  const cols = cleanCols(l?.cols)
   return {
-    w: l?.w === 'half' || l?.w === 'full' ? l.w : isTextBlock(item) ? 'full' : 'half',
+    // A card with its own column count is "full" only when it fills the row; the exports and drop markers use this.
+    w: cols !== undefined ? (cols >= GRID_COLS ? 'full' : 'half') : l?.w === 'half' || l?.w === 'full' ? l.w : isTextBlock(item) ? 'full' : 'half',
     h: l?.h === 'tall' || l?.h === 'normal' ? l.h : 'normal'
   }
+}
+
+/** How many of the 12 grid columns the card spans. */
+export function colsOf(item: LayoutItem): number {
+  return cleanCols(item.layout?.cols) ?? (resolveLayout(item).w === 'full' ? GRID_COLS : GRID_COLS / 2)
 }
 
 export function indexOfItem(items: readonly LayoutItem[], id: string): number {
@@ -135,13 +170,15 @@ export function setTextStyle<T extends LayoutItem>(items: T[], id: string, style
 /** Keep only the valid width / height values of a stored layout (a dragged height is clamped); undefined when none are left. */
 export function cleanLayout(raw: unknown): CardLayout | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const { w, h, px } = raw as Record<string, unknown>
+  const { w, cols, h, px } = raw as Record<string, unknown>
   const out: CardLayout = {}
   if (w === 'half' || w === 'full') out.w = w
+  const width = cleanCols(cols)
+  if (width !== undefined) out.cols = width
   if (h === 'normal' || h === 'tall') out.h = h
   const height = cleanPx(px)
   if (height !== undefined) out.px = height
-  return out.w || out.h || out.px ? out : undefined
+  return out.w || out.cols || out.h || out.px ? out : undefined
 }
 
 /**
@@ -172,7 +209,7 @@ export function sanitizeItems<T extends LayoutItem>(raw: unknown): T[] {
   return out
 }
 
-/** CSS classes for an item's card: width and height presets. */
+/** CSS classes for an item's card: width and height presets (`w-full` when the card fills the row; its column count is set separately). */
 export function layoutClass(item: LayoutItem): string {
   const l = resolveLayout(item)
   return `w-${l.w} h-${l.h}`

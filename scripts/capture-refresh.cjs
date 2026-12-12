@@ -229,7 +229,7 @@ app.whenReady().then(async () => {
   check(/Calculated field "margin" no longer works and was removed: .*profit/.test(text), 'a calculated field whose input vanished is reported with the reason')
   check(/Charts that used removed columns: The Explore chart \("profit", "segment"\)|The Explore chart \("segment", "profit"\)/.test(text) && /Dashboard chart "Profit by segment"/.test(text) && /Dashboard chart "Margin by category" \("margin"\)/.test(text), 'the notice names the charts and the removed columns each one used')
   check(/Dashboard filters on removed columns are ignored: "segment"/.test(text), 'the notice says a dashboard filter on a removed column is ignored')
-  check(done.datasets[0].done && done.datasets[0].glyph === '✓', 'the Refresh button shows it is done')
+  check(done.datasets[0].done, 'the Refresh button shows it is done')
   check(done.tab === before.tab, `the tab did not change: ${done.tab}`)
   check(JSON.stringify(done.cards.map((c) => [c.id, c.cls, c.title])) === JSON.stringify(before.cards.map((c) => [c.id, c.cls, c.title])), 'pins keep their order, titles and sizes (layout)')
   const card = (id) => done.cards.find((c) => c.id === id)

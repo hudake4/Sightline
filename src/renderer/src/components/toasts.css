@@ -1,4 +1,4 @@
-﻿/* Toasts: short-lived notes in the bottom-right corner. They carry the `notice warn` classes too (scripts read them), so the
+/* Toasts: short-lived notes in the bottom-right corner. They carry the `notice warn` classes too (scripts read them), so the
    rules below out-rank the banner styles. */
 .toasts { position: fixed; right: var(--sp-4); bottom: var(--sp-4); z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); width: min(420px, calc(100vw - 2 * var(--sp-4))); pointer-events: none; }
 .toasts .toast.notice { pointer-events: auto; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--sp-3); width: 100%; margin: 0; padding: 10px 12px; background: var(--raised); color: var(--ink); border: 1px solid var(--axis); border-left: 3px solid var(--warn); border-radius: var(--r-md); box-shadow: var(--shadow-pop); font-size: var(--fs-md); animation: toast-in 0.16s ease-out; }
@@ -9,3 +9,4 @@
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .toasts .toast.notice { animation: none; } }
 
+@media screen and (max-width: 900px) { .toasts { left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); width: auto; } }

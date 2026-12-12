@@ -14,6 +14,30 @@ const densityFmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 
 export const density = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : densityFmt.format(n))
 export const percent =(n: number, digits = 0): string => `${(n * 100).toFixed(digits)}%`
 
+/**
+ * A date or timestamp as the charts name it: the day as `2024-03-09`, and the time after it only when it is not midnight
+ * (`2024-03-09 14:30`, with seconds only when there are some). Anything that is not date-shaped comes back as it was.
+ */
+export function dateText(v: unknown): string {
+  const s = String(v)
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(.*)$/.exec(s)
+  if (!m) return s
+  const [, day, hh, mm, ss = '00', zone] = m
+  if (hh === '00' && mm === '00' && ss === '00') return day
+  return `${day} ${hh}:${mm}${ss === '00' ? '' : `:${ss}`}${zone}`
+}
+
+/** What a table cell shows for a value of a column of this kind: numbers and dates in the charts' own format, `null` for no value. */
+export function cellText(kind: ColumnKind, v: unknown): string | null {
+  if (v === null || v === undefined) return null
+  if (kind === 'numeric') return full(Number(v))
+  if (kind === 'temporal') return dateText(v)
+  return String(v)
+}
+
+/** True for the kinds of column whose values line up to the right in a table (numbers and dates). */
+export const alignsRight = (kind: ColumnKind): boolean => kind === 'numeric' || kind === 'temporal'
+
 export const AGG_LABEL: Record<Agg, string> = {
   sum: 'Sum',
   avg: 'Average',
