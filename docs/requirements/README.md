@@ -66,7 +66,7 @@ These were written by reading the source, the README, `CLAUDE.md` and the test s
 
 ## Related issues
 
-- [#103](https://github.com/hudake4/Sightline/issues/103) · [#104](https://github.com/hudake4/Sightline/issues/104): follow-ups found while reading the code (a README database section and out-of-date chart documentation).
+- [#103](https://github.com/hudake4/Sightline/issues/103) (out-of-date chart design note) and [#104](https://github.com/hudake4/Sightline/issues/104) (README had no database section): found while reading the code, and fixed together with the other README differences in one documentation pull request.
 
 ## Keeping this current
 

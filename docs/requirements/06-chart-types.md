@@ -1,6 +1,6 @@
 # 06 · Chart types and chart overlays
 
-Area prefix: `REQ-CHT`. Twenty chart types: 12 *legacy* types with hand-written branches (`db.ts`, `chartOption.ts`) and 8 *extended* types plugged in through three registries (`src/shared/charts`, `src/main/charts`, `src/renderer/src/lib/charts`). See `docs/chart-types-design.md` (stale in places, issue #103).
+Area prefix: `REQ-CHT`. Twenty chart types: 12 *legacy* types with hand-written branches (`db.ts`, `chartOption.ts`) and 8 *extended* types plugged in through three registries (`src/shared/charts`, `src/main/charts`, `src/renderer/src/lib/charts`). See `docs/chart-types-design.md` for the registries and the field-well model.
 
 ## Common rules
 
