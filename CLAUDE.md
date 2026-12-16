@@ -38,5 +38,26 @@ same task, once the UI change is committed or its PR is open; do not leave it fo
 - If an open media-refresh issue already covers the same screens, comment on it with the new change instead of opening a duplicate.
 - Mention the issue number/link in your final reply.
 
+## Every PR must touch the requirements
+`docs/requirements/` is the written spec (format and ID rules in `docs/requirements/README.md`). Every PR must
+change it in at least one of these ways, in the same PR as the code:
+
+- add a new requirement (next unused ID in its area; never renumber or reuse IDs),
+- modify an existing scenario (or the requirement it belongs to) so it matches the new behaviour, or
+- add a new scenario to an existing requirement.
+
+Also update the requirement's **Source** and **Test** line, and the counts table in `docs/requirements/README.md`
+when you add or remove a requirement. A bug fix normally modifies or adds a scenario for the case that was wrong.
+
+Exemption: a PR with no behaviour change (internal refactor, dependency bump, CI or build config, tests only, or
+docs that are not the requirements) may skip this. Say "No requirements change: <reason>" in the PR description.
+Do not use the exemption for anything a user or tester could observe.
+
+CI enforces this (`Requirements change` job in `.github/workflows/checks.yml`): it fails unless the PR changes a
+numbered file `docs/requirements/NN-*.md` (the folder's `README.md` alone does not count) or the PR description
+has a line starting `No requirements change:` followed by a reason. Editing the description re-runs the check.
+The job is skipped (so it passes) for the release-please Release PR (head branch `release-please--*`) and for
+Dependabot, which never change behaviour.
+
 ## Stack
 electron-vite, React 19, TypeScript, DuckDB (`@duckdb/node-api`, main process), ECharts, exceljs (not SheetJS `xlsx`: unfixed advisories).
