@@ -1,6 +1,6 @@
 # 03 · Open database
 
-Area prefix: `REQ-DB`. Introduced by issue #64. The README does not describe this feature yet (issue #104).
+Area prefix: `REQ-DB`. Introduced by issue #64. The README's **Open database** section describes it.
 
 ## REQ-DB-001 · Entry points
 The system shall offer **Open database…** in the sidebar's Add data menu, on the Welcome screen and in the command palette.

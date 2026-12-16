@@ -15,13 +15,7 @@ Issue #27 adds eight specialised charts: Sankey, sunburst, radar, candlestick, p
 
 `db.chart()`, `buildOption()`, `ChartView` (readiness, prompt, click, Table view) and `ExploreView` (shelves, fit, Aggregate / time-bin controls, row-count note, hints, picker) check `isExtendedChart(spec.chart)` first and dispatch to the registries. For the legacy types they fall through to the code that was already there.
 
-All eight types are already registered, as **placeholders**:
-
-- the definition has `status: 'planned'`
-- the query module is `planned('<type>')`, which rejects with "<Label> charts are not available yet"
-- the renderer module is `planned('<type>')`, which shows a short message
-
-Planned types are left out of the chart-type picker except in dev builds (`npm run dev`), or when `localStorage['sightline.previewCharts'] === '1'`. When shown, they have dashed buttons and live field wells, and they never run a query.
+All eight types are built: each definition has `status: 'ready'` and its own query and renderer module, and every one is in the chart-type picker. The `planned('<type>')` helpers in `src/main/charts/planned.ts` and `src/renderer/src/lib/charts/planned.ts` are the way to register a type that is not built yet (a placeholder whose query rejects with "<Label> charts are not available yet" and whose renderer shows a short message); no type uses them now. The picker lists only types whose `status` is `ready`, so a type registered that way stays out of it until it is built.
 
 ## The field-well model
 
@@ -87,7 +81,7 @@ Every field name must go through `sql.ident`, and every value through `sql.lit`.
 
 ## Per-chart wells and where each plugs in
 
-| Type (`ChartType`) | Wells (id · accepts · min–max) | Agg / bin | Planned result | Notes |
+| Type (`ChartType`) | Wells (id · accepts · min–max) | Agg / bin | Result | Notes |
 |---|---|---|---|---|
 | `sankey` | `levels` · dimension · 2–4; `y` · measure · 0–1 | agg | `pathRows` → `{ path, y }` | Renderer: a node per (level, value) and a link per adjacent pair. A `pick` can return filters for both ends. |
 | `sunburst` | `levels` · dimension · 2–4 (inner → outer); `y` · measure · 0–1 | agg | `pathRows` → `{ path, y }` (leaves) | The renderer builds the tree and sums the parents. Keep `perLevel` small (about 8). |
@@ -99,6 +93,8 @@ Every field name must go through `sql.ident`, and every value through `sql.lit`.
 | `map` | `x` · dimension · 0–1, or `lat` + `lon` · numeric · 0–1 each; `y` · measure · 0–1; `color` · dimension · 0–1 (points only) | agg | `{ x: region, y }` or `{ v: [lat, lon], y, n, c? }` | Custom `isReady`. Bundled GeoJSON is registered in the renderer. Put region-name matching in a shared helper. More than 5,000 locations are grouped into the finest grid of cells that fits (`stats.cell`), so every row counts. Display settings live in `spec.options`: `mapStyle` (`heat` for a density heatmap), `mapScale` (`log`, `quantile`) and `mapReverse`; see `shared/charts/map.ts`. |
 
 ### Building one chart type: checklist
+
+This is how the eight types were built, and how another type would be added: register it as a placeholder first, then follow the steps.
 
 1. `src/main/charts/<type>.ts`: replace `planned('<type>')` with a `ChartQuery`. Prefer the shapes in `shapes.ts`. Throw readable errors for unusable input.
 2. `src/renderer/src/lib/charts/<type>.ts`: replace `planned('<type>')` with `{ option, pick?, table? }`. Build on `../chartKit.ts` (`base`, `groups`, axes, `escapeHtml` for every data string in tooltips, `rampColor`), and on `CATEGORICAL`, `SEQUENTIAL` and `CHROME` from `../theme.ts`. Check both light and dark.
