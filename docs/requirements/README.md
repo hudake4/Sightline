@@ -42,7 +42,7 @@ The system shall …                      ← the "shall" statement
 | 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 18 |
 | | **Total** | | **263** |
 
-To recount after editing: `Select-String -Path docs/requirements/*.md -Pattern '^## REQ-' | Measure-Object`.
+To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Pattern '^## REQ-' | Measure-Object` (the pattern `[0-9]*` leaves out this file, whose example heading above would otherwise be counted too).
 
 ## Known limitations and unverified items
 
@@ -62,7 +62,9 @@ Requirements whose only test is `manual`, or that rely on screenshot scripts, ar
 
 ## Provenance and caveats
 
-These were written by reading the source, the README, `CLAUDE.md` and the test scripts. They have not been run against the app one by one. Where code and README disagreed, the code was taken as correct. Some areas (the Explore field-well model, chart option builders, Insights ranking details) were summarised from their entry points rather than read line by line, so check a requirement against its **Source** before relying on a specific number.
+These were written by reading the source, the README, `CLAUDE.md` and the test scripts. They have not been run against the app one by one. Where code and README disagreed, the code was taken as correct.
+
+A review on 2026-12-15 (v0.12.0) checked them against the code without running the app: every file named in a **Source** or **Test** line exists, the symbols named beside a source file are in it, the constants quoted (limits, timeouts, defaults, caps, window size, wells of each chart type) match their definitions, the requirement counts above match the files, and the README's script list matches `scripts/`. Behaviour that only shows when the app runs (for example how a screen looks) was not re-checked. Some areas (the Explore field-well model, chart option builders, Insights ranking details) were summarised from their entry points rather than read line by line, so check a requirement against its **Source** before relying on a specific number.
 
 ## Related issues
 

@@ -15,7 +15,7 @@ The system shall check an expression as it is typed and show its result type (Me
 
 ## REQ-CAL-003 · The language
 The system shall support arithmetic, `||` for text, comparisons, `AND` / `OR` / `NOT`, `IS [NOT] NULL`, `[NOT] IN (...)`, `CASE WHEN` and `IF` / `IIF`, and a fixed set of functions: numbers (`ABS`, `ROUND`, `CEIL`, `FLOOR`, `SIGN`, `SQRT`, `LN`, `LOG`, `EXP`, `POWER`, `GREATEST`, `LEAST`), nulls (`COALESCE`, `IFNULL`, `ZN`, `NULLIF`, `ISNULL`), text (`UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `LENGTH`, `SUBSTR`, `LEFT`, `RIGHT`, `REPLACE`, `CONTAINS`, `STARTSWITH`, `ENDSWITH`, `FIND`, `SPLIT`, `CONCAT`), dates (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`, `WEEKDAY`, `HOUR`, `MONTHNAME`, `DAYNAME`, `DATETRUNC`, `DATEPART`, `DATEDIFF`, `TODAY`) and conversion (`NUMBER`, `TEXT`, `DATE`).
-- **Acceptance:** names with spaces go in `[brackets]`, text in `'single quotes'`; an unknown function is refused with a "did you mean" hint where one is close.
+- **Acceptance:** names with spaces go in `[brackets]`, text in `'single quotes'`; an unknown function is refused with a "did you mean" hint where one is close. Four aliases also work: `CEILING` (`CEIL`), `LEN` (`LENGTH`), and `SUBSTRING` and `MID` (`SUBSTR`).
 - **Source:** `src/main/calc.ts` (`FUNCTIONS`) · **Test:** `scripts/smoke-calc.mts`
 
 ## REQ-CAL-004 · Forgiving values

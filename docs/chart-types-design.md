@@ -107,5 +107,5 @@ Steps 1 to 3 touch only that chart's three files. Change the shared contracts (`
 
 - Relative imports in code reachable from the test scripts use explicit `.ts` extensions; some scripts run under plain `node --experimental-strip-types` without a resolver hook.
 - Query modules import only *types* from `db.ts` and reach DuckDB through `ctx.sql`, so there is no import cycle. Renderer modules import `chartKit.ts`, never `chartOption.ts`.
-- A cosmetic setting in `spec.options` still re-runs the query, because ChartView keys queries on the whole spec except `opacity`. If that matters, add the key to the exclusion in `ChartView.tsx` (one line).
+- A cosmetic setting in `spec.options` still re-runs the query, because ChartView keys queries on the whole spec except `opacity` and the overlays (`trend`, `forecast` and `refLines`; a constant reference line needs no query, so only the overlays that do are kept in the key). If that matters, add the key to the exclusion where `key` is built in `ChartView.tsx` (one line).
 - Legacy types could move into the registries later, one at a time, by giving them a `ChartDef` and modules. Nothing depends on that happening.
