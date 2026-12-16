@@ -1,0 +1,73 @@
+# Sightline requirements
+
+This folder records what Sightline (v0.12.0) is required to do, written from the code as it stands. It is a baseline, not a wish list: each requirement describes behaviour that exists, says how to check it, and points at the code and the test that cover it.
+
+## How to read a requirement
+
+```
+## REQ-AREA-NNN · Short title
+The system shall …                      ← the "shall" statement
+- **Acceptance:** what you can observe  ← how to check it
+- **Source:** file(s) that implement it
+- **Test:** script or Vitest file that checks it, or "manual"
+- **Status:** (only when not plain "Implemented")
+```
+
+- **IDs are permanent.** Add new numbers; do not renumber. If a requirement is removed, say so in its file rather than reusing the ID. Gaps in numbering (for example `REQ-CHT-018`) are deliberate, so that related requirements stay grouped.
+- **Status.** No status line means *Implemented*, and it is covered by the stated test. **Limitation** is behaviour the project documents as a known gap. **Not yet verified** is something the project says it has not checked on a real system.
+- **Test.** `scripts/…` are Node scripts run by `npm test` (they need DuckDB, exceljs or the file system); `src/**/*.test.ts` are Vitest tests; `capture-*.cjs` scripts drive the real app and save screenshots (they check behaviour by looking, so they count as evidence but not as an assertion); `CI` means a GitHub workflow; `manual` means no automated check exists.
+
+## Areas
+
+| # | File | Prefix | Requirements |
+|---|------|--------|--------------|
+| 01 | [Importing data](01-import.md) | `REQ-IMP` | 17 |
+| 02 | [Open from URL](02-open-from-url.md) | `REQ-URL` | 14 |
+| 03 | [Databases](03-database.md) | `REQ-DB` | 14 |
+| 04 | [Data and Profile tabs](04-data-and-profile.md) | `REQ-DATA`, `REQ-PRO` | 13 |
+| 05 | [Explore](05-explore.md) | `REQ-EXP` | 21 |
+| 06 | [Chart types and overlays](06-chart-types.md) | `REQ-CHT` | 25 |
+| 07 | [Insights](07-insights.md) | `REQ-INS` | 11 |
+| 08 | [Cleaning](08-cleaning.md) | `REQ-CLN` | 11 |
+| 09 | [Calculated fields and text-as-number codes](09-calculated-fields.md) | `REQ-CAL`, `REQ-COD` | 15 |
+| 10 | [Joins](10-joins.md) | `REQ-JOIN` | 8 |
+| 11 | [SQL console](11-sql-console.md) | `REQ-SQL` | 11 |
+| 12 | [Dashboard](12-dashboard.md) | `REQ-DSH` | 12 |
+| 13 | [Exporting](13-export.md) | `REQ-OUT` | 14 |
+| 14 | [Workspaces and autosave](14-workspaces.md) | `REQ-WS` | 14 |
+| 15 | [Refresh](15-refresh.md) | `REQ-RFR` | 11 |
+| 16 | [Application shell](16-app-shell.md) | `REQ-APP` | 13 |
+| 17 | [Updates, packaging and releases](17-updates-and-releases.md) | `REQ-UPD` | 12 |
+| 18 | [Accessibility](18-accessibility.md) | `REQ-A11Y` | 9 |
+| 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 18 |
+| | **Total** | | **263** |
+
+To recount after editing: `Select-String -Path docs/requirements/*.md -Pattern '^## REQ-' | Measure-Object`.
+
+## Known limitations and unverified items
+
+| Where | What |
+|-------|------|
+| REQ-IMP-017 (01) | After cancelling a CSV import, DuckDB keeps scanning in the background until type detection ends; quitting in that window can end the process with a native crash code. |
+| REQ-URL-014 (02) | Open from URL is limited to public single files of at most 500 MB: no Excel, compressed files, glob patterns, sign-in or private networks. |
+| REQ-CAL-006 (09) | Calculated fields are row-level only: no aggregates or level-of-detail calculations. |
+| REQ-WS-014 (14) | Dashboard filters live in local storage, not the workspace file. |
+| REQ-UPD-011 (17) | Builds are unsigned, so SmartScreen may warn and the update signature is not checked. |
+| REQ-UPD-012 (17) | SmartScreen/UAC behaviour, differential download and session restore after *Restart now* are unverified on a real release. |
+| REQ-A11Y-009 (18) | Nobody has listened to Narrator, NVDA or JAWS read the chart labels. |
+
+## Where the evidence is thin
+
+Requirements whose only test is `manual`, or that rely on screenshot scripts, are the weakest. They are the first place to add automated checks: window options and navigation rules (`REQ-APP-001`, `-011`, `-012`), process isolation (`REQ-NFR-001`), the dashboard empty state (`REQ-DSH-011`), chart PNG export (`REQ-OUT-016`) and colour use (`REQ-A11Y-008`).
+
+## Provenance and caveats
+
+These were written by reading the source, the README, `CLAUDE.md` and the test scripts. They have not been run against the app one by one. Where code and README disagreed, the code was taken as correct. Some areas (the Explore field-well model, chart option builders, Insights ranking details) were summarised from their entry points rather than read line by line, so check a requirement against its **Source** before relying on a specific number.
+
+## Related issues
+
+- [#103](https://github.com/hudake4/Sightline/issues/103) · [#104](https://github.com/hudake4/Sightline/issues/104): follow-ups found while reading the code (a README database section and out-of-date chart documentation).
+
+## Keeping this current
+
+Change a requirement in the same pull request as the behaviour. Add a test where the status says `manual`, and update the count above. This folder is documentation only, so it needs no media-refresh issue.
