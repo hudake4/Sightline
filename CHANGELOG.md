@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/hudake4/Sightline/compare/v0.12.0...v0.13.0) (2026-12-16)
+
+
+### Features
+
+* **map:** density for big point sets, color points by a field, choropleth color scales ([cd52b80](https://github.com/hudake4/Sightline/commit/cd52b80f64709a135211b3a1c900d70173ab1bc0))
+
 ## [0.12.0](https://github.com/hudake4/Sightline/compare/v0.11.0...v0.12.0) (2026-12-12)
 
 
