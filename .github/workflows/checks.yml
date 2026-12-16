@@ -132,6 +132,50 @@ jobs:
         with:
           fail-on-severity: high
 
+  # Every PR must add a requirement or add/modify a scenario under docs/requirements/,
+  # or say in its description why it changes no behaviour (see CLAUDE.md). Editing the
+  # description re-runs this job (the `edited` trigger above).
+  requirements:
+    name: Requirements change
+    # Skipped for PRs that never change behaviour, which the rule exempts: dependency bots, and the
+    # release-please Release PR (branch release-please--branches--main, title "chore(main): release x.y.z"),
+    # which only bumps the version and CHANGELOG and whose generated body can't carry the exemption line.
+    # A skipped job reports success, so it does not block these PRs even as a required check.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.actor != 'dependabot[bot]' &&
+      !startsWith(github.event.pull_request.head.ref, 'release-please--')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source history
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the PR changes the requirements or explains why not
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only the numbered area files count; docs/requirements/README.md (counts, notes) does not.
+          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -Eq '^docs/requirements/[0-9]{2}-.*\.md$'; then
+            echo "This PR changes docs/requirements/."
+            exit 0
+          fi
+          # Exemption: "No requirements change: <reason>" on a line of the description, with a real reason.
+          if printf '%s' "$PR_BODY" | tr -d '\r' | grep -Eiq '^[[:space:]]*No requirements change:[[:space:]]*[^[:space:]]'; then
+            echo "This PR says it needs no requirements change."
+            exit 0
+          fi
+          echo "::error::This PR changes nothing in docs/requirements/NN-*.md."
+          echo "Add a requirement, modify a scenario, or add a scenario in the same PR, or put a line"
+          echo "'No requirements change: <reason>' in the PR description (only if no observable behaviour changes)."
+          exit 1
+
   pr-title:
     name: PR title
     if: github.event_name == 'pull_request'

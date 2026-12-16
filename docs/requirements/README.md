@@ -81,4 +81,4 @@ On 2026-12-15 all requirements were rewritten from the *shall / Acceptance* form
 
 ## Keeping this current
 
-Change a requirement in the same pull request as the behaviour. Add a test where the status says `manual`, and update the count above. This folder is documentation only, so it needs no media-refresh issue.
+Every pull request must add a requirement, modify a scenario, or add a scenario, unless it changes no observable behaviour (the exemption and its wording are in `CLAUDE.md`). The `Requirements change` job in `.github/workflows/checks.yml` fails the pull request otherwise. Make the change in the same pull request as the behaviour. Add a test where the status says `manual`, and update the count above. This folder is documentation only, so it needs no media-refresh issue.
