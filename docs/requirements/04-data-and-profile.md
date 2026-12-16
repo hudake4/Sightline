@@ -4,62 +4,156 @@ Area prefixes: `REQ-DATA` (Data tab) and `REQ-PRO` (Profile tab).
 
 ## Data tab
 
-## REQ-DATA-001 · Paged view of all rows
-The system shall show every row of the active dataset, 100 rows per page.
-- **Acceptance:** a request may ask for up to 500 rows per page; a larger value is capped at 500; the total row count is shown.
-- **Source:** `src/main/db.ts` (`dataPage`, `DATA_PAGE_DEFAULT`, `DATA_PAGE_MAX`) · **Test:** `scripts/test-data-page.mts`
+### Requirement: Paged view of all rows
+The app SHALL show every row of the active dataset, 100 rows per page.
 
-## REQ-DATA-002 · Sorting
-The system shall sort by a column when its header is clicked, cycling ascending, descending and off.
-- **Acceptance:** empty values always come last; text sorts ignoring case; ties are broken by every column in order so equal keys come out in the same order and pages never overlap or skip rows; an unknown column is refused.
-- **Source:** `src/main/db.ts` (`dataPage`) · **Test:** `scripts/test-data-page.mts`, `scripts/capture-data.cjs`
+**ID:** REQ-DATA-001 · **Source:** `src/main/db.ts` (`dataPage`, `DATA_PAGE_DEFAULT`, `DATA_PAGE_MAX`) · **Test:** `scripts/test-data-page.mts`
 
-## REQ-DATA-003 · Search
-The system shall search every shown column at once.
-- **Acceptance:** the match ignores case; the search text is trimmed, limited to 200 characters and treated literally (`%`, `_` and `\` are ordinary characters); the total reflects the matching rows; an empty result has its own message.
-- **Source:** `src/main/db.ts` (`dataPage`, `DATA_SEARCH_MAX`) · **Test:** `scripts/test-data-page.mts`
+#### Scenario: User opens the Data tab
+- **WHEN** the user opens the Data tab
+- **THEN** the first 100 rows are shown
+- **AND** the total row count is shown
 
-## REQ-DATA-004 · Paging
-The system shall page with Previous / Next and let the user jump to a page number.
-- **Acceptance:** the jump clamps to the available pages.
-- **Source:** `src/renderer/src/components/DataView.tsx` · **Test:** `scripts/capture-data.cjs`
+#### Scenario: Larger page requested
+- **WHEN** a request asks for more than 500 rows per page
+- **THEN** the value is capped at 500
 
-## REQ-DATA-005 · Column layout
-The system shall let the user resize a column by dragging its header edge, and hide columns, pin columns and use compact rows from a Columns menu.
-- **Acceptance:** a hidden column stays hidden while paging and searching; a pinned column stays visible while scrolling sideways.
-- **Source:** `src/renderer/src/components/DataView.tsx`, `src/renderer/src/components/DataColumnsMenu.tsx`, `src/renderer/src/lib/dataColumns.ts` · **Test:** `src/renderer/src/lib/dataColumns.test.ts`, `scripts/capture-data.cjs`
+### Requirement: Sorting
+The app SHALL sort by a column when its header is clicked, cycling ascending, descending and off.
 
-## REQ-DATA-006 · Which columns appear
-The Data tab shall show the imported columns and calculated fields, and shall leave out the automatic *Text as numbers* columns.
-- **Source:** `src/main/db.ts` (`dataPage`) · **Test:** `scripts/smoke-codes.mts`
+**ID:** REQ-DATA-002 · **Source:** `src/main/db.ts` (`dataPage`) · **Test:** `scripts/test-data-page.mts`, `scripts/capture-data.cjs`
 
-## REQ-DATA-007 · Hostile input
-The system shall treat column names and search text containing quotes or SQL fragments as plain text.
-- **Source:** `src/main/db.ts` (`ident`, `lit`) · **Test:** `scripts/test-data-page.mts`
+#### Scenario: User sorts a column
+- **WHEN** the user clicks a column header repeatedly
+- **THEN** the sort cycles ascending, descending and off
+
+#### Scenario: Sort order details
+- **WHEN** a column is sorted
+- **THEN** empty values always come last
+- **AND** text sorts ignoring case
+- **AND** ties are broken by every column in order, so equal keys come out in the same order and pages never overlap or skip rows
+
+#### Scenario: Unknown column
+- **WHEN** a sort names an unknown column
+- **THEN** it is refused
+
+### Requirement: Search
+The app SHALL search every shown column at once.
+
+**ID:** REQ-DATA-003 · **Source:** `src/main/db.ts` (`dataPage`, `DATA_SEARCH_MAX`) · **Test:** `scripts/test-data-page.mts`
+
+#### Scenario: User searches
+- **WHEN** the user types search text
+- **THEN** the match ignores case
+- **AND** the text is trimmed, limited to 200 characters and treated literally (`%`, `_` and `\` are ordinary characters)
+- **AND** the total reflects the matching rows
+
+#### Scenario: Search finds nothing
+- **WHEN** no row matches
+- **THEN** an empty-result message is shown
+
+### Requirement: Paging
+The app SHALL page with Previous / Next and let the user jump to a page number.
+
+**ID:** REQ-DATA-004 · **Source:** `src/renderer/src/components/DataView.tsx` · **Test:** `scripts/capture-data.cjs`
+
+#### Scenario: User jumps to a page
+- **WHEN** the user enters a page number outside the available pages
+- **THEN** the jump clamps to the available pages
+
+### Requirement: Column layout
+The app SHALL let the user resize a column by dragging its header edge, and hide columns, pin columns and use compact rows from a Columns menu.
+
+**ID:** REQ-DATA-005 · **Source:** `src/renderer/src/components/DataView.tsx`, `src/renderer/src/components/DataColumnsMenu.tsx`, `src/renderer/src/lib/dataColumns.ts` · **Test:** `src/renderer/src/lib/dataColumns.test.ts`, `scripts/capture-data.cjs`
+
+#### Scenario: User hides a column
+- **WHEN** the user hides a column and then pages or searches
+- **THEN** the column stays hidden
+
+#### Scenario: User pins a column
+- **WHEN** the user pins a column and scrolls sideways
+- **THEN** the pinned column stays visible
+
+### Requirement: Which columns appear
+The Data tab SHALL show the imported columns and calculated fields, and SHALL leave out the automatic *Text as numbers* columns.
+
+**ID:** REQ-DATA-006 · **Source:** `src/main/db.ts` (`dataPage`) · **Test:** `scripts/smoke-codes.mts`
+
+#### Scenario: Dataset has calculated fields and codes
+- **WHEN** the user opens the Data tab on a dataset with calculated fields and automatic codes
+- **THEN** the imported columns and calculated fields are shown
+- **AND** the automatic *Text as numbers* columns are not
+
+### Requirement: Hostile input
+The app SHALL treat column names and search text containing quotes or SQL fragments as plain text.
+
+**ID:** REQ-DATA-007 · **Source:** `src/main/db.ts` (`ident`, `lit`) · **Test:** `scripts/test-data-page.mts`
+
+#### Scenario: Search text contains SQL
+- **WHEN** a column name or the search text contains quotes or SQL fragments
+- **THEN** it is treated as plain text
 
 ## Profile tab
 
-## REQ-PRO-001 · Per-column summary
-The system shall show, for every column except the automatic codes: its type, number of values, missing values, distinct values and a distribution.
-- **Source:** `src/main/db.ts` (`profile`, `profileColumn`) · **Test:** `scripts/smoke-db.mts`
+### Requirement: Per-column summary
+The app SHALL show, for every column except the automatic codes: its type, number of values, missing values, distinct values and a distribution.
 
-## REQ-PRO-002 · Numeric columns
-The system shall show minimum, maximum, mean, standard deviation, quartiles, median, a histogram, and the number of outliers (values beyond 1.5 × the interquartile range).
-- **Source:** `src/main/db.ts` (`profileColumn`) · **Test:** `scripts/smoke-db.mts`
+**ID:** REQ-PRO-001 · **Source:** `src/main/db.ts` (`profile`, `profileColumn`) · **Test:** `scripts/smoke-db.mts`
 
-## REQ-PRO-003 · Date and text columns
-The system shall show the earliest and latest value of a date column, and the 8 most common values (with counts) of a text or boolean column.
-- **Source:** `src/main/db.ts` (`profileColumn`, `MAX_PROFILE_TOP`) · **Test:** `scripts/smoke-db.mts`
+#### Scenario: User opens the Profile tab
+- **WHEN** the user opens the Profile tab
+- **THEN** every column except the automatic codes shows its type, number of values, missing values, distinct values and a distribution
 
-## REQ-PRO-004 · Duplicate rows
-The system shall report how many rows are exact copies of another row, treating empty values as equal.
-- **Source:** `src/main/db.ts` (`profile`) · **Test:** `scripts/smoke-db.mts`
+### Requirement: Numeric columns
+The app SHALL show minimum, maximum, mean, standard deviation, quartiles, median, a histogram, and the number of outliers (values beyond 1.5 × the interquartile range).
 
-## REQ-PRO-005 · Caching
-The system shall compute a dataset's profile once and reuse it until the data changes (refresh, calculated field edit, cleaning).
-- **Source:** `src/main/db.ts` (`ds.profile`), `src/main/calcFields.ts` (`rebuild`) · **Test:** `scripts/smoke-db.mts`
+**ID:** REQ-PRO-002 · **Source:** `src/main/db.ts` (`profileColumn`) · **Test:** `scripts/smoke-db.mts`
 
-## REQ-PRO-006 · Jump to a chart
-The system shall let the user open a chart of a column from the Profile tab: a histogram for a numeric column, a count-by-value bar chart for any other.
-- **Acceptance:** the Explore tab opens with that chart.
-- **Source:** `src/renderer/src/App.tsx` (`ProfileView` `onExplore`) · **Test:** manual
+#### Scenario: Profile of a numeric column
+- **WHEN** the Profile tab shows a numeric column
+- **THEN** it shows the minimum, maximum, mean, standard deviation, quartiles, median, a histogram and the number of outliers (values beyond 1.5 × the interquartile range)
+
+### Requirement: Date and text columns
+The app SHALL show the earliest and latest value of a date column, and the 8 most common values (with counts) of a text or boolean column.
+
+**ID:** REQ-PRO-003 · **Source:** `src/main/db.ts` (`profileColumn`, `MAX_PROFILE_TOP`) · **Test:** `scripts/smoke-db.mts`
+
+#### Scenario: Profile of a date column
+- **WHEN** the Profile tab shows a date column
+- **THEN** it shows the earliest and latest value
+
+#### Scenario: Profile of a text or boolean column
+- **WHEN** the Profile tab shows a text or boolean column
+- **THEN** it shows the 8 most common values with counts
+
+### Requirement: Duplicate rows
+The app SHALL report how many rows are exact copies of another row, treating empty values as equal.
+
+**ID:** REQ-PRO-004 · **Source:** `src/main/db.ts` (`profile`) · **Test:** `scripts/smoke-db.mts`
+
+#### Scenario: Dataset has duplicate rows
+- **WHEN** the Profile tab is shown for a dataset with exact copies of rows
+- **THEN** it reports how many rows are copies of another row, with empty values counted as equal
+
+### Requirement: Caching
+The app SHALL compute a dataset's profile once and reuse it until the data changes (refresh, calculated field edit, cleaning).
+
+**ID:** REQ-PRO-005 · **Source:** `src/main/db.ts` (`ds.profile`), `src/main/calcFields.ts` (`rebuild`) · **Test:** `scripts/smoke-db.mts`
+
+#### Scenario: Profile is requested again
+- **WHEN** the profile is requested again and the data has not changed
+- **THEN** the stored profile is reused
+
+#### Scenario: Data changes
+- **WHEN** the data changes through a refresh, a calculated field edit or cleaning
+- **THEN** the profile is computed again
+
+### Requirement: Jump to a chart
+The app SHALL let the user open a chart of a column from the Profile tab: a histogram for a numeric column, a count-by-value bar chart for any other.
+
+**ID:** REQ-PRO-006 · **Source:** `src/renderer/src/App.tsx` (`ProfileView` `onExplore`) · **Test:** manual
+
+#### Scenario: User opens a chart from a column
+- **WHEN** the user opens a chart of a column from the Profile tab
+- **THEN** the Explore tab opens with that chart
+- **AND** the chart is a histogram for a numeric column and a count-by-value bar chart for any other
