@@ -28,7 +28,7 @@ The system shall refuse the ports browsers refuse (mail, chat, file sharing, X11
 - **Source:** `src/shared/importUrl.ts` (`isRestrictedPort`) · **Test:** `scripts/test-open-url.mts`
 
 ## REQ-URL-006 · Format detection
-The system shall take the file type from the end of the path (`.csv`, `.tsv`, `.parquet`, `.json`, `.jsonl`; query string and fragment ignored), else from the server's `Content-Type`, else from the first bytes; if none tells, it shall say so.
+The system shall take the file type from the end of the path (`.csv`, `.tsv`, `.txt`, `.parquet`, `.json`, `.jsonl`, `.ndjson`; query string and fragment ignored), else from the server's `Content-Type`, else from the first bytes; if none tells, it shall say so.
 - **Acceptance:** Excel workbooks, archives (zip, gzip and so on) and web pages are refused with a reason that names what to do.
 - **Source:** `src/shared/importUrl.ts` (`resolveFormat`, `sniffContent`) · **Test:** `scripts/test-open-url.mts`, `scripts/test-open-url-download.mts`
 

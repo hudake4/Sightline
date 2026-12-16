@@ -48,7 +48,7 @@ The system shall show short-lived notices (refresh summaries, "Saved", import wa
 - **Source:** `src/renderer/src/lib/toasts.ts`, `src/renderer/src/components/Toasts.tsx` · **Test:** `src/renderer/src/lib/toasts.test.ts`
 
 ## REQ-APP-011 · Failure containment
-The system shall catch an error in a tab, show "This tab couldn't be shown", and recover when the tab or dataset changes.
+The system shall catch an error in a tab, show "This tab couldn’t be shown", and recover when the tab or dataset changes.
 - **Source:** `src/renderer/src/components/ErrorBoundary.tsx` · **Test:** manual
 
 ## REQ-APP-012 · Window navigation
