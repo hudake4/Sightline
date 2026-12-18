@@ -245,3 +245,29 @@ The project SHALL provide a smoke test that launches the built app under Electro
 #### Scenario: Electron exits with a native crash code after a clean run
 - **WHEN** every check passed but Electron ends with a native crash code during teardown
 - **THEN** the run still counts as passed, because the verdict is the `E2E-RESULT` line the script prints
+
+### Requirement: Playwright end-to-end tests in CI
+The project SHALL drive the built app through its real window with Playwright (`e2e/*.spec.ts`, `npm run test:e2e:playwright`) and run those tests as the *End-to-end tests* job on a Windows runner in `.github/workflows/checks.yml`, so a broken import, profile, chart or workspace round trip fails the pull request. Every test SHALL use a throwaway profile folder (`--user-data-dir`) and `SIGHTLINE_SESSION_DIR`, so it never touches a real session. Native file dialogs are answered by the main process, because Playwright cannot click them.
+
+**ID:** REQ-NFR-036 · **Source:** `e2e/app.ts`, `e2e/app.spec.ts`, `playwright.config.ts`, `.github/workflows/checks.yml` · **Test:** `e2e/app.spec.ts`
+
+#### Scenario: Import, profile and chart
+- **WHEN** a CSV is opened with **Open data…**
+- **THEN** it is listed with its row count and the tabs unlock
+- **AND** Profile lists its columns, Explore draws a chart, and Data shows every row without an error banner
+
+#### Scenario: File passed on the command line
+- **WHEN** the app is launched with a CSV path as an argument
+- **THEN** the dataset loads without any dialog
+
+#### Scenario: Workspace round trip
+- **WHEN** the workspace is saved, the dataset is closed, and the saved file is opened again
+- **THEN** the file is a `sightline-workspace` document holding the dataset, and opening it brings the dataset back with all its rows
+
+#### Scenario: A test never touches the real session
+- **WHEN** a test runs
+- **THEN** the app's userData folder is the test's own temporary folder and the autosaved session is written to `SIGHTLINE_SESSION_DIR`
+
+#### Scenario: A flow fails
+- **WHEN** any flow in the end-to-end tests fails twice on CI
+- **THEN** the *End-to-end tests* job fails the pull request and uploads the failure details as an artifact

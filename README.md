@@ -220,6 +220,8 @@ Coverage: `npm run coverage` runs the Node scripts under c8 and Vitest with V8 c
 
 End-to-end: `npm run test:e2e` builds the app, launches it under Electron on a small generated CSV (`scripts/e2e-smoke.cjs`, started by `scripts/run-e2e.mjs`) and checks that the window, the preload bridge, DuckDB and the Profile, Explore, Data and Insights tabs work together. It needs a display, so it is not part of `npm test` or CI.
 
+Playwright end-to-end tests: `npm run test:e2e:playwright` builds the app and runs `e2e/*.spec.ts`, which drive the built app through its real window with Playwright's Electron support: import a CSV (also as a launch path), profile it, draw a chart in Explore, and save and open a workspace. Each test uses a throwaway profile (`--user-data-dir`) and `SIGHTLINE_SESSION_DIR`, so it never touches your real session. The native file dialogs cannot be clicked, so the tests make the main process answer them (`e2e/app.ts`). No browser download is needed. CI runs these as the *End-to-end tests* job on a Windows runner, and failure details (`test-results/`) are uploaded as an artifact.
+
 ### Node scripts
 
 The scripts run on Node directly and need no Electron:
