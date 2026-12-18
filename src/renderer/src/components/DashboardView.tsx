@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DashboardExportFormat, DatasetInfo, JoinDef } from '../../../shared/types'
+import type { ChartSpec, DashboardExportFormat, DatasetInfo, JoinDef } from '../../../shared/types'
+import { cleanClickAction, effectiveClick } from '../../../shared/cardActions.ts'
 import { parseJoinKey, sourceLabel } from '../../../shared/join'
 import { snapshotName, type DashboardSnapshot } from '../../../shared/dashboardSnapshot.ts'
 import { fitSpecToColumns } from '../../../shared/refresh'
@@ -31,6 +32,7 @@ import {
   type TextStyle
 } from '../lib/dashLayout'
 import { addFilters, mergeFilters, pickFilters, sharedKey, withFilters, type SharedFilters } from '../lib/sharedFilters'
+import { sameHighlight, setClick, type Highlight } from '../lib/cardActions'
 import { pinMatches, pinSource, type DashItem, type Pin } from '../lib/state'
 import { describeFilter, FilterBar } from './FilterBar'
 import { ChartView } from './ChartView'
@@ -51,6 +53,8 @@ interface Props {
   onRecreateJoin: (def: JoinDef) => void
   /** Offered in the empty dashboard when a dataset is open: switches to Explore, where charts are built and pinned. */
   onExplore?: () => void
+  /** A card's "Open in Explore" (#59): shows the card's chart, with the filters it is drawn with, in Explore on its dataset. */
+  onOpenInExplore?: (datasetId: string, spec: Omit<ChartSpec, 'datasetId'>) => void
 }
 
 type Drop = { id: string; place: 'before' | 'after' } | null
@@ -58,9 +62,11 @@ type Drop = { id: string; place: 'before' | 'after' } | null
 const HEIGHT_LABEL: Record<CardHeight, string> = { normal: 'Normal', tall: 'Tall' }
 const DRAG_TYPE = 'application/x-sightline-card'
 
-export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles, onRecreateJoin, onExplore }: Props): React.JSX.Element {
+export function DashboardView({ pins, datasets, onChange, sharedFilters, onSharedFilters, onOpenFiles, onRecreateJoin, onExplore, onOpenInExplore }: Props): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [cross, setCross] = useState(false)
+  // The marks a "highlight" card was last clicked on. Never saved: like a hover, it is for looking, not part of the dashboard.
+  const [highlight, setHighlight] = useState<Highlight | null>(null)
   const [announce, setAnnounce] = useState('')
   const [tables, setTables] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
@@ -150,6 +156,21 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
 
   const titleOf = (item: DashItem): string => (isTextBlock(item) ? (item.style === 'heading' ? 'heading' : 'text block') : item.title)
 
+  /** A chart card's dataset and what it is drawn with: the chart minus columns the data lost, and the filters (dashboard and its own) that apply. */
+  const resolve = (pin: Pin) => {
+    const ds = datasets.find((d) => pinMatches(pin, d))
+    const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
+    const inherit = pin.inheritFilters !== false
+    // Columns the data no longer has (a refreshed file, a file edited since the workspace was saved) are left out of the chart and named on the card; the pin itself keeps them.
+    const fitted = ds ? fitSpecToColumns(pin.spec, ds.columns) : null
+    const spec = fitted?.spec ?? pin.spec
+    const merged = ds ? mergeFilters(shared, spec.filters, ds.columns.map((c) => c.name), inherit) : null
+    return { ds, shared, inherit, fitted, spec, merged }
+  }
+
+  // The highlight stops when the card that set it is removed.
+  const marks = highlight && pins.some((p) => p.id === highlight.source) ? highlight : null
+
   const move = (id: string, delta: number, control: string): void => {
     const from = indexOfItem(pins, id)
     const to = Math.max(0, Math.min(pins.length - 1, from + delta))
@@ -210,6 +231,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
     const i = indexOfItem(pins, item.id)
     const name = titleOf(item)
     const cols = colsOf(showing(item))
+    const card = isTextBlock(item) ? null : resolve(item)
     const open = menuFor === item.id
     const panel = `options-${item.id}`
     // Choosing a preset height gives up a dragged one.
@@ -249,7 +271,7 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
             aria-expanded={open}
             aria-controls={open ? panel : undefined}
             aria-label={`Options for ${name}`}
-            title="Move, resize, view as a table, remove"
+            title="Move, resize, view as a table, set what clicking a mark does, open in Explore, remove"
             onClick={() => setMenuFor(open ? null : item.id)}
           >
             <Icon name="more" />
@@ -312,6 +334,39 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
                         </button>
                       ))}
                     </div>
+                  </div>
+                  <div className="opt-row">
+                    <label className="opt-label" htmlFor={`${panel}-click`}>
+                      Click a mark
+                    </label>
+                    <select
+                      id={`${panel}-click`}
+                      data-control="click"
+                      value={item.click ?? ''}
+                      aria-label={`What clicking a mark on ${name} does`}
+                      onChange={(e) => onChange((items) => setClick(items, item.id, cleanClickAction(e.target.value)))}
+                    >
+                      <option value="">{cross ? 'Filter other charts (dashboard switch)' : 'Nothing (dashboard switch)'}</option>
+                      <option value="filter">Filter other charts</option>
+                      <option value="highlight">Highlight related marks</option>
+                      <option value="off">Nothing</option>
+                    </select>
+                  </div>
+                  <div className="opt-row">
+                    <button
+                      className="btn small"
+                      data-control="explore"
+                      disabled={!card?.ds || !card.merged || !onOpenInExplore}
+                      aria-label={`Open ${name} in Explore`}
+                      title={card?.ds ? 'Show this chart, with the filters it is drawn with, in Explore' : 'Open its data first'}
+                      onClick={() => {
+                        if (!card?.ds || !card.merged) return
+                        setMenuFor(null)
+                        onOpenInExplore?.(card.ds.id, { ...card.spec, filters: card.merged.effective })
+                      }}
+                    >
+                      Open in Explore
+                    </button>
                   </div>
                 </>
               )}
@@ -385,15 +440,10 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
   )
 
   const chartCard = (pin: Pin): React.JSX.Element => {
-    const ds = datasets.find((d) => pinMatches(pin, d))
+    const { ds, shared, inherit, fitted, spec, merged } = resolve(pin)
     // Pins on a joined dataset are keyed by its definition, so the join can be rebuilt from the pin.
     const join = ds ? null : parseJoinKey(pin.path)
-    const shared = ds ? (sharedFilters[sharedKey(ds)] ?? []) : []
-    const inherit = pin.inheritFilters !== false
-    // Columns the data no longer has (a refreshed file, a file edited since the workspace was saved) are left out of the chart and named on the card; the pin itself keeps them.
-    const fitted = ds ? fitSpecToColumns(pin.spec, ds.columns) : null
-    const spec = fitted?.spec ?? pin.spec
-    const merged = ds ? mergeFilters(shared, spec.filters, ds.columns.map((c) => c.name), inherit) : null
+    const click = effectiveClick(pin.click, cross)
     const patch = (fields: Partial<Pin>): void => onChange((items) => items.map((x) => (x.id === pin.id && !isTextBlock(x) ? { ...x, ...fields } : x)))
     return (
       <section className={`chart-card dash-card ${itemClass(pin)}`} key={pin.id} data-item={pin.id} {...spanProps(pin)} {...dragProps(pin)}>
@@ -437,13 +487,25 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
               view={tables.has(pin.id) && !paper ? 'table' : 'chart'}
               title={pin.title}
               height={drawnHeight(customHeight(showing(pin)), paper)}
+              highlight={marks && marks.key === sharedKey(ds) ? marks.filters : undefined}
               onPick={
-                cross
-                  ? (pick) => {
+                click === 'off'
+                  ? undefined
+                  : (pick) => {
                       const fresh = pickFilters(spec, ds.columns, pick)
-                      if (fresh.length > 0) onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
+                      if (fresh.length === 0) return
+                      if (click === 'filter') {
+                        // Filtering changes which marks there are, so a highlight of the old ones is let go.
+                        setHighlight(null)
+                        onSharedFilters(withFilters(sharedFilters, sharedKey(ds), addFilters(shared, fresh)))
+                        return
+                      }
+                      // Clicking the highlighted mark again takes the highlight off.
+                      const next: Highlight = { key: sharedKey(ds), source: pin.id, filters: fresh }
+                      const off = sameHighlight(marks, next)
+                      setHighlight(off ? null : next)
+                      setAnnounce(off ? 'Highlight cleared' : `Highlighting ${fresh.map((f) => describeFilter(f, ds.columns)).join(' and ')} on the charts from ${ds.name}`)
                     }
-                  : undefined
               }
             />
           </ErrorBoundary>
@@ -547,17 +609,28 @@ export function DashboardView({ pins, datasets, onChange, sharedFilters, onShare
         />
       </div>
       <p className="hint no-print">
-        Point at a card, or tab to it, to show its drag handle and its options (⋯). Drag the handle to reorder, or focus it and use the arrow keys. The page is a 12-column grid: drag a chart’s right edge to snap its width to whole columns (or use the arrow keys on that edge), and its bottom edge to make it any height. The options also set the width and a Tall height, switch to a table, and remove the card. The PDF, PNG and HTML exports follow this layout, except that a chart is drawn at most {PAPER_CHART_PX}px tall there so a card fits on a PDF page.
+        Point at a card, or tab to it, to show its drag handle and its options (⋯). Drag the handle to reorder, or focus it and use the arrow keys. The page is a 12-column grid: drag a chart’s right edge to snap its width to whole columns (or use the arrow keys on that edge), and its bottom edge to make it any height. The options also set the width and a Tall height, switch to a table, choose what clicking a mark does (filter the other charts from the same file, highlight the matching marks on them, or nothing), open the chart in Explore, and remove the card. The PDF, PNG and HTML exports follow this layout, except that a chart is drawn at most {PAPER_CHART_PX}px tall there so a card fits on a PDF page.
       </p>
       {files.length > 0 && (
         <div className="shared-filters no-print">
           <div className="shared-head">
             <span className="muted small-text">Dashboard filters apply to every chart from the same file.</span>
-            <label className="check small-text">
+            <label className="check small-text" title="The default for every chart. A chart’s own options (⋯) can filter, highlight or do nothing instead.">
               <input type="checkbox" checked={cross} onChange={(e) => setCross(e.target.checked)} />
               <span>Click a mark to filter other charts</span>
             </label>
           </div>
+          {marks && (
+            <div className="highlight-note">
+              <span className="marker">Highlight</span>
+              <span className="small-text">
+                {marks.filters.map((f) => describeFilter(f, files.find((d) => sharedKey(d) === marks.key)?.columns)).join(' · ')} · from {chartPins.find((p) => p.id === marks.source)?.title || 'a chart'}
+              </span>
+              <button className="btn small ghost" onClick={() => setHighlight(null)}>
+                Clear highlight
+              </button>
+            </div>
+          )}
           {files.map((ds) => (
             <div className="shared-row" key={sharedKey(ds)}>
               {files.length > 1 && <span className="shared-file">{ds.name}</span>}

@@ -597,7 +597,7 @@ await ok('locating a missing Excel file reopens its sheet with the saved header 
 await ok('dashboard text blocks and layout round trip in order, alongside charts', async () => {
   const a = await db.importFile(csv)
   const textBlock = { id: 't1', kind: 'text', style: 'heading', text: 'Regional overview', layout: { w: 'full' } }
-  const chart = { id: 'c1', title: 'Sales', path: csv, spec: spec as never, layout: { w: 'full', h: 'tall' }, inheritFilters: false }
+  const chart = { id: 'c1', title: 'Sales', path: csv, spec: spec as never, layout: { w: 'full', h: 'tall' }, inheritFilters: false, click: 'highlight' }
   const state = { datasets: [a], specs: { [a.id]: { ...spec, datasetId: a.id } } as never, calcs: {}, pins: [textBlock, chart, { id: 't2', kind: 'text', style: 'text', text: 'Note' }], unresolved: [], tab: 'dashboard' as const, activeId: a.id, base: null }
   const out = st.toWorkspace(state as never)
   assert.deepEqual(out.pins.map((p) => p.id), ['t1', 'c1', 't2'], 'order is kept')
@@ -609,11 +609,12 @@ await ok('dashboard text blocks and layout round trip in order, alongside charts
   assert.deepEqual(parsed.workspace.pins.map((p) => p.id), ['t1', 'c1', 't2'])
   const opened = await open(file)
   const back = st.fromOpened(opened as never, defaultSpec)
-  const pins = back.state.pins as unknown as { id: string; kind?: string; path?: string; layout?: unknown; inheritFilters?: boolean }[]
+  const pins = back.state.pins as unknown as { id: string; kind?: string; path?: string; layout?: unknown; inheritFilters?: boolean; click?: string }[]
   assert.deepEqual(pins.map((p) => p.id), ['t1', 'c1', 't2'])
   assert.equal(pins[0].kind, 'text')
   assert.deepEqual(pins[1].layout, { w: 'full', h: 'tall' })
   assert.equal(pins[1].inheritFilters, false, 'the dashboard-filter opt-out is kept')
+  assert.equal(pins[1].click, 'highlight', 'what clicking a mark does (#59) is kept')
   assert.equal(pins[1].path, csv)
   assert.equal(st.snapshot(st.toWorkspace(back.state)), st.snapshot(out), 'no phantom unsaved change after opening')
   // A text block has no file, so it never creates a dataset entry.

@@ -153,7 +153,7 @@ The app SHALL never write a password: anything in a database source that looks l
 ### Requirement: Pins
 The app SHALL save each pin with the id of the workspace dataset it belongs to, and keep a bare source for a pin whose file is not open so the pin survives.
 
-**ID:** REQ-WS-011 · **Source:** `src/renderer/src/lib/workspaceState.ts` (`toWorkspace`) · **Test:** `scripts/smoke-workspace.mts`
+**ID:** REQ-WS-011 · **Source:** `src/renderer/src/lib/workspaceState.ts` (`toWorkspace`) · **Test:** `scripts/smoke-workspace.mts`, `src/shared/workspace.test.ts`
 
 #### Scenario: Workspace is saved with pins
 - **WHEN** a workspace is saved
@@ -162,6 +162,10 @@ The app SHALL save each pin with the id of the workspace dataset it belongs to, 
 #### Scenario: Pin's file is not open
 - **WHEN** a pin's file is not open
 - **THEN** a bare source is kept so the pin survives
+
+#### Scenario: Pin has a click action
+- **WHEN** a workspace is saved with a pin whose card has a click action (REQ-DSH-013)
+- **THEN** the action is saved with the pin and read back on opening
 
 ### Requirement: Migration of old dashboards
 The app SHALL migrate pins that earlier versions stored in the browser's local storage into the workspace once, clearing the old copy after the first autosave that holds them.

@@ -277,6 +277,14 @@ describe('validateWorkspace and parseWorkspace', () => {
     ])
   })
 
+  it('keeps what clicking a mark does on a card, and resets one it does not know (#59)', () => {
+    const pin = (id: string, click?: unknown): Record<string, unknown> => ({ id, title: id, dataset: 'd1', spec: saved(), ...(click === undefined ? {} : { click }) })
+    const { workspace, warnings } = validateWorkspace(file({ pins: [pin('a', 'highlight'), pin('b', 'filter'), pin('c', 'off'), pin('d'), pin('e', 'navigate')] }))
+    expect(workspace.pins.map((p) => (p as { click?: string }).click)).toEqual(['highlight', 'filter', 'off', undefined, undefined])
+    expect(workspace.pins[4]).not.toHaveProperty('click')
+    expect(warnings).toEqual(['Reset the click action of "e": it was not one this version knows.'])
+  })
+
   it('forgets an active dataset or tab that does not exist or is not valid', () => {
     const { workspace } = validateWorkspace(file({ activeDataset: 'gone', activeTab: 7 }))
     expect(workspace).not.toHaveProperty('activeDataset')
