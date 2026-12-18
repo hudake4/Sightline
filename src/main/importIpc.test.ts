@@ -1,4 +1,5 @@
 // Progress and cancel of an import operation, between the database layer and the window (importIpc.ts).
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { emit, makeSender, resetElectron } from './testing/electronMock'
 
@@ -32,8 +33,8 @@ describe('beginImport', () => {
   it('sends progress to the window with the file name and its place in the batch', async () => {
     const owner = makeSender()
     const op = beginImport(owner as never, 2)
-    await op.importFile('C:\\data\\a.csv')
-    await op.importFile('C:\\data\\b.csv')
+    await op.importFile(join('data', 'a.csv'))
+    await op.importFile(join('data', 'b.csv'))
     const events = owner.send.mock.calls.map((c) => c[1])
     expect(owner.send.mock.calls[0][0]).toBe(IMPORT_EVENT)
     expect(events[0]).toMatchObject({ op: op.id, file: 'a.csv', index: 1, count: 2, phase: 'reading', fraction: 0.5 })
@@ -44,8 +45,8 @@ describe('beginImport', () => {
   it('uses the label, or the origin name, instead of the file name, and keeps its place after a download', async () => {
     const owner = makeSender()
     const op = beginImport(owner as never, 1)
-    await op.importFile('C:\\tmp\\x.csv', undefined, { label: 'book.xlsx / Sales' })
-    await op.importFile('C:\\tmp\\y.csv', undefined, { origin: { name: 'orders.csv' } as never, afterDownload: true })
+    await op.importFile(join('tmp', 'x.csv'), undefined, { label: 'book.xlsx / Sales' })
+    await op.importFile(join('tmp', 'y.csv'), undefined, { origin: { name: 'orders.csv' } as never, afterDownload: true })
     const [first, second] = owner.send.mock.calls.map((c) => c[1])
     expect(first.file).toBe('book.xlsx / Sales')
     expect(second.file).toBe('orders.csv')

@@ -274,7 +274,7 @@ describe('IPC handlers', () => {
       if (choice.name === 'Broken') throw new Error('Bad header')
       return { id: opts.label }
     })
-    const res = (await invoke('open-sheets', 'C:\\x\\book.xlsx', [{ name: 'Sales' }, { name: 'Broken' }])) as { datasets: unknown[]; errors: string[] }
+    const res = (await invoke('open-sheets', join('x', 'book.xlsx'), [{ name: 'Sales' }, { name: 'Broken' }])) as { datasets: unknown[]; errors: string[] }
     expect(res.datasets).toEqual([{ id: 'book.xlsx / Sales' }])
     expect(res.errors).toEqual(['book.xlsx / Broken: Bad header'])
     expect(excel.releaseWorkbook).toHaveBeenCalledTimes(1)

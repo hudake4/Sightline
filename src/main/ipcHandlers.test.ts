@@ -1,5 +1,6 @@
 // The IPC handlers that sit between the window and the main-process modules: what they accept from the page, what they
 // refuse, and what they pass on. The modules behind them are replaced; their own tests live next to them.
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseError } from '../shared/database'
 import { electron, invoke, makeSender, resetElectron } from './testing/electronMock'
@@ -409,8 +410,8 @@ describe('workspaces', () => {
   })
 
   it('locate-file: asks for the file by its name, and returns the choice or null', async () => {
-    electron.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['C:\\new\\sales.csv'] })
-    expect(await invoke('locate-file', 'C:\\old\\sales.csv')).toBe('C:\\new\\sales.csv')
+    electron.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [join('new', 'sales.csv')] })
+    expect(await invoke('locate-file', join('old', 'sales.csv'))).toBe(join('new', 'sales.csv'))
     expect(electron.showOpenDialog.mock.calls[0][1].title).toBe('Locate sales.csv')
     electron.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
     expect(await invoke('locate-file', 'sales.csv')).toBeNull()
