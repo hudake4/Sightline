@@ -658,7 +658,7 @@ export function App(): React.JSX.Element {
         if (removed.length > 0) lines.push(`Dashboard chart "${p.title}" used ${removed.map((c) => `"${c}"`).join(', ')}, which the cleaning steps no longer leave in the data.`)
       }
       const joins = staleJoins(next, all).map((d) => d.name)
-      if (joins.length > 0) lines.push(`${joins.map((n) => `"${n}"`).join(', ')} ${joins.length === 1 ? 'was' : 'were'} built from the data before this change. Create the join again to use the cleaned rows.`)
+      if (joins.length > 0) lines.push(`${joins.map((n) => `"${n}"`).join(', ')} ${joins.length === 1 ? 'was' : 'were'} built from the data before this change. Close the join and create it again to use the cleaned rows.`)
       setDatasets((prev) => prev.map((d) => (d.id === id ? next : d)))
       setCleaning((prev) => {
         const { [id]: _old, ...others } = prev

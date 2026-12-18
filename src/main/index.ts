@@ -172,6 +172,8 @@ function createWindow(): void {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  // A crashed renderer or helper process used to leave no trace (#78); say which one went and why, with its exit code.
+  win.webContents.on('render-process-gone', (_e, d) => console.error('[sightline] renderer process gone:', d.reason, 'exit code', d.exitCode))
   win.webContents.on('will-navigate', (e, url) => {
     if (url !== win.webContents.getURL()) e.preventDefault()
   })
@@ -187,6 +189,8 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+app.on('child-process-gone', (_e, d) => console.error('[sightline] child process gone:', d.type, d.reason, 'exit code', d.exitCode))
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

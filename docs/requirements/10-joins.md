@@ -89,7 +89,11 @@ The app SHALL build a join as a new dataset that works in every tab, derive its 
 #### Scenario: An input file is refreshed
 - **WHEN** an input file of a join is refreshed
 - **THEN** the join is not rebuilt
-- **AND** the refresh notice lists joins now out of date
+- **AND** the refresh notice lists joins now out of date and tells the user to close the join and create it again
+
+#### Scenario: Advice for an out-of-date join
+- **WHEN** a notice says a join is out of date (after a refresh or a cleaning step on one of its inputs)
+- **THEN** it tells the user to close the join and create it again, because creating a join with the same definition while it is open returns the open, out-of-date one
 
 ### Requirement: Workspaces
 The app SHALL save a join as its definition (never rows) and rebuild it when the workspace opens, after the datasets it reads are loaded, also when a join reads another join or a saved query.

@@ -46,8 +46,8 @@ defaulting to the system preference.
 | 16 | [Application shell](16-app-shell.md) | `REQ-APP` | 13 |
 | 17 | [Updates, packaging and releases](17-updates-and-releases.md) | `REQ-UPD` | 12 |
 | 18 | [Accessibility](18-accessibility.md) | `REQ-A11Y` | 9 |
-| 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 20 |
-| | **Total** | | **267** |
+| 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 21 |
+| | **Total** | | **268** |
 
 To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Pattern '^### Requirement:' | Measure-Object` (the pattern `[0-9]*` leaves out this file, whose example heading above would otherwise be counted too).
 

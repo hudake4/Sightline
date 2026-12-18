@@ -180,6 +180,16 @@ describe('the window', () => {
     expect(same.preventDefault).not.toHaveBeenCalled()
   })
 
+  it('logs a renderer or helper process that goes away (REQ-NFR-014)', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await boot()
+    h.windows[0].webEvents.get('render-process-gone')!({}, { reason: 'crashed', exitCode: 255 })
+    h.appEvents.get('child-process-gone')!({}, { type: 'GPU', reason: 'launch-failed', exitCode: 1 })
+    expect(err).toHaveBeenCalledWith('[sightline] renderer process gone:', 'crashed', 'exit code', 255)
+    expect(err).toHaveBeenCalledWith('[sightline] child process gone:', 'GPU', 'launch-failed', 'exit code', 1)
+    err.mockRestore()
+  })
+
   it('registers every IPC group, starts auto-update, reopens a window on activate and quits when all close', async () => {
     await boot()
     expect(h.registered.sort()).toEqual(['database', 'export', 'exportDashboard', 'import', 'openUrl', 'refresh', 'updater', 'workspace'])

@@ -116,6 +116,15 @@ Every cap (rows, bytes, characters, seconds) the app enforces SHALL be a named c
 - **THEN** it is a named constant in the module that enforces it
 - **AND** it is stated in the README or in this document
 
+### Requirement: A crash leaves a trace
+The app SHALL write a line to the process log when the window's renderer process or another Electron helper process exits unexpectedly, naming the process, the reason and the exit code.
+
+**ID:** REQ-NFR-014 · **Source:** `src/main/index.ts` · **Test:** `src/main/index.test.ts`
+
+#### Scenario: A process goes away
+- **WHEN** the renderer process or a helper process exits unexpectedly
+- **THEN** a line naming the process, the reason and the exit code is written to the log
+
 ## Performance
 
 ### Requirement: Scale
