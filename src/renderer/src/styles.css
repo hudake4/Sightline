@@ -308,7 +308,13 @@ table.grid th.num, table.grid td.num { text-align: right; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; margin: 0; }
 .facts dt { font-size: var(--fs-xs); color: var(--muted); }
 .facts dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
-.col-card .btn { align-self: flex-start; margin-top: auto; }
+.col-card > .btn { align-self: flex-start; margin-top: auto; }
+.col-card header .drag-handle { padding: 2px 4px; margin-left: -6px; color: var(--muted); }
+.col-card header .drag-handle:hover, .col-card header .drag-handle:focus-visible { color: var(--ink); }
+.col-card.dragging { opacity: 0.45; }
+.col-card.drop-before { box-shadow: -5px 0 0 var(--accent); }
+.col-card.drop-after { box-shadow: 5px 0 0 var(--accent); }
+.col-order-bar { display: flex; justify-content: flex-end; margin-bottom: -8px; }
 
 /* Insights */
 .insights { max-width: 860px; display: flex; flex-direction: column; gap: 14px; }

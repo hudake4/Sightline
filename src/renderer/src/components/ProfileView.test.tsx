@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ColumnProfile, DatasetProfile, DriverResult } from '../../../shared/types'
 import { dataset, spec } from '../testing/fixtures'
 import { installSightline } from '../testing/sightline'
@@ -68,6 +68,135 @@ describe('ProfileView', () => {
     render(<ProfileView dataset={dataset()} onExplore={onExplore} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Explore region' }))
     expect(onExplore).toHaveBeenCalledWith(text)
+  })
+
+  describe('rearranging the cards', () => {
+    const titles = (): string[] => screen.getAllByRole('article').map((a) => a.querySelector('h3')?.textContent ?? '')
+    const dragTransfer = () => ({ effectAllowed: '', dropEffect: '', setData: () => undefined, setDragImage: () => undefined })
+    const handle = (name: string): HTMLElement => screen.getByRole('button', { name: new RegExp(`^Reorder ${name},`) })
+    const open = async (): Promise<void> => {
+      installSightline({ profile: vi.fn().mockResolvedValue(profile) })
+      render(<ProfileView dataset={dataset()} onExplore={() => undefined} />)
+      await screen.findByText('Duplicate rows')
+    }
+    // happy-dom lays nothing out, so each card is given a box 100 px wide: a pointer at 90 is on its right half, at 10 on its left.
+    const RIGHT = 90
+    const LEFT = 10
+    const card = (name: string): HTMLElement => {
+      const el = screen.getByRole('heading', { name }).closest('article') as HTMLElement
+      el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100, x: 0, y: 0, toJSON: () => ({}) })
+      return el
+    }
+    // happy-dom's drag events ignore clientX, so it is set on the event itself.
+    const dragOver = (el: HTMLElement, dataTransfer: object, clientX: number): void => {
+      const event = createEvent.dragOver(el, { dataTransfer })
+      Object.defineProperty(event, 'clientX', { value: clientX })
+      fireEvent(el, event)
+    }
+    const dragOnto = (from: string, to: string, clientX: number): void => {
+      const dataTransfer = dragTransfer()
+      const target = card(to)
+      fireEvent.dragStart(handle(from), { dataTransfer })
+      dragOver(target, dataTransfer, clientX)
+      fireEvent.drop(target, { dataTransfer })
+    }
+
+    beforeEach(() => localStorage.clear())
+
+    it('starts in the order of the columns, with a handle on every card and no reset button', async () => {
+      await open()
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+      expect(screen.getAllByRole('button', { name: /^Reorder / }).length).toBe(3)
+      expect(screen.queryByRole('button', { name: 'Reset card order' })).toBeNull()
+    })
+
+    it('moves a card next to the one it is dropped on, and says so', async () => {
+      await open()
+      dragOnto('revenue', 'order_date', RIGHT)
+      expect(titles()).toEqual(['region', 'order_date', 'revenue'])
+      expect(screen.getByRole('status').textContent).toBe('revenue moved next to order_date')
+      dragOnto('revenue', 'region', LEFT)
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+    })
+
+    it('marks where the card would land while it is dragged, and clears the marks afterwards', async () => {
+      await open()
+      const dataTransfer = dragTransfer()
+      const target = card('region')
+      fireEvent.dragStart(handle('revenue'), { dataTransfer })
+      expect(screen.getByRole('heading', { name: 'revenue' }).closest('article')?.className).toContain('dragging')
+      dragOver(target, dataTransfer, LEFT)
+      expect(target.className).toContain('drop-before')
+      dragOver(target, dataTransfer, RIGHT)
+      expect(target.className).toContain('drop-after')
+      fireEvent.dragEnd(handle('revenue'), { dataTransfer })
+      expect(document.querySelector('.dragging, .drop-before, .drop-after')).toBeNull()
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+    })
+
+    it('ignores a card dropped on itself, or a drop that follows no drag', async () => {
+      await open()
+      dragOnto('region', 'region', RIGHT)
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+      const target = screen.getByRole('heading', { name: 'order_date' }).closest('article') as HTMLElement
+      fireEvent.drop(target, { dataTransfer: dragTransfer() })
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+    })
+
+    it('moves a card with the arrow keys, stops at the ends, keeps focus on the handle and announces the position', async () => {
+      await open()
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowRight' })
+      expect(titles()).toEqual(['region', 'revenue', 'order_date'])
+      expect(document.activeElement).toBe(handle('revenue'))
+      expect(screen.getByRole('status').textContent).toBe('revenue moved to position 2 of 3')
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowDown' })
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowDown' })
+      expect(titles()).toEqual(['region', 'order_date', 'revenue'])
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowUp' })
+      expect(titles()).toEqual(['region', 'revenue', 'order_date'])
+      fireEvent.keyDown(handle('region'), { key: 'ArrowLeft' })
+      expect(titles()).toEqual(['region', 'revenue', 'order_date'])
+      fireEvent.keyDown(handle('region'), { key: 'a' })
+      expect(titles()).toEqual(['region', 'revenue', 'order_date'])
+    })
+
+    it('remembers the order for the file, and offers a reset', async () => {
+      await open()
+      fireEvent.keyDown(handle('order_date'), { key: 'ArrowLeft' })
+      expect(titles()).toEqual(['revenue', 'order_date', 'region'])
+      cleanup()
+      await open()
+      expect(titles()).toEqual(['revenue', 'order_date', 'region'])
+      fireEvent.click(screen.getByRole('button', { name: 'Reset card order' }))
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+      expect(screen.queryByRole('button', { name: 'Reset card order' })).toBeNull()
+      expect(screen.getByRole('status').textContent).toBe('Cards back in column order')
+      cleanup()
+      await open()
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+    })
+
+    it('forgets the order once the cards are back where the columns are', async () => {
+      await open()
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowRight' })
+      expect(screen.getByRole('button', { name: 'Reset card order' })).toBeTruthy()
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowLeft' })
+      expect(screen.queryByRole('button', { name: 'Reset card order' })).toBeNull()
+      expect(localStorage.getItem('sightline.profileOrder')).toBe('{}')
+    })
+
+    it('keeps each file\'s order apart', async () => {
+      installSightline({ profile: vi.fn().mockResolvedValue(profile) })
+      const { rerender } = render(<ProfileView dataset={dataset({ id: 'a', path: 'a.csv' })} onExplore={() => undefined} />)
+      await screen.findByText('Duplicate rows')
+      fireEvent.keyDown(handle('revenue'), { key: 'ArrowRight' })
+      rerender(<ProfileView dataset={dataset({ id: 'b', path: 'b.csv' })} onExplore={() => undefined} />)
+      await screen.findByText('Duplicate rows')
+      expect(titles()).toEqual(['revenue', 'region', 'order_date'])
+      rerender(<ProfileView dataset={dataset({ id: 'a', path: 'a.csv' })} onExplore={() => undefined} />)
+      await screen.findByText('Duplicate rows')
+      expect(titles()).toEqual(['region', 'revenue', 'order_date'])
+    })
   })
 
   it('shows why profiling failed', async () => {
@@ -177,3 +306,4 @@ describe('DriversPanel', () => {
     expect(api.cancelQueries).toHaveBeenCalledWith(channel)
   })
 })
+
