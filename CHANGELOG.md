@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/hudake4/Sightline/compare/v0.13.0...v0.14.0) (2026-12-18)
+
+
+### Features
+
+* **dashboard:** per-card click actions and Open in Explore ([#59](https://github.com/hudake4/Sightline/issues/59)) ([3f84c55](https://github.com/hudake4/Sightline/commit/3f84c55a5a07a076a11b46a62908820952936c30))
+
 ## [0.13.0](https://github.com/hudake4/Sightline/compare/v0.12.0...v0.13.0) (2026-12-16)
 
 
