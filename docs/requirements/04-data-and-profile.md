@@ -151,7 +151,7 @@ The app SHALL compute a dataset's profile once and reuse it until the data chang
 ### Requirement: Jump to a chart
 The app SHALL let the user open a chart of a column from the Profile tab: a histogram for a numeric column, a count-by-value bar chart for any other.
 
-**ID:** REQ-PRO-006 · **Source:** `src/renderer/src/App.tsx` (`ProfileView` `onExplore`) · **Test:** manual
+**ID:** REQ-PRO-006 · **Source:** `src/renderer/src/App.tsx` (`ProfileView` `onExplore`) · **Test:** `src/renderer/src/App.test.tsx`
 
 #### Scenario: User opens a chart from a column
 - **WHEN** the user opens a chart of a column from the Profile tab

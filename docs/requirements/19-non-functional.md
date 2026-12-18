@@ -7,7 +7,7 @@ Area prefix: `REQ-NFR`. Security, privacy, reliability, performance, platform an
 ### Requirement: Process isolation
 The window SHALL run with `contextIsolation` on, `nodeIntegration` off and the Chromium sandbox on, and SHALL reach the main process only through the typed `window.sightline` bridge (`SightlineApi`).
 
-**ID:** REQ-NFR-001 · **Source:** `src/main/index.ts`, `src/preload/index.ts`, `src/shared/types.ts` · **Test:** manual
+**ID:** REQ-NFR-001 · **Source:** `src/main/index.ts`, `src/preload/index.ts`, `src/shared/types.ts` · **Test:** `src/main/index.test.ts`, `src/preload/index.test.ts`
 
 #### Scenario: Window is created
 - **WHEN** the window is created
@@ -168,9 +168,9 @@ The app SHALL target Windows x64 for packaging, releases and file associations, 
 - **THEN** it builds with a portable Node 22 toolchain (`.tools/`, activated with `. .\env.ps1`)
 
 ### Requirement: Two test suites
-The project SHALL keep Node scripts (`scripts/test-*.mts`, `smoke-*.mts`, `hostile-*.mts`) for everything that needs DuckDB, exceljs or the file system, and Vitest tests (`src/**/*.test.ts`) for pure renderer and shared code, both run by `npm test`, which exits non-zero if either fails.
+The project SHALL keep Node scripts (`scripts/test-*.mts`, `smoke-*.mts`, `hostile-*.mts`) for everything that needs DuckDB, exceljs or the file system, and Vitest tests (`src/**/*.test.ts` for pure code and the main process with a stand-in for Electron, `src/**/*.test.tsx` for React components in a DOM environment with a stand-in for the `window.sightline` bridge) for everything else, both run by `npm test`, which exits non-zero if either fails.
 
-**ID:** REQ-NFR-031 · **Source:** `scripts/run-tests.mjs`, `vitest.config.mts` · **Test:** CI
+**ID:** REQ-NFR-031 · **Source:** `scripts/run-tests.mjs`, `vitest.config.mts`, `src/renderer/src/testing/`, `src/main/testing/` · **Test:** CI
 
 #### Scenario: Developer runs `npm test`
 - **WHEN** a developer runs `npm test`
@@ -203,3 +203,36 @@ Every change to how the UI looks or behaves SHALL be followed by a GitHub issue 
 #### Scenario: Change has no visible effect
 - **WHEN** a change has no visible effect
 - **THEN** no media-refresh issue is needed
+
+### Requirement: Test coverage is measured
+The project SHALL measure how much of the source the two test suites run together (`npm run coverage`), merging the Node scripts and the Vitest tests by line, and SHALL fail the check when the merged line coverage falls below the threshold in `scripts/coverage-threshold.json`.
+
+**ID:** REQ-NFR-034 · **Source:** `scripts/coverage.mjs`, `scripts/coverage-threshold.json`, `vitest.config.mts`, `.github/workflows/checks.yml` · **Test:** CI
+
+#### Scenario: Developer runs the coverage report
+- **WHEN** a developer runs `npm run coverage`
+- **THEN** the Node scripts and the Vitest tests run with coverage on
+- **AND** a merged summary is written to `coverage/summary.md` with the lines covered per area
+
+#### Scenario: Coverage drops below the threshold
+- **WHEN** `npm run coverage -- --check` finds the merged line coverage below `scripts/coverage-threshold.json`
+- **THEN** it exits non-zero and names the figure and the threshold
+
+#### Scenario: Test helpers are not counted
+- **WHEN** coverage is measured
+- **THEN** the test helpers in `testing/` folders and the test files themselves are left out of the figures
+
+### Requirement: End-to-end smoke test
+The project SHALL provide a smoke test that launches the built app under Electron, opens a small CSV as a launch path and checks that the real window, the preload bridge, DuckDB and the main tabs work together (`npm run test:e2e`). It is run on demand and is not part of `npm test` or CI, because it needs a display and a build.
+
+**ID:** REQ-NFR-035 · **Source:** `scripts/e2e-smoke.cjs`, `scripts/run-e2e.mjs` · **Test:** `scripts/e2e-smoke.cjs`
+
+#### Scenario: Developer runs the smoke test
+- **WHEN** a developer runs `npm run test:e2e`
+- **THEN** the app is built and launched with its own temporary profile and session folder
+- **AND** it checks that the page has the bridge and no Node access, that the CSV loads, and that Profile, Explore (fields and a drawn chart), Data and Insights open without an error screen
+- **AND** the command exits non-zero if any check fails
+
+#### Scenario: Electron exits with a native crash code after a clean run
+- **WHEN** every check passed but Electron ends with a native crash code during teardown
+- **THEN** the run still counts as passed, because the verdict is the `E2E-RESULT` line the script prints

@@ -212,7 +212,7 @@ The app SHALL show one card per row when the window is narrow (below 900 px the 
 ### Requirement: Empty state
 The app SHALL explain how to build a dashboard when it is empty, offering the Explore tab when a dataset is open.
 
-**ID:** REQ-DSH-011 · **Source:** `src/renderer/src/components/DashboardView.tsx` · **Test:** manual
+**ID:** REQ-DSH-011 · **Source:** `src/renderer/src/components/DashboardView.tsx` · **Test:** `src/renderer/src/components/DashboardView.test.tsx`
 
 #### Scenario: Dashboard is empty
 - **WHEN** the dashboard has no cards

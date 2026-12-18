@@ -96,7 +96,7 @@ The app SHALL announce undo and redo steps in a polite live region, expose impor
 ### Requirement: Locked tabs explain themselves
 The app SHALL mark a tab that needs data as `aria-disabled` and describe why ("Open data first") instead of removing it from reading order.
 
-**ID:** REQ-A11Y-007 · **Source:** `src/renderer/src/App.tsx` · **Test:** manual
+**ID:** REQ-A11Y-007 · **Source:** `src/renderer/src/App.tsx` · **Test:** `src/renderer/src/App.test.tsx`
 
 #### Scenario: No dataset is open
 - **WHEN** no dataset is open
@@ -106,7 +106,7 @@ The app SHALL mark a tab that needs data as `aria-disabled` and describe why ("O
 ### Requirement: Color
 The app SHALL offer a colorblind-safe palette and SHALL NOT use color as the only carrier of a chart's meaning (every chart has the text alternative and Table view).
 
-**ID:** REQ-A11Y-008 · **Source:** `src/renderer/src/lib/theme.ts` · **Test:** manual
+**ID:** REQ-A11Y-008 · **Source:** `src/renderer/src/lib/theme.ts` · **Test:** `src/renderer/src/lib/theme.test.tsx`
 
 #### Scenario: User wants a colorblind-safe palette
 - **WHEN** the user opens the palette choices

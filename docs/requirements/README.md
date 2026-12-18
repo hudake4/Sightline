@@ -46,8 +46,8 @@ defaulting to the system preference.
 | 16 | [Application shell](16-app-shell.md) | `REQ-APP` | 13 |
 | 17 | [Updates, packaging and releases](17-updates-and-releases.md) | `REQ-UPD` | 12 |
 | 18 | [Accessibility](18-accessibility.md) | `REQ-A11Y` | 9 |
-| 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 18 |
-| | **Total** | | **265** |
+| 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 20 |
+| | **Total** | | **267** |
 
 To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Pattern '^### Requirement:' | Measure-Object` (the pattern `[0-9]*` leaves out this file, whose example heading above would otherwise be counted too).
 
@@ -65,7 +65,7 @@ To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Patt
 
 ## Where the evidence is thin
 
-Requirements whose only test is `manual`, or that rely on screenshot scripts, are the weakest. They are the first place to add automated checks: window options and navigation rules (`REQ-APP-001`, `-011`, `-012`), process isolation (`REQ-NFR-001`), the dashboard empty state (`REQ-DSH-011`), chart PNG export (`REQ-OUT-016`) and colour use (`REQ-A11Y-008`).
+Requirements whose only test is `manual`, or that rely on screenshot scripts, are the weakest. Only `REQ-IMP-007` still names `manual` beside an automated check. The Electron window itself (real window creation, native file dialogs, the installer and file association on Windows) is checked by the component and main-process tests against stand-ins, not by driving the packaged app, so a break that only shows in the real binary is still found by hand.
 
 ## Provenance and caveats
 
