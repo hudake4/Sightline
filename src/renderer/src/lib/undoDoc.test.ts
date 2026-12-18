@@ -524,6 +524,7 @@ describe('describeChange', () => {
     })
     expect(describeChange(PINS_SLOT, p, [p[0], text('t1', { style: 'heading' })]).label).toBe('Change text style')
     expect(describeChange(PINS_SLOT, p, [pin('p1', { inheritFilters: false }), p[1]]).label).toBe('Toggle dashboard filters')
+    expect(describeChange(PINS_SLOT, p, [pin('p1', { click: 'highlight' }), p[1]]).label).toBe('Change click action')
   })
 
   it('pins: otherwise Edit dashboard', () => {

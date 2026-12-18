@@ -717,6 +717,14 @@ export function App(): React.JSX.Element {
     setTab('dashboard')
   }
 
+  /** A dashboard card's "Open in Explore" (#59): the card's chart takes the place of the dataset's Explore chart (Undo brings the old one back). */
+  const openInExplore = (datasetId: string, spec: Omit<ChartSpec, 'datasetId'>): void => {
+    if (!datasets.some((d) => d.id === datasetId)) return
+    setSpec({ ...spec, datasetId })
+    setActiveId(datasetId)
+    setTab('explore')
+  }
+
   const openInsight = (chart: NonNullable<Insight['chart']>): void => {
     if (!active) return
     setSpec({ ...defaultSpec(active), ...chart, datasetId: active.id, filters: [] })
@@ -933,6 +941,7 @@ export function App(): React.JSX.Element {
                 onOpenFiles={() => void openDialog()}
                 onRecreateJoin={(def) => void recreateJoin(def)}
                 onExplore={active ? () => setTab('explore') : undefined}
+                onOpenInExplore={openInExplore}
               />
             ) : !active ? (
               <Welcome onOpen={() => void openDialog()} onOpenUrl={() => setOpeningUrl(true)} onOpenDatabase={() => setOpeningDb({})} />

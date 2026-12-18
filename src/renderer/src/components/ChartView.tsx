@@ -1,13 +1,14 @@
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChartResult, ChartSpec, DatasetInfo } from '../../../shared/types'
+import type { ChartResult, ChartSpec, DatasetInfo, Filter } from '../../../shared/types'
 import { chartDef, isExtendedChart } from '../../../shared/charts/index.ts'
 import { wellFields, wellsReady } from '../../../shared/charts/wells.ts'
 import { queryOverlays } from '../../../shared/overlays.ts'
 import { buildOption } from '../lib/chartOption'
 import { CHART_RENDERERS, type ChartClick, type ChartPick, type ResultTableData } from '../lib/charts/index.ts'
 import { chartAltText } from '../lib/chartSummary'
+import { highlightOption } from '../lib/highlight'
 import { chartTitle, density, full } from '../lib/format'
 import { dictionariesFor, resultTableData, type Dictionaries } from '../lib/resultTable'
 import { CHROME, resolveColors, useAppearance, useDark } from '../lib/theme'
@@ -83,12 +84,14 @@ interface Props {
   height?: number
   /** Offered in the "no rows match" message when the chart has filters: removes them all. */
   onClearFilters?: () => void
+  /** What a dashboard card is asked to highlight (#59): the marks that do not match these filters are dimmed. Never drawn on paper. */
+  highlight?: Filter[]
 }
 
 /** How far the width has to change before the chart is redrawn: labels are laid out for the width they have. */
 const REDRAW_WIDTH_STEP = 12
 
-export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title, height, onClearFilters }: Props): React.JSX.Element {
+export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, handle, paper = false, title, height, onClearFilters, highlight }: Props): React.JSX.Element {
   const dark = useDark() && !paper
   const appearance = useAppearance()
   const colors = useMemo(() => resolveColors(appearance, dark ? 'dark' : 'light'), [appearance, dark])
@@ -124,6 +127,8 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
   // Extended charts read their multi-field wells and options when drawing, so changes to them redraw.
   const wellsKey = JSON.stringify(spec.wells ?? null)
   const optionsKey = JSON.stringify(spec.options ?? null)
+  // Dashboard cards pass a fresh array on every render; what the highlight says is what redraws the chart.
+  const highlightKey = JSON.stringify(highlight ?? null)
 
   useEffect(() => {
     if (!ready) {
@@ -237,6 +242,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
     try {
       let option = buildOption(spec, result, { dark, colors, xKind, width: drawnWidth.current, ...dictionaries })
       if (spec.chart === 'map') option = keepMapView(spec, option, mapView)
+      if (highlight && !paper && !isExtendedChart(spec.chart)) option = highlightOption(option, spec, dataset.columns, highlight)
       chart.current.setOption(paper ? { ...option, animation: false } : option, true)
       setError(null)
     } catch (e) {
@@ -245,7 +251,7 @@ export function ChartView({ spec, dataset, view = 'chart', onPick, onResult, han
       setError(`This chart couldn’t be drawn: ${cleanError(e)}`)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, overlaysKey, xKind, dictionaries, widthTick])
+  }, [result, dark, colors, paper, view, spec.chart, spec.color, spec.agg, spec.y, spec.x, spec.sort, spec.opacity, wellsKey, optionsKey, overlaysKey, xKind, dictionaries, widthTick, highlightKey])
 
   const empty = ready && !loading && !error && result !== null && result.rows.length === 0
   const shown = resultKey.current === key ? result : null

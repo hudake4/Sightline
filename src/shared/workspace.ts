@@ -17,6 +17,7 @@ import { dbOriginOf, withoutSecrets } from './database.ts'
 import { mapWells } from './charts/wells.ts'
 import { sanitizeCleaningSteps, type CleaningStep, type StepStatus } from './cleaning.ts'
 import { sanitizeRefLines } from './overlays.ts'
+import { cleanClickAction } from './cardActions.ts'
 import { JOIN_TYPES } from './join'
 import type { Agg, CalcField, ChartSpec, ChartType, DatasetInfo, Filter, JoinDef, JoinType, SheetChoice, TimeBin } from './types'
 
@@ -399,7 +400,13 @@ export function validateWorkspace(raw: unknown): ParsedWorkspace {
       warnings.push(`Skipped a duplicate pinned chart "${title}".`)
       continue
     }
-    pins.push({ ...p, id: p.id, title, dataset: p.dataset as string, spec })
+    const pin: WorkspacePin = { ...p, id: p.id, title, dataset: p.dataset as string, spec }
+    // A click action this version does not know is dropped, so the card follows the dashboard's switch again (#59).
+    if (pin.click !== undefined && cleanClickAction(pin.click) === undefined) {
+      delete pin.click
+      warnings.push(`Reset the click action of "${title}": it was not one this version knows.`)
+    }
+    pins.push(pin)
   }
 
   const workspace: Workspace = { ...raw, format: WORKSPACE_FORMAT, version: raw.version, datasets, pins }

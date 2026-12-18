@@ -1,3 +1,4 @@
+import type { ClickAction } from '../../../shared/cardActions.ts'
 import { dbRefLabel, isDbRef } from '../../../shared/database.ts'
 import { isUrlRef, urlDisplayName } from '../../../shared/importUrl.ts'
 import { parseSqlKey } from '../../../shared/sql.ts'
@@ -18,6 +19,8 @@ export interface Pin {
   inheritFilters?: boolean
   /** Size preset on the dashboard grid; missing means half width, normal height. */
   layout?: CardLayout
+  /** What clicking a mark on this card does (#59); absent means whatever the dashboard's "Click a mark to filter other charts" switch says. */
+  click?: ClickAction
 }
 
 /**

@@ -193,6 +193,8 @@ function describePins(before: unknown, after: unknown): ChangeInfo {
       return { label: 'Change text style', windowMs: 0 }
     case 'inheritFilters':
       return { label: 'Toggle dashboard filters', windowMs: 0 }
+    case 'click':
+      return { label: 'Change click action', windowMs: 0 }
     default:
       return edit
   }

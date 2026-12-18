@@ -39,7 +39,7 @@ defaulting to the system preference.
 | 09 | [Calculated fields and text-as-number codes](09-calculated-fields.md) | `REQ-CAL`, `REQ-COD` | 15 |
 | 10 | [Joins](10-joins.md) | `REQ-JOIN` | 8 |
 | 11 | [SQL console](11-sql-console.md) | `REQ-SQL` | 11 |
-| 12 | [Dashboard](12-dashboard.md) | `REQ-DSH` | 12 |
+| 12 | [Dashboard](12-dashboard.md) | `REQ-DSH` | 14 |
 | 13 | [Exporting](13-export.md) | `REQ-OUT` | 14 |
 | 14 | [Workspaces and autosave](14-workspaces.md) | `REQ-WS` | 14 |
 | 15 | [Refresh](15-refresh.md) | `REQ-RFR` | 11 |
@@ -47,7 +47,7 @@ defaulting to the system preference.
 | 17 | [Updates, packaging and releases](17-updates-and-releases.md) | `REQ-UPD` | 12 |
 | 18 | [Accessibility](18-accessibility.md) | `REQ-A11Y` | 9 |
 | 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 18 |
-| | **Total** | | **263** |
+| | **Total** | | **265** |
 
 To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Pattern '^### Requirement:' | Measure-Object` (the pattern `[0-9]*` leaves out this file, whose example heading above would otherwise be counted too).
 

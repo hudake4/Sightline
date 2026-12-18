@@ -97,6 +97,67 @@ The app SHALL, when the user turns it on, set a dashboard filter from a mark cli
 - **WHEN** the user has turned on click-to-filter and clicks a mark on one chart
 - **THEN** a dashboard filter is set from the mark
 - **AND** the other charts follow
+- **AND** the switch is only the default: a chart's own click action (REQ-DSH-013) takes its place for that chart
+
+### Requirement: Click action of a card
+The app SHALL let the user choose, in each chart card's **Options** (⋯) menu under **Click a mark**, what clicking a mark on that card does: filter the other charts, highlight the related marks, or nothing; a card with no choice SHALL follow the dashboard's **Click a mark to filter other charts** switch, and the choice SHALL be saved with the pin in the workspace.
+
+**ID:** REQ-DSH-013 · **Source:** `src/shared/cardActions.ts`, `src/renderer/src/lib/cardActions.ts`, `src/renderer/src/lib/highlight.ts`, `src/renderer/src/components/DashboardView.tsx`, `src/renderer/src/components/ChartView.tsx`, `src/shared/workspace.ts` (`validateWorkspace`) · **Test:** `src/renderer/src/lib/cardActions.test.ts`, `src/renderer/src/lib/highlight.test.ts`, `src/shared/workspace.test.ts`, `scripts/capture-card-actions.cjs`
+
+#### Scenario: Card has no choice of its own
+- **WHEN** a chart card has no click action and the dashboard switch is off
+- **THEN** clicking a mark on it does nothing
+- **AND** with the switch on it sets a dashboard filter, as before cards had a choice
+
+#### Scenario: Card is set to filter
+- **WHEN** the card's action is **Filter other charts** and the user clicks a mark on it
+- **THEN** a dashboard filter is set from the mark, whatever the dashboard switch says
+- **AND** every chart from the same file follows it
+- **AND** any highlight is cleared
+
+#### Scenario: Card is set to highlight
+- **WHEN** the card's action is **Highlight related marks** and the user clicks a mark on it
+- **THEN** no dashboard filter is added
+- **AND** every bar, line, area and pie chart from the same file that is drawn by the clicked field (as X, or as Split by on a bar, line or area chart) dims its marks that do not match, including the clicked card itself
+- **AND** the filters bar names the highlighted marks and the card they came from, with **Clear highlight**
+- **AND** the highlight is announced to screen readers
+
+#### Scenario: Chart the mark says nothing about
+- **WHEN** a highlight is set and a card does not draw the clicked field, draws a date grouped differently, is not a bar, line, area or pie chart, or is from another file
+- **THEN** that card is drawn as usual
+
+#### Scenario: User clears the highlight
+- **WHEN** the user clicks the highlighted mark again, chooses **Clear highlight**, removes the card it came from, or sets a dashboard filter by clicking a **Filter other charts** card
+- **THEN** the highlight is cleared
+
+#### Scenario: Highlight is not saved or exported
+- **WHEN** the workspace is saved or the dashboard is exported
+- **THEN** the highlight is not part of either, and the PDF, PNG and HTML are drawn without it
+
+#### Scenario: Card is set to do nothing
+- **WHEN** the card's action is **Nothing** and the user clicks a mark on it
+- **THEN** nothing happens, whatever the dashboard switch says
+
+#### Scenario: Workspace is saved and opened
+- **WHEN** a workspace with a card that has a click action is saved and opened again
+- **THEN** the card keeps its action
+- **AND** a click action this version does not know is dropped with a warning, so the card follows the dashboard switch again
+
+### Requirement: Open a card in Explore
+The app SHALL offer **Open in Explore** in a chart card's Options (⋯) menu, which shows the card's chart in Explore.
+
+**ID:** REQ-DSH-014 · **Source:** `src/renderer/src/components/DashboardView.tsx`, `src/renderer/src/App.tsx` (`openInExplore`) · **Test:** `scripts/capture-card-actions.cjs`
+
+#### Scenario: User opens a card in Explore
+- **WHEN** the user chooses **Open in Explore** on a card whose data is open
+- **THEN** the app switches to the Explore tab on that dataset
+- **AND** Explore shows the card's chart (without columns the data has lost), with the filters the card is drawn with: the dashboard filters it follows, then its own
+- **AND** the chart Explore had for that dataset is replaced, and Undo brings it back
+- **AND** the pin on the dashboard is not changed
+
+#### Scenario: Card's data is not open
+- **WHEN** a card's dataset is not loaded
+- **THEN** **Open in Explore** is disabled and says to open the data first
 
 ### Requirement: Cards whose data is not open
 The app SHALL, for a card whose dataset is not loaded, say which file to open (with a file picker), or offer **Re-create join** for a join.
@@ -159,10 +220,10 @@ The app SHALL explain how to build a dashboard when it is empty, offering the Ex
 - **AND** offers the Explore tab when a dataset is open
 
 ### Requirement: Undoable
-Dashboard edits (pin, remove, rename, move, resize, text edits, filter changes) SHALL be undoable and redoable.
+Dashboard edits (pin, remove, rename, move, resize, text edits, filter changes, a card's click action) SHALL be undoable and redoable.
 
 **ID:** REQ-DSH-012 · **Source:** `src/renderer/src/lib/undoDoc.ts` · **Test:** `src/renderer/src/lib/undoDoc.test.ts`, `scripts/capture-undo.cjs`
 
 #### Scenario: User undoes a dashboard edit
-- **WHEN** the user pins, removes, renames, moves, resizes, edits text or changes filters, and then undoes
+- **WHEN** the user pins, removes, renames, moves, resizes, edits text, changes filters or changes a card's click action, and then undoes
 - **THEN** the edit is undone, and can be redone
