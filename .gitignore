@@ -8,3 +8,6 @@ out/
 
 # Sibling worktrees created by T3 Code live inside the repo folder.
 t3-*/
+
+# Coverage reports (npm run coverage).
+coverage/
