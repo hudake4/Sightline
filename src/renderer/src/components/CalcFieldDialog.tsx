@@ -16,11 +16,59 @@ interface Props {
 }
 
 const REFERENCE: [string, string[]][] = [
-  ['Numbers', ['+ - * / %', 'ABS(x)', 'ROUND(x, digits)', 'CEIL(x)', 'FLOOR(x)', 'SIGN(x)', 'SQRT(x)', 'LN(x)', 'LOG(x)', 'EXP(x)', 'POWER(x, y)', 'GREATEST(a, b, …)', 'LEAST(a, b, …)']],
+  [
+    'Numbers',
+    [
+      '+ - * / %',
+      'ABS(x)',
+      'ROUND(x, digits)',
+      'TRUNC(x, digits)',
+      'CEIL(x)',
+      'FLOOR(x)',
+      'SIGN(x)',
+      'MOD(x, y)',
+      'SQRT(x)',
+      'LN(x)',
+      'LOG(x)',
+      'EXP(x)',
+      'POWER(x, y)',
+      'GREATEST(a, b, …)',
+      'LEAST(a, b, …)',
+      'CLAMP(x, low, high)',
+      'BIN(x, size)',
+      'PI()',
+      'SIN(r)  COS(r)  TAN(r)',
+      'ASIN(x)  ACOS(x)  ATAN(x)',
+      'ATAN2(y, x)',
+      'DEGREES(r)  RADIANS(d)'
+    ]
+  ],
   ['Logic', ['= <> < <= > >=', 'AND  OR  NOT', 'x IS NULL', "x IN ('a', 'b')", 'IF(test, then, else)', 'CASE WHEN test THEN a ELSE b END', 'COALESCE(a, b, …)', 'IFNULL(x, fallback)', 'ZN(x)', 'NULLIF(x, y)', 'ISNULL(x)']],
-  ['Text', ['a || b', 'UPPER(s)', 'LOWER(s)', 'TRIM(s)', 'LENGTH(s)', 'SUBSTR(s, start, length)', 'LEFT(s, n)', 'RIGHT(s, n)', 'REPLACE(s, find, with)', 'CONTAINS(s, part)', 'STARTSWITH(s, part)', 'ENDSWITH(s, part)', 'FIND(s, part)', 'SPLIT(s, delimiter, n)', 'CONCAT(a, b, …)']],
-  ['Dates', ['YEAR(d)', 'QUARTER(d)', 'MONTH(d)', 'WEEK(d)', 'DAY(d)', 'WEEKDAY(d)', 'HOUR(d)', 'MONTHNAME(d)', 'DAYNAME(d)', "DATETRUNC('month', d)", "DATEPART('year', d)", "DATEDIFF('day', start, end)", 'TODAY()']],
-  ['Convert', ['NUMBER(x)', 'TEXT(x)', 'DATE(x)']]
+  ['Text', ['a || b', 'UPPER(s)', 'LOWER(s)', 'TRIM(s)', 'LENGTH(s)', 'SUBSTR(s, start, length)', 'LEFT(s, n)', 'RIGHT(s, n)', 'REPLACE(s, find, with)', 'CONTAINS(s, part)', 'STARTSWITH(s, part)', 'ENDSWITH(s, part)', 'FIND(s, part)', 'SPLIT(s, delimiter, n)', 'CONCAT(a, b, …)', "LPAD(s, 5, '0')", 'RPAD(s, width, fill)', 'REVERSE(s)']],
+  ['Patterns', ["REGEXP_MATCH(s, 'pattern')", "REGEXP_EXTRACT(s, 'pattern', group)", "REGEXP_REPLACE(s, 'pattern', with)"]],
+  [
+    'Dates',
+    [
+      'YEAR(d)',
+      'QUARTER(d)',
+      'MONTH(d)',
+      'WEEK(d)',
+      'DAY(d)',
+      'WEEKDAY(d)',
+      'HOUR(d)',
+      'MONTHNAME(d)',
+      'DAYNAME(d)',
+      "DATETRUNC('month', d)",
+      "DATEPART('year', d)",
+      "DATEDIFF('day', start, end)",
+      "DATEADD('month', 3, d)",
+      'MAKEDATE(year, month, day)',
+      'ENDOFMONTH(d)',
+      'TODAY()',
+      'NOW()'
+    ]
+  ],
+  ['Convert and test', ['NUMBER(x)', 'TEXT(x)', 'DATE(x)', 'ISNUMBER(x)', 'ISDATE(x)']]
 ]
 
 const ref = (name: string): string => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) ? name : `[${name.replace(/]/g, ']]')}]`)

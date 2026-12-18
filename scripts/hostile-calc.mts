@@ -73,6 +73,14 @@ const rejected: [string, string, RegExp][] = [
   ['wrong arity', 'ROUND()', /ROUND\(\) takes 1 or 2 arguments/],
   ['unit must be literal', 'DATEDIFF(region, order_date, order_date)', /needs a unit in quotes/],
   ['unit not whitelisted', "DATETRUNC('century'' || ''x', order_date)", /needs a unit in quotes/],
+  ['pattern from a field', 'REGEXP_MATCH(region, region)', /pattern as text in quotes/],
+  ['pattern computed', "REGEXP_REPLACE(region, 'a' || 'b', 'c')", /pattern as text in quotes/],
+  ['pattern too long', `REGEXP_MATCH(region, '${'a'.repeat(301)}')`, /pattern is too long/],
+  ['pattern is invalid', "REGEXP_MATCH(region, '(')", /./],
+  ['pad width from a field', 'LPAD(region, quantity)', /whole number from 0 to 1000/],
+  ['pad width too large', "LPAD('a', 999999999)", /whole number from 0 to 1000/],
+  ['regex group negative', "REGEXP_EXTRACT(region, 'a', -1)", /whole number from 0 to 1000/],
+  ['DATEADD unit not whitelisted', "DATEADD('century', 1, order_date)", /needs a unit in quotes/],
   ['logical &&', 'profit > 0 && sales > 0', /Use AND/],
   ['runtime overflow', 'quantity * 9223372036854775807', /Overflow/],
   ['type mismatch', 'region * 2', /can't be used with/],
@@ -99,6 +107,11 @@ for (const value of literals) {
   const res = await calc.checkCalculatedField(ds.id, { name: 'x', expression })
   check(res.ok && res.rows[0]?.[0] === value, `literal stays inert: ${value}`, res.ok ? res.rows[0] : res)
 }
+
+// A pattern that makes a backtracking engine hang must stay fast (DuckDB uses RE2, which has no backtracking).
+const tEvil = performance.now()
+const evil = await calc.checkCalculatedField(ds.id, { name: 'x', expression: `REGEXP_MATCH('${'a'.repeat(60)}b', '(a+)+$')` })
+check(evil.ok && evil.rows[0]?.[0] === false && performance.now() - tEvil < 2000, 'catastrophic-backtracking pattern returns at once', `${(performance.now() - tEvil).toFixed(0)} ms`)
 
 // Hostile field names are quoted identifiers, never SQL.
 for (const name of [`x" FROM ${table}; DROP TABLE ${table}; --`, "it's", '[weird] "name"', 'SELECT']) {

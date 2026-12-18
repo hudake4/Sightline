@@ -438,10 +438,30 @@ const finite = (sql: string): string => `nullif(nullif(nullif(${sql}, 'NaN'::DOU
 
 const DATE_UNITS = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second']
 
+/** Longest regular expression or other literal-only text argument. */
+const MAX_LITERAL = 300
+/** Largest whole number a literal-only number argument (a pad width, a regex group) may be. */
+const MAX_LITERAL_NUMBER = 1000
+
+/** How far DATEADD may move a date, per unit: far enough for any real date, small enough that the date never overflows. */
+const DATEADD_UNITS: Record<string, { add: string; per: number; limit: number }> = {
+  year: { add: 'to_years', per: 1, limit: 10_000 },
+  quarter: { add: 'to_months', per: 3, limit: 40_000 },
+  month: { add: 'to_months', per: 1, limit: 120_000 },
+  week: { add: 'to_days', per: 7, limit: 520_000 },
+  day: { add: 'to_days', per: 1, limit: 3_650_000 },
+  hour: { add: 'to_hours', per: 1, limit: 100_000_000 },
+  minute: { add: 'to_minutes', per: 1, limit: 1_000_000_000 },
+  second: { add: 'to_seconds', per: 1, limit: 2_000_000_000 }
+}
+
 interface Fn {
   min: number
   max: number
-  /** Per-argument handling; the last letter repeats. t = cast to text, u = date unit literal, x = as is. */
+  /**
+   * Per-argument handling; the last letter repeats. t = cast to text, u = date unit literal, x = as is,
+   * l = text literal (a pattern; never computed from a field), n = whole-number literal.
+   */
   args?: string
   sql: (a: string[]) => string
   help: string
@@ -465,6 +485,25 @@ const FUNCTIONS: Record<string, Fn> = {
   POWER: fn(2, 2, (a) => finite(`pow(${a[0]}, ${a[1]})`), 'POWER(x, y)'),
   GREATEST: fn(1, 50, call('greatest'), 'GREATEST(a, b, …)'),
   LEAST: fn(1, 50, call('least'), 'LEAST(a, b, …)'),
+  MOD: fn(2, 2, (a) => `((${a[0]}) % NULLIF(${a[1]}, 0))`, 'MOD(x, y), remainder'),
+  TRUNC: fn(
+    1,
+    2,
+    (a) => (a.length === 1 ? `trunc(${a[0]})` : finite(`trunc((${a[0]}) * pow(10, CAST(${a[1]} AS INTEGER))) / pow(10, CAST(${a[1]} AS INTEGER))`)),
+    'TRUNC(x, digits), cut off without rounding'
+  ),
+  PI: fn(0, 0, () => 'pi()', 'PI()'),
+  SIN: fn(1, 1, (a) => finite(`sin(${a[0]})`), 'SIN(radians)'),
+  COS: fn(1, 1, (a) => finite(`cos(${a[0]})`), 'COS(radians)'),
+  TAN: fn(1, 1, (a) => finite(`tan(${a[0]})`), 'TAN(radians)'),
+  ASIN: fn(1, 1, (a) => finite(`asin(${a[0]})`), 'ASIN(x), x from -1 to 1'),
+  ACOS: fn(1, 1, (a) => finite(`acos(${a[0]})`), 'ACOS(x), x from -1 to 1'),
+  ATAN: fn(1, 1, (a) => finite(`atan(${a[0]})`), 'ATAN(x)'),
+  ATAN2: fn(2, 2, (a) => finite(`atan2(${a[0]}, ${a[1]})`), 'ATAN2(y, x)'),
+  DEGREES: fn(1, 1, (a) => finite(`degrees(${a[0]})`), 'DEGREES(radians)'),
+  RADIANS: fn(1, 1, (a) => finite(`radians(${a[0]})`), 'RADIANS(degrees)'),
+  BIN: fn(2, 2, (a) => finite(`floor((${a[0]}) / NULLIF(${a[1]}, 0)) * (${a[1]})`), 'BIN(x, size), start of the bucket x falls in'),
+  CLAMP: fn(3, 3, (a) => `(CASE WHEN (${a[0]}) IS NULL THEN NULL ELSE greatest(${a[1]}, least(${a[0]}, ${a[2]})) END)`, 'CLAMP(x, low, high)'),
   // Nulls and logic
   COALESCE: fn(1, 50, call('coalesce'), 'COALESCE(a, b, …)'),
   IFNULL: fn(2, 2, call('coalesce'), 'IFNULL(x, fallback)'),
@@ -493,6 +532,20 @@ const FUNCTIONS: Record<string, Fn> = {
   FIND: fn(2, 2, call('strpos'), 'FIND(s, part), 0 if absent', 't'),
   SPLIT: fn(3, 3, call('split_part'), 'SPLIT(s, delimiter, n)', 'ttx'),
   CONCAT: fn(1, 50, call('concat'), 'CONCAT(a, b, …)', 't'),
+  LPAD: fn(2, 3, (a) => `lpad(${a[0]}, ${a[1]}, ${a[2] ?? "' '"})`, "LPAD(s, width, fill), e.g. LPAD(code, 5, '0')", 'tnt'),
+  RPAD: fn(2, 3, (a) => `rpad(${a[0]}, ${a[1]}, ${a[2] ?? "' '"})`, 'RPAD(s, width, fill)', 'tnt'),
+  REVERSE: fn(1, 1, call('reverse'), 'REVERSE(s)', 't'),
+  // Regular expressions (RE2: no backtracking, so a pattern cannot hang the app); patterns are quoted text, not fields.
+  // Add (?i) at the start of a pattern to ignore case.
+  REGEXP_MATCH: fn(2, 2, call('regexp_matches'), "REGEXP_MATCH(s, 'pattern'), true if s contains a match", 'tl'),
+  REGEXP_EXTRACT: fn(
+    2,
+    3,
+    (a) => `nullif(regexp_extract(${a[0]}, ${a[1]}, ${a[2] ?? '0'}), '')`,
+    "REGEXP_EXTRACT(s, 'pattern', group), the first match, or its (group); empty if none",
+    'tln'
+  ),
+  REGEXP_REPLACE: fn(3, 3, (a) => `regexp_replace(${a[0]}, ${a[1]}, ${a[2]}, 'g')`, "REGEXP_REPLACE(s, 'pattern', with), every match; \\1 is a group", 'tlt'),
   // Dates
   YEAR: fn(1, 1, call('year'), 'YEAR(d)'),
   QUARTER: fn(1, 1, call('quarter'), 'QUARTER(d)'),
@@ -507,6 +560,31 @@ const FUNCTIONS: Record<string, Fn> = {
   DATEPART: fn(2, 2, call('date_part'), "DATEPART('year', d)", 'ux'),
   DATEDIFF: fn(3, 3, call('date_diff'), "DATEDIFF('day', start, end)", 'uxx'),
   TODAY: fn(0, 0, () => 'current_date', 'TODAY()'),
+  NOW: fn(0, 0, () => 'current_localtimestamp()', 'NOW(), date and time'),
+  DATEADD: fn(
+    3,
+    3,
+    (a) => {
+      const unit = DATEADD_UNITS[a[0].slice(1, -1)]
+      const n = `TRY_CAST(${a[1]} AS INTEGER)`
+      const moved = `CAST(${a[2]} AS TIMESTAMP) + ${unit.add}(${n}${unit.per === 1 ? '' : ` * ${unit.per}`})`
+      // Year to day units give a date; hour, minute and second keep the time of day.
+      const result = ['hour', 'minute', 'second'].includes(a[0].slice(1, -1)) ? `(${moved})` : `CAST(${moved} AS DATE)`
+      return `(CASE WHEN abs(${n}) <= ${unit.limit} THEN ${result} END)`
+    },
+    "DATEADD('month', 3, d), a later date (negative for earlier)",
+    'uxx'
+  ),
+  MAKEDATE: fn(
+    3,
+    3,
+    (a) => `TRY_CAST(printf('%04d-%02d-%02d', ${a.map((x) => `TRY_CAST(${x} AS BIGINT)`).join(', ')}) AS DATE)`,
+    'MAKEDATE(year, month, day), empty if there is no such day',
+    'x'
+  ),
+  ENDOFMONTH: fn(1, 1, (a) => `last_day(${a[0]})`, 'ENDOFMONTH(d), last day of its month'),
+  ISDATE: fn(1, 1, (a) => `(TRY_CAST(${a[0]} AS DATE) IS NOT NULL)`, 'ISDATE(x), true if x reads as a date'),
+  ISNUMBER: fn(1, 1, (a) => `(${finite(`TRY_CAST(${a[0]} AS DOUBLE)`)} IS NOT NULL)`, 'ISNUMBER(x), true if x reads as a number'),
   // Conversion: failed conversions become NULL rather than errors
   NUMBER: fn(1, 1, (a) => finite(`TRY_CAST(${a[0]} AS DOUBLE)`), 'NUMBER(x)'),
   TEXT: fn(1, 1, (a) => text(a[0]), 'TEXT(x)'),
@@ -573,6 +651,16 @@ function emitNode(node: Node): string {
           const unit = a.t === 'str' ? a.v.toLowerCase() : ''
           if (!DATE_UNITS.includes(unit)) throw new CalcError(`${node.fn}() needs a unit in quotes as its first argument: ${DATE_UNITS.map((u) => `'${u}'`).join(', ')}`, node.at)
           return lit(unit)
+        }
+        if (k === 'l') {
+          if (a.t !== 'str') throw new CalcError(`${node.fn}() needs its pattern as text in quotes, like 'abc'; it cannot be a field`, node.at)
+          if (a.v.length > MAX_LITERAL) throw new CalcError(`${node.fn}() pattern is too long (over ${MAX_LITERAL} characters)`, node.at)
+          return lit(a.v)
+        }
+        if (k === 'n') {
+          const n = a.t === 'num' ? Number(a.v) : NaN
+          if (!Number.isInteger(n) || n < 0 || n > MAX_LITERAL_NUMBER) throw new CalcError(`${node.fn}() needs a whole number from 0 to ${MAX_LITERAL_NUMBER} here, written out, like 3`, node.at)
+          return String(n)
         }
         const sql = emit(a)
         return k === 't' ? text(sql) : sql
