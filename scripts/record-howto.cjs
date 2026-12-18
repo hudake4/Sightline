@@ -451,6 +451,41 @@ app.whenReady().then(async () => {
     await hold(1200)
     await click(`${crimesCard}.querySelector('[data-control="more"]')`, { settle: 800 })
     await hold(600)
+
+    // Card actions (#59): what clicking a mark does is set per card, and a card can open in Explore.
+    await caption('Choose what clicking a mark does on each card, or open the chart in Explore.')
+    const typeCard = `[...document.querySelectorAll('.dash-item')].find((e) => e.querySelector('.title-input')?.value === 'Crimes by type')`
+    await click(`${typeCard}.querySelector('[data-control="more"]')`, { settle: 600, ms: 600 })
+    await hold(800)
+    await choose(`${typeCard}.querySelector('[data-control="click"]')`, 'highlight', 1400)
+    await moveTo(...(await must(`${typeCard}.querySelector('[data-control="explore"]')`).then((r) => [r.x + r.w / 2, r.y + r.h / 2])), 700)
+    await hold(1500)
+    await click(`${typeCard}.querySelector('[data-control="more"]')`, { settle: 600 })
+    // Find a bar with real clicks (no cursor drawn), clear it, then repeat the click as the viewer sees it.
+    const typeCanvas = await must(`${typeCard}.querySelector('.chart-canvas')`)
+    let markAt = null
+    await cut(async () => {
+      // The longest bars of this horizontal chart are in its top rows.
+      for (const fy of [0.2, 0.15, 0.25, 0.3, 0.1, 0.4, 0.5]) {
+        for (let fx = 0.5; fx < 0.9 && !markAt; fx += 0.04) {
+          const x = Math.round(typeCanvas.x + typeCanvas.w * fx)
+          const y = Math.round(typeCanvas.y + typeCanvas.h * fy)
+          win.webContents.sendInputEvent({ type: 'mouseMove', x, y })
+          for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 })
+          await sleep(110)
+          if (await js(`Boolean(document.querySelector('.highlight-note'))`)) markAt = { x, y }
+        }
+        if (markAt) break
+      }
+      if (!markAt) throw new Error('no bar of Crimes by type could be clicked')
+      await js(`document.querySelector('.highlight-note button').click()`)
+      await sleep(400)
+    })
+    await caption('With "Highlight related marks", the other cards dim everything but the matching marks.')
+    await mouseClick(markAt.x, markAt.y, 1500)
+    await waitFor(`document.querySelector('.highlight-note')`, 5000)
+    await hold(2500)
+    await click(`document.querySelector('.highlight-note button')`, { settle: 800 })
     await js(`document.querySelector('.content').scrollTo({ top: 0 })`)
     await hold(600)
     await still('13-dashboard')
