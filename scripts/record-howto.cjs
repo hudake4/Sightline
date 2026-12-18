@@ -245,6 +245,28 @@ app.whenReady().then(async () => {
     await scroll(`document.querySelector('.content')`, 1500, 1800)
     await scroll(`document.querySelector('.content')`, 0, 1200)
 
+    // Reorder the cards: drag one by its grip onto the right half of another (real drag events, as `drag` does for fields).
+    await caption('Drag a card by its handle to put the columns in the order you want.')
+    {
+      const handle = (i) => `document.querySelectorAll('.col-card .drag-handle')[${i}]`
+      const target = `document.querySelectorAll('.col-card')[2]`
+      const a = await must(handle(0))
+      await moveTo(a.x + a.w / 2, a.y + a.h / 2)
+      await sleep(250)
+      const ev = (find, type, fx = 0.5) => js(`(() => { const el = ${find}; const r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent(${JSON.stringify(type)}, { bubbles: true, cancelable: true, dataTransfer: window.__dt, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height / 2 })) })()`)
+      await js('window.__dt = new DataTransfer()')
+      await ev(handle(0), 'dragstart')
+      const b = await must(target)
+      await moveTo(b.x + b.w * 0.8, b.y + 120, 1000)
+      await ev(target, 'dragover', 0.8)
+      await hold(1600) // the dimmed card and the blue marker on the edge it would land beside
+      await ev(target, 'drop', 0.8)
+      await ev(handle(0), 'dragend')
+      await hold(1200)
+    }
+    await caption('A "Reset card order" button appears once the cards are not in the file\'s order.', 1500)
+    await click(byText('.col-order-bar button', 'Reset card order'), { settle: 1200 })
+
     // 3. Data
     await tab('Data')
     await caption('Data: browse every row. Sort by a column, or search all columns at once.', 1800)
