@@ -98,7 +98,7 @@ The app SHALL let the user filter the findings by importance and by type and exp
 ### Requirement: Inspect a finding
 The app SHALL let the user open the chart that shows a finding.
 
-**ID:** REQ-INS-009 · **Source:** `src/renderer/src/components/InsightsView.tsx`, `src/renderer/src/App.tsx` · **Test:** manual
+**ID:** REQ-INS-009 · **Source:** `src/renderer/src/components/InsightsView.tsx`, `src/renderer/src/App.tsx` · **Test:** `src/renderer/src/components/InsightsView.test.tsx`
 
 #### Scenario: User inspects a finding
 - **WHEN** the user chooses to inspect a finding

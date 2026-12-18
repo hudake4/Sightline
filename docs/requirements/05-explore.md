@@ -65,7 +65,7 @@ The app SHALL not query until the chart's required wells are filled, and SHALL s
 ### Requirement: Default chart
 The app SHALL draw a sensible chart when a dataset first opens: a line over the first date field for the preferred measure; else a bar chart of the preferred measure by the first text field; else a histogram of a measure; else a count by the first text field.
 
-**ID:** REQ-EXP-005 · **Source:** `src/renderer/src/lib/state.ts` (`defaultSpec`) · **Test:** manual
+**ID:** REQ-EXP-005 · **Source:** `src/renderer/src/lib/state.ts` (`defaultSpec`) · **Test:** `src/renderer/src/lib/dom.test.tsx`
 
 #### Scenario: Dataset first opens
 - **WHEN** a dataset first opens
@@ -240,7 +240,7 @@ The app SHALL let the user pin the current chart, with a title, to the dashboard
 ### Requirement: Open a chart from an insight
 The app SHALL open the Explore chart an Insights finding points to, replacing the current chart and clearing its filters.
 
-**ID:** REQ-EXP-017 · **Source:** `src/renderer/src/App.tsx` (`openInsight`) · **Test:** manual
+**ID:** REQ-EXP-017 · **Source:** `src/renderer/src/App.tsx` (`openInsight`) · **Test:** `src/renderer/src/App.test.tsx`
 
 #### Scenario: User opens an insight's chart
 - **WHEN** the user opens the chart an Insights finding points to

@@ -1,0 +1,9 @@
+{
+  "lines": 93,
+  "areas": {
+    "src/main": 94,
+    "src/renderer/components": 92,
+    "src/renderer/lib": 94,
+    "src/shared": 97
+  }
+}

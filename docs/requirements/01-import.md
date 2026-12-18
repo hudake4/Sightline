@@ -21,7 +21,7 @@ The app SHALL open CSV, TSV, TXT, Excel (`.xlsx`, `.xlsm`), Parquet, JSON, JSONL
 ### Requirement: Ways to open a file
 The app SHALL let the user open data from a native file dialog (multiple selection), by dropping files anywhere on the window, from the Welcome screen, from the sidebar "Add data" menu, from the command palette, and with Ctrl+O.
 
-**ID:** REQ-IMP-002 · **Source:** `src/main/index.ts` (`open-dialog`, `open-paths`), `src/renderer/src/App.tsx` · **Test:** `scripts/capture-import-cancel.cjs` (drop path), manual
+**ID:** REQ-IMP-002 · **Source:** `src/main/index.ts` (`open-dialog`, `open-paths`), `src/renderer/src/App.tsx` · **Test:** `scripts/capture-import-cancel.cjs` (drop path), `src/main/index.test.ts`, `src/renderer/src/App.test.tsx`
 
 #### Scenario: User drops a file on the window
 - **WHEN** the user drags a file over the window
@@ -46,7 +46,7 @@ The app SHALL open data files, and `.sightline` workspaces, passed as command-li
 ### Requirement: File associations
 The installed Windows build SHALL register "Open with Sightline" for `.csv`, `.tsv`, `.parquet`, `.jsonl`, `.ndjson`, `.xlsx` and `.xlsm`. The portable build SHALL register none. The `.sightline` extension is not registered.
 
-**ID:** REQ-IMP-004 · **Source:** `package.json` (`build.fileAssociations`) · **Test:** manual
+**ID:** REQ-IMP-004 · **Source:** `package.json` (`build.fileAssociations`) · **Test:** `src/main/packaging.test.ts`
 
 #### Scenario: User opens a file with the installed build
 - **WHEN** the installed build has been installed and the user looks at one of the listed extensions in Explorer

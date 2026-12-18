@@ -7,7 +7,7 @@ Area prefix: `REQ-APP`. Window, navigation, undo, shortcuts, appearance and noti
 ### Requirement: Window
 The app SHALL open a 1440 × 900 window that cannot be made smaller than 720 × 640, with the menu bar hidden.
 
-**ID:** REQ-APP-001 · **Source:** `src/main/index.ts` (`createWindow`) · **Test:** manual
+**ID:** REQ-APP-001 · **Source:** `src/main/index.ts` (`createWindow`) · **Test:** `src/main/index.test.ts`
 
 #### Scenario: App starts
 - **WHEN** the app starts
@@ -159,7 +159,7 @@ The app SHALL show short-lived notices (refresh summaries, "Saved", import warni
 ### Requirement: Failure containment
 The app SHALL catch an error in a tab, show "This tab couldn’t be shown", and recover when the tab or dataset changes.
 
-**ID:** REQ-APP-011 · **Source:** `src/renderer/src/components/ErrorBoundary.tsx` · **Test:** manual
+**ID:** REQ-APP-011 · **Source:** `src/renderer/src/components/ErrorBoundary.tsx` · **Test:** `src/renderer/src/components/ErrorBoundary.test.tsx`, `src/renderer/src/App.test.tsx`
 
 #### Scenario: A tab throws an error
 - **WHEN** a tab throws an error
@@ -172,7 +172,7 @@ The app SHALL catch an error in a tab, show "This tab couldn’t be shown", and 
 ### Requirement: Window navigation
 The app SHALL refuse to navigate the window away from the app and open only `http(s)` links, in the user's browser.
 
-**ID:** REQ-APP-012 · **Source:** `src/main/index.ts` · **Test:** manual
+**ID:** REQ-APP-012 · **Source:** `src/main/index.ts` · **Test:** `src/main/index.test.ts`
 
 #### Scenario: A link is activated
 - **WHEN** the window is asked to navigate away from the app or to open a link

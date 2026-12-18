@@ -1,12 +1,15 @@
 // Runs both test suites and exits non-zero if either failed:
 //   1. every Node-only test script (test-*.mts, smoke-*.mts, hostile-*.mts), one process each,
 //      keeping going after a failure. These are the source of truth for anything that needs DuckDB.
-//   2. Vitest (`vitest run`, config in vitest.config.ts) over src/**/*.test.ts: pure renderer lib and shared code.
+//   2. Vitest (`vitest run`, config in vitest.config.mts) over src/**/*.test.{ts,tsx}: pure renderer lib and shared
+//      code, plus React components in a DOM (happy-dom) environment.
 //
 // Deliberately not run here:
 //   smoke-packaged.mjs   needs a packaged Windows build and Electron
 //   make-*.mts / .mjs    generate sample data or the icon, they assert nothing
 //   capture-*.cjs        drive Electron to take screenshots
+//
+// Coverage: `npm run coverage` (scripts/coverage.mjs) runs both suites under V8 coverage and merges the reports.
 //
 // Usage: npm test [-- <substring> ...]
 //   Substrings filter both suites: a script runs when its file name contains one, and Vitest only runs test files
@@ -17,7 +20,10 @@ import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const dir = fileURLToPath(new URL('.', import.meta.url))
-const filters = process.argv.slice(2)
+// `--scripts-only` skips Vitest. scripts/coverage.mjs uses it so the Node scripts can run under V8 coverage on their own.
+const args = process.argv.slice(2)
+const scriptsOnly = args.includes('--scripts-only')
+const filters = args.filter((a) => a !== '--scripts-only')
 
 const isTest = (f) => /^(test-|smoke-|hostile-).+\.mts$/.test(f)
 const tests = readdirSync(dir)
@@ -81,9 +87,9 @@ if (failed.length > 0) console.log(`Failed: ${failed.map((r) => r.file).join(', 
 // Vitest runs after the scripts, in this process's terminal. Run through node (not npx or a .cmd shim) so it
 // behaves the same on Windows and Linux. Filters are passed on as they are; when scripts matched, a filter that
 // matches no Vitest file is fine (it was meant for a script).
-console.log('\nVitest (src/**/*.test.ts)')
+if (!scriptsOnly) console.log('\nVitest (src/**/*.test.{ts,tsx})')
 const vitestBin = fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url))
-const vitestCode = await new Promise((resolve) => {
+const vitestCode = scriptsOnly ? 0 : await new Promise((resolve) => {
   const args = [vitestBin, 'run', ...(tests.length > 0 ? ['--passWithNoTests'] : []), ...filters]
   const child = spawn(process.execPath, args, { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' })
   child.on('error', (e) => {

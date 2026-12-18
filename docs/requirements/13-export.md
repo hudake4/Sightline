@@ -192,7 +192,7 @@ The app SHALL draw trend lines, reference lines and forecasts in dashboard cards
 ### Requirement: Chart picture
 The app SHALL let the user save the current Explore chart as a PNG.
 
-**ID:** REQ-OUT-016 · **Source:** `src/renderer/src/components/ChartView.tsx` (`ChartHandle.png`) · **Test:** manual
+**ID:** REQ-OUT-016 · **Source:** `src/renderer/src/components/ChartView.tsx` (`ChartHandle.png`) · **Test:** `src/renderer/src/components/ChartView.test.tsx`
 
 #### Scenario: User saves the chart picture
 - **WHEN** the user saves the current Explore chart as a PNG
