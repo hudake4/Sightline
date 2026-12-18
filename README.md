@@ -6,7 +6,7 @@ Desktop app for exploring data: import a file (or a table from a SQLite or Postg
 
 [![Watch the 4-minute how-to video](docs/media/screenshots/04-explore-bar.png)](docs/media/sightline-how-to.mp4)
 
-**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (4 minutes, no sound): open a file, profile it, browse and arrange the data, build and filter charts (including a colored and heat-mapped Map), add a calculated field, read the Insights, and assemble a dashboard.
+**[Watch the how-to video](docs/media/sightline-how-to.mp4)** (4 minutes, no sound): open a file, profile it (and drag the column cards into your own order), browse and arrange the data, build and filter charts (including a colored and heat-mapped Map), add a calculated field, read the Insights, and assemble a dashboard.
 
 | | |
 | --- | --- |
