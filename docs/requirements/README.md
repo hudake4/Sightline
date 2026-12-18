@@ -31,7 +31,7 @@ defaulting to the system preference.
 | 01 | [Importing data](01-import.md) | `REQ-IMP` | 17 |
 | 02 | [Open from URL](02-open-from-url.md) | `REQ-URL` | 14 |
 | 03 | [Databases](03-database.md) | `REQ-DB` | 14 |
-| 04 | [Data and Profile tabs](04-data-and-profile.md) | `REQ-DATA`, `REQ-PRO` | 13 |
+| 04 | [Data and Profile tabs](04-data-and-profile.md) | `REQ-DATA`, `REQ-PRO` | 14 |
 | 05 | [Explore](05-explore.md) | `REQ-EXP` | 21 |
 | 06 | [Chart types and overlays](06-chart-types.md) | `REQ-CHT` | 25 |
 | 07 | [Insights](07-insights.md) | `REQ-INS` | 11 |
@@ -47,7 +47,7 @@ defaulting to the system preference.
 | 17 | [Updates, packaging and releases](17-updates-and-releases.md) | `REQ-UPD` | 12 |
 | 18 | [Accessibility](18-accessibility.md) | `REQ-A11Y` | 9 |
 | 19 | [Non-functional](19-non-functional.md) | `REQ-NFR` | 22 |
-| | **Total** | | **269** |
+| | **Total** | | **270** |
 
 To recount after editing: `Select-String -Path docs/requirements/[0-9]*.md -Pattern '^### Requirement:' | Measure-Object` (the pattern `[0-9]*` leaves out this file, whose example heading above would otherwise be counted too).
 

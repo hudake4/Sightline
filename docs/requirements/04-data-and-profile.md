@@ -157,3 +157,29 @@ The app SHALL let the user open a chart of a column from the Profile tab: a hist
 - **WHEN** the user opens a chart of a column from the Profile tab
 - **THEN** the Explore tab opens with that chart
 - **AND** the chart is a histogram for a numeric column and a count-by-value bar chart for any other
+
+### Requirement: Rearrange the column cards
+The app SHALL let the user put the Profile tab's column cards in any order, by dragging a card's handle onto another card or by moving it with the arrow keys, and SHALL remember the order for that file.
+
+**ID:** REQ-PRO-007 · **Source:** `src/renderer/src/components/ProfileView.tsx`, `src/renderer/src/lib/profileOrder.ts` · **Test:** `src/renderer/src/components/ProfileView.test.tsx`, `src/renderer/src/lib/profileOrder.test.ts`
+
+#### Scenario: User drags a card
+- **WHEN** the user drags a card's handle over the left or right half of another card and drops it
+- **THEN** the dragged card moves to just before or just after that card
+- **AND** a marker at the card's edge shows where it would land while dragging
+
+#### Scenario: User moves a card with the keyboard
+- **WHEN** the user focuses a card's handle and presses an arrow key
+- **THEN** the card moves one place earlier (left or up) or later (right or down), stopping at either end
+- **AND** the handle keeps keyboard focus
+- **AND** the new position is announced to screen readers
+
+#### Scenario: Order is remembered
+- **WHEN** the user has rearranged the cards and opens the same file's Profile tab again, in this or a later session
+- **THEN** the cards are in the order the user gave them
+- **AND** a column added since is shown after the others, and a column that is gone is left out
+
+#### Scenario: User resets the order
+- **WHEN** the cards are not in the order of the file's columns and the user chooses *Reset card order*
+- **THEN** the cards go back to the order of the file's columns
+- **AND** the button is shown only while the order differs
