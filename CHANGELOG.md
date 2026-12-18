@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/hudake4/Sightline/compare/v0.14.0...v0.14.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **join:** tell the user to close the join before creating it again ([#77](https://github.com/hudake4/Sightline/issues/77)) ([d3e77d6](https://github.com/hudake4/Sightline/commit/d3e77d65812855bdc71d1c666d439825cd9110ae))
+
 ## [0.14.0](https://github.com/hudake4/Sightline/compare/v0.13.0...v0.14.0) (2026-12-18)
 
 
