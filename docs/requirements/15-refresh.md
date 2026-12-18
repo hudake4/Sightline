@@ -16,7 +16,7 @@ The app SHALL offer **Refresh** (the ↻ button beside a dataset, and a command-
 #### Scenario: Dataset cannot be refreshed
 - **WHEN** a dataset is a join, a saved SQL result, or from any other kind of source
 - **THEN** it has no Refresh button
-- **AND** the reason is given if refresh is requested (for a join: refresh the files it was built from, then create the join again)
+- **AND** the reason is given if refresh is requested (for a join: refresh the files it was built from, then close the join and create it again)
 
 ### Requirement: Same dataset, new data
 The app SHALL re-read the source into the same dataset id so the open tab, Explore chart, filters, calculated fields, dashboard (pins, layout, dashboard filters) and the workspace's saved state stay as they were.

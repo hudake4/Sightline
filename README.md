@@ -101,7 +101,7 @@ When a file changed, the **↻** button next to a dataset's **×** in the sideba
 - **Calculated fields** are applied again one by one: one whose input column vanished is reported and dropped, the others keep working. Text-as-number codes are derived from the new data.
 - **Sorted bar charts stay sorted.** A bar chart's sort (see Explore) is part of its spec and is kept by a refresh; the new categories appear in the chosen order.
 - **Failures are harmless.** A missing or unreadable file, a failed download, a sheet that is gone, or **Cancel** leaves the old data exactly as it was and shows one readable message. Refresh uses the same progress panel and Cancel as opening a file.
-- **Not everything can be refreshed.** A joined dataset is a snapshot and has no button (refresh the files it was built from, then create the join again); neither does a dataset that did not come from a file on this computer, an `https://` address or a database table (a saved SQL result, for example).
+- **Not everything can be refreshed.** A joined dataset is a snapshot and has no button (refresh the files it was built from, then close the join and create it again); neither does a dataset that did not come from a file on this computer, an `https://` address or a database table (a saved SQL result, for example).
 
 ### Workspaces
 
@@ -139,7 +139,7 @@ Text columns can't go where a number is needed (a scatter axis, an average, a co
 
 With two datasets loaded, **Join datasets…** in the sidebar combines them on one or more key columns (inner, left, right or full). The dialog previews the result and shows how many rows matched and how many exist on only one side. It warns when duplicate keys would inflate the row count and when columns are renamed (a column on both sides gets the dataset name as a suffix), and it refuses key columns of different types or a join with no matching rows instead of casting silently. The result is a new dataset that works in every tab.
 
-A joined dataset is a snapshot taken when it was created, and an existing join cannot be edited (create a new one). Refreshing one of its input files does not rebuild it: the notice lists joins that are now out of date, and you create the join again. It is saved in a workspace as its definition, never as rows, and rebuilt from the files when the workspace opens; if a file it reads is not open, the join stays in the workspace under **Not loaded** and the dashboard offers **Re-create join**. A join is capped at 50 million rows.
+A joined dataset is a snapshot taken when it was created, and an existing join cannot be edited (create a new one). Refreshing one of its input files does not rebuild it: the notice lists joins that are now out of date, and you close the join and create it again (creating a join that is already open returns the open one). It is saved in a workspace as its definition, never as rows, and rebuilt from the files when the workspace opens; if a file it reads is not open, the join stays in the workspace under **Not loaded** and the dashboard offers **Re-create join**. A join is capped at 50 million rows.
 
 ### SQL console
 

@@ -174,7 +174,7 @@ test('summarizeRefresh: row counts, column changes, calculated fields, charts, f
   assert.match(lines[3], /^Charts that used removed columns: The Explore chart \("sales"\); Dashboard "Sales by region" \("sales", "note"\)\./)
   assert.match(lines[4], /Dashboard filters on removed columns are ignored: "note"\./)
   assert.match(lines[5], /snapshots and are now out of date: "orders \+ products \(inner join\)"/)
-  assert.match(lines[5], /Create the join again/)
+  assert.match(lines[5], /Close the join and create it again/)
 })
 
 console.log(`\n${checks} checks passed`)

@@ -52,7 +52,7 @@ const SCHEME = /^[a-z][a-z0-9+.-]+:\/\//i
  * (`s3://…`) has no way to be re-read and answers with a reason.
  */
 export function refreshSource(ds: Pick<DatasetInfo, 'name' | 'path' | 'sheet' | 'headerRow' | 'join'> & { db?: DbOrigin }): RefreshSource {
-  if (ds.join) return { ok: false, error: `${ds.name} is a joined dataset, a snapshot of other datasets. Refresh the files it was built from, then create the join again.` }
+  if (ds.join) return { ok: false, error: `${ds.name} is a joined dataset, a snapshot of other datasets. Refresh the files it was built from, then close the join and create it again.` }
   // A table of a database (#64) is read again from the database (main/refresh.ts), with the password this session remembers.
   if (ds.db) return { ok: true, path: ds.path, db: ds.db }
   if (isDbRef(ds.path)) return { ok: false, error: `${ds.name} was read from a database, but its connection is not known any more. Open the table again from Open database…` }
@@ -171,7 +171,7 @@ export function summarizeRefresh(r: RefreshReport): string[] {
   if (r.uses.length) lines.push(`Charts that used removed columns: ${r.uses.map((u) => `${u.where} (${quoted(u.removed)})`).join('; ')}. They keep everything else.`)
   if (r.ignoredFilters.length) lines.push(`Dashboard filters on removed columns are ignored: ${quoted(r.ignoredFilters)}.`)
   if (r.staleJoins.length) {
-    lines.push(`Joined datasets built from this file are snapshots and are now out of date: ${r.staleJoins.map((n) => `"${n}"`).join(', ')}. Create the join again to update it.`)
+    lines.push(`Joined datasets built from this file are snapshots and are now out of date: ${r.staleJoins.map((n) => `"${n}"`).join(', ')}. Close the join and create it again to update it.`)
   }
   return lines
 }
