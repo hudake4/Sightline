@@ -13,10 +13,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node scripts/run-tests.mjs",
     "test:unit": "vitest run",
+    "test:e2e:playwright": "electron-vite build && playwright test",
     "coverage": "node scripts/coverage.mjs",
     "test:e2e": "electron-vite build && node scripts/run-e2e.mjs",
     "lint:install": "npm ci --prefix tools/lint",
-    "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs src scripts electron.vite.config.ts vitest.config.mts",
+    "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs src scripts e2e electron.vite.config.ts vitest.config.mts playwright.config.ts",
     "dist": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
@@ -33,6 +34,7 @@
     "unzipper": "^0.12.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
