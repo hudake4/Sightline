@@ -116,6 +116,71 @@ try {
   check(/Unknown Y field "a"/.test((e as Error).message), 'rejected field is unknown to the chart pipeline', (e as Error).message)
 }
 
+// Functions added for #expand-calculated-fields: evaluated on constants so the expected value is exact
+const valueOf = async (expression: string): Promise<{ v: unknown; type: string }> => {
+  const r = await calc.checkCalculatedField(ds.id, { name: 'probe', expression })
+  if (!r.ok) throw new Error(`${expression}: ${r.error}`)
+  return { v: r.rows[0][r.rows[0].length - 1], type: r.type }
+}
+const text = (v: unknown): string => (v === null ? 'null' : String(v).slice(0, 10))
+const cases: [string, unknown][] = [
+  ["LPAD('7', 3, '0')", '007'],
+  ["LPAD(7, 3)", '  7'],
+  ["LPAD('abcdef', 3, '0')", 'abc'],
+  ["RPAD('ab', 4, '*')", 'ab**'],
+  ["REVERSE('abc')", 'cba'],
+  ["REGEXP_MATCH('Order 66', '\\d+')", true],
+  ["REGEXP_MATCH('Order', '\\d+')", false],
+  ["REGEXP_MATCH('abc', '(?i)B')", true],
+  ["REGEXP_EXTRACT('abc123', '[0-9]+')", '123'],
+  ["REGEXP_EXTRACT('ab-12', '([a-z]+)-(\\d+)', 2)", '12'],
+  ["REGEXP_EXTRACT('abc', '\\d+')", null],
+  ["REGEXP_REPLACE('a1b22', '\\d+', '#')", 'a#b#'],
+  ["REGEXP_REPLACE('John Smith', '(\\w+) (\\w+)', '\\2 \\1')", 'Smith John'],
+  ['MOD(7, 3)', 1],
+  ['MOD(7, 0)', null],
+  ["TRUNC(NUMBER('-2.789'))", -2],
+  ["TRUNC(NUMBER('2.789'), 2)", 2.78],
+  ['PI()', Math.PI],
+  ['DEGREES(PI())', 180],
+  ['ATAN2(1, 1)', Math.PI / 4],
+  ['ASIN(2)', null],
+  ['BIN(37, 10)', 30],
+  ['BIN(-3, 10)', -10],
+  ['BIN(5, 0)', null],
+  ['CLAMP(15, 0, 10)', 10],
+  ['CLAMP(-5, 0, 10)', 0],
+  ['CLAMP(NULL, 0, 10)', null],
+  ["DATEADD('month', 1, DATE('2024-01-31'))", '2024-02-29'],
+  ["DATEADD('day', -1, DATE('2024-03-01'))", '2024-02-29'],
+  ["DATEADD('week', 2, DATE('2024-01-01'))", '2024-01-15'],
+  ["DATEADD('quarter', 1, DATE('2024-01-15'))", '2024-04-15'],
+  ["DATEADD('year', 100000, DATE('2024-01-01'))", null],
+  ["DATEADD('day', NULL, DATE('2024-01-01'))", null],
+  ['MAKEDATE(2024, 2, 29)', '2024-02-29'],
+  ['MAKEDATE(2023, 2, 29)', null],
+  ['MAKEDATE(2024, NULL, 1)', null],
+  ["ENDOFMONTH(DATE('2024-02-10'))", '2024-02-29'],
+  ["ISDATE('2024-01-05')", true],
+  ["ISDATE('hello')", false],
+  ["ISNUMBER('12.5')", true],
+  ["ISNUMBER('abc')", false],
+  ["ISNUMBER('NaN')", false]
+]
+for (const [expression, expected] of cases) {
+  const { v } = await valueOf(expression)
+  const ok = typeof expected === 'number' && typeof v === 'number' ? close(v, expected) : typeof expected === 'string' && /^\d{4}-/.test(expected) ? text(v) === expected : v === expected
+  check(ok, `function: ${expression} = ${JSON.stringify(expected)}`, ok ? undefined : `got ${JSON.stringify(v)}`)
+}
+check((await valueOf("DATEADD('month', 1, DATE('2024-01-31'))")).type === 'DATE', 'DATEADD of a date unit stays a DATE')
+check((await valueOf("DATEADD('hour', 5, DATE('2024-01-01'))")).type.startsWith('TIMESTAMP'), 'DATEADD of hours gives a date-time')
+const now = await valueOf('NOW()')
+check(now.type === 'TIMESTAMP' && new Date(String(now.v)).getFullYear() >= 2025, 'NOW() is the current date-time', now)
+const onData = await calc.checkCalculatedField(ds.id, { name: 'bucket', expression: 'BIN(sales, 100) + MOD(quantity, 2)' })
+check(onData.ok && onData.nonNull === onData.total, 'new functions work on columns', onData.ok ? onData.rows[0] : onData)
+const rx = await calc.checkCalculatedField(ds.id, { name: 'rx', expression: "REGEXP_EXTRACT(category, '^[A-Z][a-z]+')" })
+check(rx.ok && rx.kind === 'text' && rx.nonNull > 0, 'regular expression on a text column', rx.ok ? rx.rows[0] : rx)
+
 // Edit an expression in place; renamed and deleted fields disappear
 res = await calc.setCalculatedFields(ds.id, [{ name: 'margin %', expression: 'ROUND(100 * profit / sales, 1)' }])
 check(res.ok && res.dataset.columns.filter((c) => c.calculated).map((c) => c.name).join() === 'margin %', 'replace with a single renamed field')

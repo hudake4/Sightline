@@ -32,7 +32,7 @@ The app SHALL check an expression as it is typed and show its result type (Measu
 - **THEN** it appears in the preview, because the whole dataset is evaluated, not in a chart
 
 ### Requirement: The language
-The app SHALL support arithmetic, `||` for text, comparisons, `AND` / `OR` / `NOT`, `IS [NOT] NULL`, `[NOT] IN (...)`, `CASE WHEN` and `IF` / `IIF`, and a fixed set of functions: numbers (`ABS`, `ROUND`, `CEIL`, `FLOOR`, `SIGN`, `SQRT`, `LN`, `LOG`, `EXP`, `POWER`, `GREATEST`, `LEAST`), nulls (`COALESCE`, `IFNULL`, `ZN`, `NULLIF`, `ISNULL`), text (`UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `LENGTH`, `SUBSTR`, `LEFT`, `RIGHT`, `REPLACE`, `CONTAINS`, `STARTSWITH`, `ENDSWITH`, `FIND`, `SPLIT`, `CONCAT`), dates (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`, `WEEKDAY`, `HOUR`, `MONTHNAME`, `DAYNAME`, `DATETRUNC`, `DATEPART`, `DATEDIFF`, `TODAY`) and conversion (`NUMBER`, `TEXT`, `DATE`).
+The app SHALL support arithmetic, `||` for text, comparisons, `AND` / `OR` / `NOT`, `IS [NOT] NULL`, `[NOT] IN (...)`, `CASE WHEN` and `IF` / `IIF`, and a fixed set of functions: numbers (`ABS`, `ROUND`, `TRUNC`, `CEIL`, `FLOOR`, `SIGN`, `MOD`, `SQRT`, `LN`, `LOG`, `EXP`, `POWER`, `GREATEST`, `LEAST`, `CLAMP`, `BIN`, `PI`, `SIN`, `COS`, `TAN`, `ASIN`, `ACOS`, `ATAN`, `ATAN2`, `DEGREES`, `RADIANS`), nulls (`COALESCE`, `IFNULL`, `ZN`, `NULLIF`, `ISNULL`), text (`UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `LENGTH`, `SUBSTR`, `LEFT`, `RIGHT`, `REPLACE`, `CONTAINS`, `STARTSWITH`, `ENDSWITH`, `FIND`, `SPLIT`, `CONCAT`, `LPAD`, `RPAD`, `REVERSE`), patterns (`REGEXP_MATCH`, `REGEXP_EXTRACT`, `REGEXP_REPLACE`), dates (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`, `WEEKDAY`, `HOUR`, `MONTHNAME`, `DAYNAME`, `DATETRUNC`, `DATEPART`, `DATEDIFF`, `DATEADD`, `MAKEDATE`, `ENDOFMONTH`, `TODAY`, `NOW`), and conversion and tests (`NUMBER`, `TEXT`, `DATE`, `ISNUMBER`, `ISDATE`).
 
 **ID:** REQ-CAL-003 · **Source:** `src/main/calc.ts` (`FUNCTIONS`) · **Test:** `scripts/smoke-calc.mts`
 
@@ -48,6 +48,16 @@ The app SHALL support arithmetic, `||` for text, comparisons, `AND` / `OR` / `NO
 - **WHEN** an expression uses an unknown function
 - **THEN** it is refused with a "did you mean" hint where one is close
 
+#### Scenario: Pattern functions
+- **WHEN** an expression uses `REGEXP_MATCH`, `REGEXP_EXTRACT` or `REGEXP_REPLACE`
+- **THEN** the pattern is quoted text, matched with RE2, and `(?i)` at its start ignores case
+- **AND** `REGEXP_EXTRACT` gives an empty value when nothing matches, and `REGEXP_REPLACE` replaces every match (`\1` is a group)
+
+#### Scenario: Padding, buckets and date arithmetic
+- **WHEN** an expression uses `LPAD`, `BIN`, `CLAMP` or `DATEADD`
+- **THEN** `LPAD(7, 3, '0')` gives `007`, `BIN(37, 10)` gives 30, `CLAMP(15, 0, 10)` gives 10 and `DATEADD('month', 1, d)` moves the date by whole months to the end of a shorter month
+- **AND** `DATEADD` of a year to day unit stays a date, while hours, minutes and seconds give a date-time
+
 ### Requirement: Forgiving values
 The app SHALL give an empty value, not an error, for division or remainder by zero and for a failed `NUMBER`, `DATE` or other conversion.
 
@@ -55,6 +65,10 @@ The app SHALL give an empty value, not an error, for division or remainder by ze
 
 #### Scenario: Row cannot be computed
 - **WHEN** a row divides by zero, takes a remainder by zero, or a `NUMBER`, `DATE` or other conversion fails
+- **THEN** its value is empty, not an error
+
+#### Scenario: Impossible date, out-of-range input or overflow
+- **WHEN** a row gives `MAKEDATE` a day that does not exist (February 30), `ASIN` or `ACOS` a value outside -1 to 1, `BIN` a size of 0, or `DATEADD` a step that would leave the range of dates
 - **THEN** its value is empty, not an error
 
 ### Requirement: Safety
@@ -69,6 +83,14 @@ The app SHALL tokenize and parse every expression itself and generate SQL only f
 #### Scenario: Expression or field is too large
 - **WHEN** an expression exceeds 4,000 characters, 1,000 tokens or nesting depth 40, the generated SQL exceeds 50,000 characters, a name exceeds 64 characters, or a dataset would hold more than 100 calculated fields
 - **THEN** it is rejected
+
+#### Scenario: Pattern, width or unit is not a fixed value
+- **WHEN** a pattern is a field or a computed value, is over 300 characters, or a pad width or group number is a field or is not a whole number from 0 to 1000, or a date unit is not one of the listed units
+- **THEN** it is rejected
+
+#### Scenario: Pattern that would make a backtracking engine hang
+- **WHEN** an expression applies `(a+)+$` to a long run of `a` followed by `b`
+- **THEN** it returns at once, because patterns run on RE2
 
 ### Requirement: Row-level only
 The app SHALL evaluate an expression row by row: there is no `SUM()` or `AVG()` inside an expression and no level-of-detail calculation.
