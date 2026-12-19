@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.15.0](https://github.com/hudake4/Sightline/compare/v0.14.1...v0.15.0) (2026-12-19)
+
+
+### Features
+
+* **calc:** add regex, padding, bucketing, date and trig functions ([092431a](https://github.com/hudake4/Sightline/commit/092431a5918061fb6c87146915e35797cd7f5866))
+* **calc:** add regex, padding, bucketing, date and trig functions ([b92f433](https://github.com/hudake4/Sightline/commit/b92f4332d75f0a8552e00b808cc0d5d2da658477))
+* **profile:** let column cards be dragged into any order ([0a66518](https://github.com/hudake4/Sightline/commit/0a66518a0123dc5285a9431a8aac42f18208e257))
+* **profile:** let column cards be dragged into any order ([bd6a65f](https://github.com/hudake4/Sightline/commit/bd6a65f7c6042f5ab3ecbfb11f03a59dc06aef3f))
+
 ## [0.14.1](https://github.com/hudake4/Sightline/compare/v0.14.0...v0.14.1) (2026-12-18)
 
 
